@@ -688,6 +688,20 @@ func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 	if err != nil {
 		t.Fatalf("recompose Processing Grant evaluator after reopen: %v", err)
 	}
+	planValidator = desktopAutonomousPlanCommitValidator{verifier: desktopTestProcessingVerifier{facts}, targets: resolve, authorization: evaluator}
+	runValidator = desktopAutonomousRunCommitValidator{verifier: desktopTestProcessingVerifier{facts}, targets: resolve,
+		authorization: evaluator, ingress: ingress, receipts: f.pa.graph.Triggers, revalidator: desktopTestScheduledRevalidator{}}
+	decision, decisionErr := authorization.EvaluatePhase6ProcessingGrant(context.Background(), evaluator,
+		identity.PrincipalRef{Kind: identity.PrincipalService, ID: principal.ID, OrgID: target.LocalOrgID},
+		target.LocalOrgID, authorization.TargetRef{ClusterID: targetFacts.ClusterID})
+	if decisionErr != nil || !desktopProcessingAuthorizationMatches(decision, expected) {
+		storedPrincipal, principalErr := identities.Resolve(context.Background(), identity.PrincipalRef{
+			Kind: identity.PrincipalService, ID: principal.ID, OrgID: target.LocalOrgID,
+		})
+		storedGrant, grantErr := f.pa.graph.Authorization.GetGrant(context.Background(), currentGrant.ID)
+		t.Fatalf("Processing Grant decision changed after reopen: decision=%+v decisionErr=%v principal=%+v principalErr=%v grant=%+v grantErr=%v expected=%+v",
+			decision, decisionErr, storedPrincipal, principalErr, storedGrant, grantErr, expected)
+	}
 	ingress = &trigger.Ingress{Registry: f.pa.graph.Triggers, Inbox: f.pa.graph.Triggers}
 	processorVerifier, err = phase6handoff.NewProcessingVerifier(f.pa.graph.Triggers, f.pa.graph.Triggers,
 		identities, outcomes, map[string]string{target.LocalOrgID: principal.ID})
@@ -788,7 +802,7 @@ func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 	}
 	runsAfterDeniedCommit, _, err := f.pa.graph.Runs.ListRuns(context.Background(), run.OwnerScope{Kind: plan.OwnerOrganization,
 		OrganizationID: target.LocalOrgID}, run.RunFilter{}, run.PageCursor{}, 10)
-	if err != nil || len(runsAfterDeniedCommit) != 1 {
+	if err != nil || len(runsAfterDeniedCommit) != 2 {
 		t.Fatalf("denied Run commit left a partial Run: runs=%d err=%v", len(runsAfterDeniedCommit), err)
 	}
 
@@ -839,7 +853,7 @@ func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 	// service sees the Grant while it is active; the repository hook advances the evaluator
 	// clock before File Store's transaction-bound validator runs.
 	authNow = time.Now().UTC()
-	_, err = a.CreateDesktopTriggerProcessingGrant(principal.ID, "c1",
+	planExpiryGrant, err := a.CreateDesktopTriggerProcessingGrant(principal.ID, "c1",
 		authNow.Add(time.Hour).Format(time.RFC3339), "processing-grant-plan-expiry-boundary")
 	if err != nil {
 		t.Fatal(err)
@@ -940,6 +954,7 @@ func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 		t.Fatal(err)
 	}
 	expected.Grants = []plan.AuthorizationRevision{
+		{ID: planExpiryGrant.ID, Revision: planExpiryGrant.Revision},
 		{ID: currentGrant.ID, Revision: currentGrant.Revision},
 		{ID: expiring.ID, Revision: expiring.Revision},
 	}

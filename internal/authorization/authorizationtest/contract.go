@@ -355,8 +355,8 @@ func Run(t *testing.T, newHarness Factory) {
 		c.G(h.Grants.CreateGrant(ctx, in2))
 		g2, _ := h.Reopen(t)
 		r1 := c.G(g2.GetGrant(ctx, in.ID))
-		if r1.State != authorization.GrantRevoked || r1.Revision != 2 {
-			t.Errorf("revoked state lost: %+v", r1)
+		if r1.State != authorization.GrantRevoked || r1.Revision != 2 || r1.PrincipalRevision != in.PrincipalRevision {
+			t.Errorf("revoked state or PrincipalRevision lost: %+v", r1)
 		}
 		r2 := c.G(g2.GetGrant(ctx, in2.ID))
 		cs := r2.Constraints
@@ -555,11 +555,11 @@ func Run(t *testing.T, newHarness Factory) {
 			t.Fatalf("want 2 delegations after reopen, got %d", len(l))
 		}
 		r := c.D(dels.GetDelegation(ctx, d.ID))
-		if r.State != authorization.DelegationRevoked || r.Revision != 2 {
-			t.Errorf("revoked state/revision lost: %+v", r)
+		if r.State != authorization.DelegationRevoked || r.Revision != 2 || r.PrincipalRevision != d.PrincipalRevision {
+			t.Errorf("revoked state/revision or PrincipalRevision lost: %+v", r)
 		}
-		if r2 := c.D(dels.GetDelegation(ctx, d2.ID)); r2.State != authorization.DelegationActive || r2.Revision != 1 {
-			t.Errorf("active state/revision lost: %+v", r2)
+		if r2 := c.D(dels.GetDelegation(ctx, d2.ID)); r2.State != authorization.DelegationActive || r2.Revision != 1 || r2.PrincipalRevision != d2.PrincipalRevision {
+			t.Errorf("active state/revision or PrincipalRevision lost: %+v", r2)
 		}
 	})
 }

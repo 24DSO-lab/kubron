@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"time"
@@ -145,7 +146,7 @@ func (v desktopAutonomousPlanCommitValidator) ValidateAutonomousPlan(ctx context
 		facts.ReceiptID != receipt.ID || facts.TriggerID != receipt.TriggerID || facts.SourceID != receipt.SourceID || facts.SourceRevision != receipt.SourceRevision ||
 		facts.MappingDigest != req.Processing.MappingDigest() || facts.Processor.ID != req.Processor.ID ||
 		facts.Processor.Kind != req.Processor.Kind || facts.Processor.Revision != req.Processor.Revision {
-		return plan.ErrForbidden
+		return fmt.Errorf("%w: autonomous processing evidence mismatch", plan.ErrForbidden)
 	}
 	exact, err := v.targets.ResolveFresh(ctx, req.Processing)
 	autonomous := req.Plan.Payload.Autonomous
@@ -156,11 +157,11 @@ func (v desktopAutonomousPlanCommitValidator) ValidateAutonomousPlan(ctx context
 		exact.APIVersion != autonomous.Target.APIVersion || exact.Kind != autonomous.Target.Kind ||
 		exact.Resource != autonomous.Target.APIResource || exact.Namespace != autonomous.Target.Namespace ||
 		exact.Name != autonomous.Target.Name || exact.UID != autonomous.Target.UID {
-		return plan.ErrForbidden
+		return fmt.Errorf("%w: committed Plan receipt provenance mismatch", plan.ErrForbidden)
 	}
 	if err := validateDesktopProcessingAuthorization(ctx, v.authorization, req.Processor, owner.OrganizationID,
 		authorization.TargetRef{ClusterID: exact.ClusterID}, autonomous.ProcessingAuthorization); err != nil {
-		return plan.ErrForbidden
+		return fmt.Errorf("%w: processing Grant revalidation failed: %v", plan.ErrForbidden, err)
 	}
 	return nil
 }
@@ -227,12 +228,16 @@ func validateDesktopProcessingAuthorization(ctx context.Context, evaluator autho
 	expected plan.ProcessingAuthorizationProvenance) error {
 	if processor.Kind != string(identity.PrincipalService) || !identity.ValidID(processor.ID) || processor.Revision == 0 ||
 		expected.Validate(processor) != nil {
-		return authorization.ErrForbidden
+		return fmt.Errorf("%w: malformed processing authorization provenance", authorization.ErrForbidden)
 	}
 	decision, err := authorization.EvaluatePhase6ProcessingGrant(ctx, evaluator,
 		identity.PrincipalRef{Kind: identity.PrincipalService, ID: processor.ID, OrgID: organizationID}, organizationID, targetRef)
-	if err != nil || !desktopProcessingAuthorizationMatches(decision, expected) {
-		return authorization.ErrForbidden
+	if err != nil {
+		return fmt.Errorf("%w: Processing Grant evaluator denied (%s)", authorization.ErrForbidden, decision.ReasonCode)
+	}
+	if !desktopProcessingAuthorizationMatches(decision, expected) {
+		return fmt.Errorf("%w: Processing Grant decision differs from committed provenance (grants=%v revisions=%v expected=%v)",
+			authorization.ErrForbidden, decision.GrantIDs, decision.GrantRevisions, expected.Grants)
 	}
 	return nil
 }
