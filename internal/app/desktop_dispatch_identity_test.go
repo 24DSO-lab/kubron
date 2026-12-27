@@ -14,12 +14,6 @@ import (
 	runDomain "github.com/24DSO-lab/kubron/internal/run"
 )
 
-type desktopDispatchStepReaderFunc func(context.Context, runDomain.OwnerScope, runDomain.StepID) (runDomain.Step, error)
-
-func (f desktopDispatchStepReaderFunc) GetStep(ctx context.Context, owner runDomain.OwnerScope, id runDomain.StepID) (runDomain.Step, error) {
-	return f(ctx, owner, id)
-}
-
 func TestDesktopDispatchIdentityUsesExactCommittedStepBinding(t *testing.T) {
 	now := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
 	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org-1"}
@@ -33,12 +27,6 @@ func TestDesktopDispatchIdentityUsesExactCommittedStepBinding(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restore committed Step fixture: %v", err)
 	}
-	reader := desktopDispatchStepReaderFunc(func(_ context.Context, gotOwner runDomain.OwnerScope, id runDomain.StepID) (runDomain.Step, error) {
-		if !gotOwner.Equal(owner) || id != "step-1" {
-			t.Fatalf("unexpected Step lookup: owner=%+v id=%q", gotOwner, id)
-		}
-		return step, nil
-	})
 	binding := plan.IdentityBinding{
 		Kind: plan.IdentityBindingTechnical, PrincipalRef: "principal-1", PrincipalRevision: 1,
 		CredentialBindingRef: "binding-1", CredentialBindingRevision: 1, ClusterID: "cluster-1",
@@ -49,7 +37,7 @@ func TestDesktopDispatchIdentityUsesExactCommittedStepBinding(t *testing.T) {
 		Facts: autonomy.DispatchFacts{ActionID: "scale", ActionVersion: 1, Cluster: "cluster-1"},
 	}
 
-	got, err := desktopDispatchIdentityForStep(context.Background(), reader, p, cmd)
+	got, err := desktopDispatchIdentityForStep(step, p, cmd)
 	if err != nil || got != binding {
 		t.Fatalf("exact Step binding rejected: got=%+v err=%v", got, err)
 	}
@@ -75,9 +63,6 @@ func TestDesktopDispatchIdentityRejectsMismatchedStepProvenance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("restore committed Step fixture: %v", err)
 	}
-	reader := desktopDispatchStepReaderFunc(func(context.Context, runDomain.OwnerScope, runDomain.StepID) (runDomain.Step, error) {
-		return step, nil
-	})
 	binding := plan.IdentityBinding{
 		Kind: plan.IdentityBindingTechnical, PrincipalRef: "principal-1", PrincipalRevision: 1,
 		CredentialBindingRef: "binding-1", CredentialBindingRevision: 1, ClusterID: "cluster-1",
