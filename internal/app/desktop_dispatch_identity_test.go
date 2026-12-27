@@ -4,7 +4,6 @@
 package app
 
 import (
-	"context"
 	"strings"
 	"testing"
 	"time"
@@ -45,7 +44,7 @@ func TestDesktopDispatchIdentityUsesExactCommittedStepBinding(t *testing.T) {
 	// A different valid identity for the same cluster must not be substituted merely
 	// because it is the only identity that happens to resolve from the Plan.
 	p.Payload.Identities[0].CredentialBindingRef = "binding-2"
-	if _, err := desktopDispatchIdentityForStep(context.Background(), reader, p, cmd); err == nil {
+	if _, err := desktopDispatchIdentityForStep(step, p, cmd); err == nil {
 		t.Fatal("dispatch accepted a Plan identity different from the committed Step binding")
 	}
 }
@@ -72,7 +71,7 @@ func TestDesktopDispatchIdentityRejectsMismatchedStepProvenance(t *testing.T) {
 		Owner: owner, RunID: "run-1", StepID: "step-1",
 		Facts: autonomy.DispatchFacts{ActionID: "scale", ActionVersion: 1, Cluster: "cluster-1"},
 	}
-	if _, err := desktopDispatchIdentityForStep(context.Background(), reader, p, cmd); err == nil {
+	if _, err := desktopDispatchIdentityForStep(step, p, cmd); err == nil {
 		t.Fatal("dispatch accepted a Step from another Run")
 	}
 }
