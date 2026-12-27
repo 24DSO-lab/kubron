@@ -32,7 +32,7 @@ jobs:
   # paths-ignore на уровне workflow, где проверка не отчитывается и PR не вливается).
   # !cancelled() нужен, чтобы сбой этого job запускал остальные, а не «проходил» их пропуском.
   #
-  # Документация здесь: docs/, docs-site/, *.md, шаблоны issue и CODEOWNERS. Если изменены только такие файлы,
+  # Документация и live demo здесь: docs/, docs-site/, kubron-demo/, *.md, шаблоны issue и CODEOWNERS. Если изменены только такие файлы,
   # code=false и пропускаются все проверки кода. Исключение: манифесты зависимостей сайта документации
   # (docs-site/package.json и package-lock.json). Их проверяют deps-audit и osv-scanner, и именно их обновляет
   # Dependabot, поэтому при их правке запускается только deps-audit (deps=true), остальное пропускается.
@@ -85,8 +85,8 @@ jobs:
           REF: ${{ github.ref }}
           BEFORE: ${{ github.event.before }}
         run: |
-          # Файлы, не влияющие на работу кода: документация, сайт документации, шаблоны и владельцы репозитория
-          docs_only='^(docs|docs-site)/|^\.github/(ISSUE_TEMPLATE/|CODEOWNERS$)|\.md$'
+          # Файлы для отдельных workflow либо не влияющие на приложение: документация, сайт и Killercoda demo
+          docs_only='^(docs|docs-site|kubron-demo)/|^\.github/(ISSUE_TEMPLATE/|CODEOWNERS$)|\.md$'
           # Манифесты зависимостей сайта документации остаются на аудите зависимостей (deps-audit)
           docs_deps='^docs-site/package(-lock)?\.json$'
           # Каталоги, чьи файлы (кроме *.go) не влияют на Go-проверки

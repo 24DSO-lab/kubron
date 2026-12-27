@@ -1,0 +1,54 @@
+name: Killercoda demo
+
+on:
+  push:
+    paths:
+      - 'kubron-demo/**'
+      - '.github/workflows/kubron-demo.yml'
+  pull_request:
+    paths:
+      - 'kubron-demo/**'
+      - '.github/workflows/kubron-demo.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kubron-demo-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  validate:
+    name: Validate Killercoda scenario
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Validate scenario metadata
+        working-directory: kubron-demo
+        run: python3 -m json.tool index.json >/dev/null
+
+      - name: Check setup scripts
+        run: |
+          for script in kubron-demo/setup.sh kubron-demo/wait.sh kubron-demo/assets/wait-status.sh; do
+            bash -n "$script"
+          done
+
+      - name: Check bootstrap script syntax
+        run: python3 -m py_compile kubron-demo/assets/bootstrap.py
+
+      - name: Check required scenario files
+        run: |
+          test -s kubron-demo/index.json
+          test -s kubron-demo/intro.md
+          test -s kubron-demo/setup.sh
+          test -s kubron-demo/wait.sh
+          test -s kubron-demo/assets/bootstrap.py
+          test -s kubron-demo/assets/wait-status.sh
+          for asset in argocd-application.yaml metrics-stack.yaml postgres.yaml values.yaml workloads.yaml; do
+            test -s "kubron-demo/assets/$asset"
+          done
