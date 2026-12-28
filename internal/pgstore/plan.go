@@ -1765,7 +1765,7 @@ func (r *PlanRepository) commitPlan(ctx context.Context, req plan.CommitRequest,
 	expected, _ := json.Marshal(req.ExpectedRevisions)
 	actual, _ := json.Marshal(req.Plan.Payload.Revisions)
 	if string(expected) != string(actual) {
-		return plan.CommitReceipt{}, plan.ErrConflict
+		return plan.CommitReceipt{}, fmt.Errorf("%w: request revision vector mismatch", plan.ErrConflict)
 	}
 
 	tx, err := r.s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
@@ -1807,7 +1807,7 @@ func (r *PlanRepository) commitPlan(ctx context.Context, req plan.CommitRequest,
 		org, kind, team, req.IdempotencyKey).Scan(&priorRaw, &priorDigest, &priorAudit)
 	if err == nil {
 		if priorDigest != req.RequestDigest {
-			return plan.CommitReceipt{}, plan.ErrConflict
+			return plan.CommitReceipt{}, fmt.Errorf("%w: idempotency request digest mismatch", plan.ErrConflict)
 		}
 		p, decodeErr := decodePlan(priorRaw)
 		if decodeErr != nil || !p.Owner.Equal(req.Owner) || p.AuditEventID != priorAudit {
@@ -1825,7 +1825,7 @@ func (r *PlanRepository) commitPlan(ctx context.Context, req plan.CommitRequest,
 				return plan.CommitReceipt{}, plan.ErrInvalid
 			}
 			if err = r.validateAutonomousProvenanceTx(ctx, tx, p, *processing, *processor, true); err != nil {
-				return plan.CommitReceipt{}, err
+				return plan.CommitReceipt{}, fmt.Errorf("autonomous provenance replay validation: %w", err)
 			}
 		}
 		if err = tx.Commit(ctx); err != nil {
@@ -1839,21 +1839,21 @@ func (r *PlanRepository) commitPlan(ctx context.Context, req plan.CommitRequest,
 	// A replay is resolved before checking the current fence: unrelated later writes
 	// must not invalidate an already committed idempotency receipt.
 	if fence != req.ExpectedRevisions.FenceRevision {
-		return plan.CommitReceipt{}, plan.ErrConflict
+		return plan.CommitReceipt{}, fmt.Errorf("%w: organization revision fence changed", plan.ErrConflict)
 	}
 	if processing != nil {
 		if processor == nil {
 			return plan.CommitReceipt{}, plan.ErrInvalid
 		}
 		if err = r.validateAutonomousProvenanceTx(ctx, tx, req.Plan, *processing, *processor, false); err != nil {
-			return plan.CommitReceipt{}, err
+			return plan.CommitReceipt{}, fmt.Errorf("autonomous provenance validation: %w", err)
 		}
 	}
 	if err = validatePlanRevisionVector(ctx, tx, req.Owner, req.Plan, r.catalogVersion, r.actionFactsResolver, r.actionValidator, r.validateAutonomousLocalPermissionsTx); err != nil {
-		return plan.CommitReceipt{}, err
+		return plan.CommitReceipt{}, fmt.Errorf("Plan revision vector validation: %w", err)
 	}
 	if err = validatePlanTargetSnapshot(ctx, tx, req.Owner, req.Plan); err != nil {
-		return plan.CommitReceipt{}, err
+		return plan.CommitReceipt{}, fmt.Errorf("Plan target snapshot validation: %w", err)
 	}
 
 	// The durable intent must precede the protected commit and must describe this exact request.
@@ -1874,7 +1874,7 @@ func (r *PlanRepository) commitPlan(ctx context.Context, req plan.CommitRequest,
 		return plan.CommitReceipt{}, plan.ErrUnavailable
 	}
 	if outcomeExists {
-		return plan.CommitReceipt{}, plan.ErrConflict
+		return plan.CommitReceipt{}, fmt.Errorf("%w: Critical Audit outcome already exists before Plan commit", plan.ErrConflict)
 	}
 	raw, err := json.Marshal(req.Plan)
 	if err != nil {
@@ -1884,7 +1884,7 @@ func (r *PlanRepository) commitPlan(ctx context.Context, req plan.CommitRequest,
 		VALUES ($1,$2,$3,$4,$5,$6,$7)`, req.Plan.ID, org, kind, team, req.Plan.Digest, req.AuditEventID, raw)
 	if err != nil {
 		if isUnique(err) {
-			return plan.CommitReceipt{}, plan.ErrConflict
+			return plan.CommitReceipt{}, fmt.Errorf("%w: committed Plan uniqueness conflict", plan.ErrConflict)
 		}
 		return plan.CommitReceipt{}, plan.ErrUnavailable
 	}

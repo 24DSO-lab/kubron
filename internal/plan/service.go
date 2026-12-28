@@ -238,7 +238,7 @@ func (s *Service) commitDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 		return prior.Plan, nil
 	}
 	if !errors.Is(lookupErr, ErrNotFound) {
-		return Plan{}, audit.ErrOutcomeUnknown
+		return Plan{}, fmt.Errorf("%w: Plan commit idempotency lookup failed", audit.ErrOutcomeUnknown)
 	}
 	// Derive stable IDs from the owner-scoped idempotency key. Concurrent retries and
 	// retries after restart therefore address the same audit intent and the same Plan.
@@ -252,7 +252,7 @@ func (s *Service) commitDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 	}
 	intentReader, ok := s.audit.(audit.CriticalIntentReader)
 	if !ok {
-		return Plan{}, audit.ErrOutcomeUnknown
+		return Plan{}, fmt.Errorf("%w: Critical Audit intent reader unavailable", audit.ErrOutcomeUnknown)
 	}
 	priorIntent, intentErr := intentReader.GetIntent(ctx, owner.OrganizationID, eventID)
 	if intentErr == nil {
@@ -266,11 +266,11 @@ func (s *Service) commitDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 			}
 			// A succeeded/unknown outcome without the repository idempotency receipt is
 			// an inconsistent state. Never execute the mutation again.
-			return Plan{}, audit.ErrOutcomeUnknown
+			return Plan{}, fmt.Errorf("%w: prior Critical Audit intent has no confirmed outcome", audit.ErrOutcomeUnknown)
 		}
 		// The original attempt has no confirmed terminal audit outcome. Do not
 		// execute CommitPlan again; reconciliation must resolve this exact intent first.
-		return Plan{}, audit.ErrOutcomeUnknown
+		return Plan{}, fmt.Errorf("%w: prior Critical Audit intent has no confirmed outcome", audit.ErrOutcomeUnknown)
 	} else if errors.Is(intentErr, audit.ErrCriticalNotFound) {
 		if err := s.audit.AppendIntent(ctx, intent); err != nil {
 			// Another identical request may have durably appended the deterministic
@@ -281,7 +281,7 @@ func (s *Service) commitDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 			}
 		}
 	} else {
-		return Plan{}, audit.ErrOutcomeUnknown
+		return Plan{}, fmt.Errorf("%w: Critical Audit intent lookup failed", audit.ErrOutcomeUnknown)
 	}
 	req := CommitRequest{Owner: owner, IdempotencyKey: idempotencyKey, RequestDigest: requestDigest,
 		ExpectedRevisions: d.Payload.Revisions.canonical(), Plan: p, AuditEventID: eventID}
@@ -289,7 +289,7 @@ func (s *Service) commitDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 	if err != nil {
 		if errors.Is(err, ErrConflict) || errors.Is(err, ErrInvalid) || errors.Is(err, ErrForbidden) || errors.Is(err, ErrNotFound) {
 			if auditErr := s.appendAuditOutcome(ctx, owner.OrganizationID, eventID, audit.CriticalFailed, 0, commitFailureReason(err)); auditErr != nil {
-				return Plan{}, audit.ErrOutcomeUnknown
+				return Plan{}, fmt.Errorf("%w: Plan commit outcome could not be reconciled", audit.ErrOutcomeUnknown)
 			}
 			return Plan{}, normalize(err)
 		}
@@ -297,7 +297,7 @@ func (s *Service) commitDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 		// never retry CommitPlan blindly and never return a success-shaped Plan.
 		committed, reconcileErr := s.commits.GetCommitByIdempotency(context.WithoutCancel(ctx), owner, idempotencyKey)
 		if reconcileErr != nil {
-			return Plan{}, audit.ErrOutcomeUnknown
+			return Plan{}, fmt.Errorf("%w: Plan commit receipt is invalid", audit.ErrOutcomeUnknown)
 		}
 		if committed.RequestDigest != requestDigest {
 			return Plan{}, ErrConflict
@@ -665,7 +665,7 @@ func (s *Service) appendAuditOutcome(ctx context.Context, orgID, eventID string,
 	if getErr == nil && got.Result == out.Result && got.ResourceRevision == out.ResourceRevision && got.ReasonCode == out.ReasonCode {
 		return nil
 	}
-	return fmt.Errorf("%w: %w", audit.ErrOutcomeUnknown, err)
+	return fmt.Errorf("%w: Critical Audit outcome append failed: %v", audit.ErrOutcomeUnknown, err)
 }
 
 func sameCommitIntent(got, want audit.CriticalIntent) bool {
@@ -731,17 +731,17 @@ func (s *Service) confirmApprovalAudit(ctx context.Context, event ApprovalEvent)
 
 func (s *Service) confirmAudit(ctx context.Context, eventID string, p Plan) error {
 	if eventID == "" || p.AuditEventID != eventID {
-		return audit.ErrOutcomeUnknown
+		return fmt.Errorf("%w: committed Plan audit confirmation failed", audit.ErrOutcomeUnknown)
 	}
 	got, err := s.audit.GetOutcome(context.WithoutCancel(ctx), p.Owner.OrganizationID, eventID)
 	if err == nil {
 		if got.Result != audit.CriticalSucceeded {
-			return audit.ErrOutcomeUnknown
+			return fmt.Errorf("%w: committed Plan audit confirmation failed", audit.ErrOutcomeUnknown)
 		}
 		return nil
 	}
 	if !errors.Is(err, audit.ErrCriticalNotFound) {
-		return audit.ErrOutcomeUnknown
+		return fmt.Errorf("%w: committed Plan audit confirmation failed", audit.ErrOutcomeUnknown)
 	}
 	return s.appendAuditOutcome(ctx, p.Owner.OrganizationID, eventID, audit.CriticalSucceeded, 1, "")
 }
@@ -750,7 +750,7 @@ func normalize(err error) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, audit.ErrOutcomeUnknown):
-		return audit.ErrOutcomeUnknown
+		return fmt.Errorf("%w: committed Plan audit confirmation failed", audit.ErrOutcomeUnknown)
 	case errors.Is(err, ErrInvalid), errors.Is(err, ErrNotFound), errors.Is(err, ErrConflict), errors.Is(err, ErrForbidden), errors.Is(err, ErrUnavailable), errors.Is(err, ErrApproval):
 		return err
 	default:
