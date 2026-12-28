@@ -950,14 +950,14 @@ func TestDesktopAutonomousEvidenceProductionCompositionUsesTrustedFileGraph(t *t
 	}
 	server, _, _, registry, _ := d3ManagerAndRegistry(t, f, func() bool { return true })
 	defer server.Close()
-	evidence, err := f.app.newDesktopAutonomousEvidence(graph, f.app.criticalAudit, registry.Preflight())
+	evidence, err := f.app.newDesktopAutonomousEvidence(graph, f.app.criticalAudit, registry.Runner())
 	if err != nil {
-		t.Fatalf("compose production Desktop Autonomous evidence from the File graph and typed Scale preflight: %v", err)
+		t.Fatalf("compose production Desktop Autonomous evidence from the File graph and Scale observer: %v", err)
 	}
 	if evidence == nil {
 		t.Fatal("production Desktop Autonomous evidence composition returned nil")
 	}
 	if _, err := f.app.newDesktopAutonomousEvidence(graph, f.app.criticalAudit, nil); err == nil {
-		t.Fatal("production evidence composition accepted a missing typed Scale preflight")
+		t.Fatal("production evidence composition accepted a missing Scale observer")
 	}
 }
