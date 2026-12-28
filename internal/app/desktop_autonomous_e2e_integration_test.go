@@ -539,11 +539,11 @@ func d3UpdateTriggerSource(t *testing.T, f *d3Fixture, source trigger.Source, mu
 	return updated
 }
 
-func d3RunWorkerForTrigger(t *testing.T, f *d3Fixture, recorder *d3RecordingAudit) *trigger.Worker {
+func d3RunWorkerForTrigger(t *testing.T, f *d3Fixture, recorder *d3RecordingAudit, manager planidentity.PlanConnectionManager) *trigger.Worker {
 	t.Helper()
 	f.app.criticalAudit = recorder
 	graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
-	worker, err := f.app.composeDesktopTriggerWorker(graph, recorder)
+	worker, err := f.app.composeDesktopTriggerWorker(graph, recorder, manager)
 	if err != nil {
 		t.Fatalf("compose production Trigger worker: %v", err)
 	}
@@ -754,7 +754,7 @@ func TestDesktopAutonomousDenialMatrixNeverMutatesKubernetes(t *testing.T) {
 			if tc.mutateBeforeCompose && tc.mutateBefore != nil {
 				tc.mutateBefore(t, f, state, source, processor, processingGrant, localPermission)
 			}
-			worker := d3RunWorkerForTrigger(t, f, recorder)
+			worker := d3RunWorkerForTrigger(t, f, recorder, manager)
 			if tc.handoffMismatch != "" {
 				worker.Processor = d3MismatchedHandoffProcessor{inner: worker.Processor, field: tc.handoffMismatch}
 			}
@@ -806,7 +806,7 @@ func TestDesktopAutonomousExpiredReceiptLeaseCannotCommitWithStaleFencingEpoch(t
 	f := newD3Fixture(t)
 	d3EnableAutonomousScalePolicy(t, f)
 	recorder := &d3RecordingAudit{CriticalRecorder: f.app.criticalAudit}
-	server, state, _, _, adapter := d3ManagerAndRegistry(t, f, recorder.actionConfirmed.Load)
+	server, state, manager, _, adapter := d3ManagerAndRegistry(t, f, recorder.actionConfirmed.Load)
 	defer server.Close()
 	privateKey, ingress, source, _, _, _ := d3PrepareAutonomousTrigger(t, f, server.URL)
 	if _, err := ingress.Accept(context.Background(), d3SignedTriggerEnvelope(t, source, privateKey)); err != nil {
@@ -814,7 +814,7 @@ func TestDesktopAutonomousExpiredReceiptLeaseCannotCommitWithStaleFencingEpoch(t
 	}
 	f.app.criticalAudit = recorder
 	graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
-	staleWorker, err := f.app.composeDesktopTriggerWorker(graph, recorder)
+	staleWorker, err := f.app.composeDesktopTriggerWorker(graph, recorder, manager)
 	if err != nil {
 		t.Fatalf("compose first Trigger worker: %v", err)
 	}
@@ -824,7 +824,7 @@ func TestDesktopAutonomousExpiredReceiptLeaseCannotCommitWithStaleFencingEpoch(t
 		t.Fatalf("first worker claim: %v", err)
 	}
 	time.Sleep(45 * time.Millisecond)
-	currentWorker, err := f.app.composeDesktopTriggerWorker(graph, recorder)
+	currentWorker, err := f.app.composeDesktopTriggerWorker(graph, recorder, manager)
 	if err != nil {
 		t.Fatalf("compose replacement Trigger worker: %v", err)
 	}
@@ -855,7 +855,7 @@ func TestDesktopAutonomousStoppedRolloutDeniesNextRunBeforeRunnerInvocation(t *t
 	if _, err := ingress.Accept(context.Background(), d3SignedTriggerEnvelope(t, source, privateKey)); err != nil {
 		t.Fatalf("accept first signed Trigger: %v", err)
 	}
-	firstWorker := d3RunWorkerForTrigger(t, f, recorder)
+	firstWorker := d3RunWorkerForTrigger(t, f, recorder, manager)
 	if processed, err := firstWorker.Tick(context.Background()); err != nil || processed != 1 {
 		t.Fatalf("create first durable Autonomous Plan/Run: processed=%d err=%v", processed, err)
 	}
@@ -892,7 +892,7 @@ func TestDesktopAutonomousStoppedRolloutDeniesNextRunBeforeRunnerInvocation(t *t
 	if _, err := ingress.Accept(context.Background(), d3SignedTriggerEnvelopeForID(t, source, privateKey, secondTriggerID)); err != nil {
 		t.Fatalf("accept second signed Trigger after Rollout stop: %v", err)
 	}
-	secondWorker := d3RunWorkerForTrigger(t, f, recorder)
+	secondWorker := d3RunWorkerForTrigger(t, f, recorder, manager)
 	if processed, err := secondWorker.Tick(context.Background()); err != nil || processed != 1 {
 		t.Fatalf("create second durable Autonomous Plan/Run: processed=%d err=%v", processed, err)
 	}
