@@ -183,7 +183,7 @@ func (r desktopTestExactTarget) ResolveFresh(context.Context, trigger.Processing
 
 type desktopTestScheduledRevalidator struct{}
 
-func (desktopTestScheduledRevalidator) ValidateScheduledForExecution(context.Context, plan.OwnerScope, plan.Plan) error {
+func (desktopTestScheduledRevalidator) ValidateForExecution(context.Context, plan.OwnerScope, plan.Plan) error {
 	return nil
 }
 
