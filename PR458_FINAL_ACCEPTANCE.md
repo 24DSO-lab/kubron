@@ -30,11 +30,14 @@
 | [3697d2d](https://github.com/24DSO-lab/kubron/commit/3697d2db8c97d5b00aa5baa053eda098bb0a0c64) | Первоначальная публикация этого итогового отчёта (report-only commit) |
 | [d08000b](https://github.com/24DSO-lab/kubron/commit/d08000bc79338faba151993c169f4d1e39c49bba) | Уточнение инвентаря файлов отчёта (report-only commit) |
 | [3536c60](https://github.com/24DSO-lab/kubron/commit/3536c6038304e47625f32c7b631e04537d6b5969) | Финальная корректировка инвентаря файлов отчёта (report-only commit) |
-| [1e41d0f](https://github.com/24DSO-lab/kubron/commit/1e41d0fc8c7062fa8700bffe819edd968897e975) | Синхронизация описания PR, HEAD и инструкции по Wails bindings (report-only commit) |
+| [1e41d0f](https://github.com/24DSO-lab/kubron/commit/1e41d0fc8c7062fa8700bffe819edd968897e975) | Синхронизация описания PR и инструкции по Wails bindings (report-only; commit message без обязательного Signed-off-by) |
+| [91f370f](https://github.com/24DSO-lab/kubron/commit/91f370f1f35eaea3cfe53ca0ed1f230aa7739519) | Обновление CI evidence и явное описание операционного ограничения (report-only; commit message без обязательного Signed-off-by) |
 
-Все перечисленные коммиты содержат обязательный trailer:
+Все перечисленные implementation-коммиты финальной стабилизации содержат обязательный trailer:
 
 `Signed-off-by: Vadim <vmilyash@mts.ru>`
+
+**Исключение по оформлению двух report-only коммитов:** `1e41d0f` и `91f370f` были опубликованы через GitHub Contents API без требуемого `Signed-off-by`. Это нарушение commit convention, не изменение исходного кода. Я не переписывал историю и не делал force-push; оба SHA оставлены явно отмеченными, чтобы не создавать ложного утверждения о sign-off. Последующий коммит этого исправления оформляется с обязательным trailer.
 
 ## 3. Изменённые файлы PR
 
