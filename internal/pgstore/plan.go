@@ -1141,15 +1141,15 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 	for _, binding := range p.Payload.Identities {
 		ref, err := resolvePlanPrincipalRef(ctx, tx, binding.PrincipalRef, owner, binding.PrincipalRevision)
 		if err != nil || ref != principal {
-			return plan.ErrConflict
+			return fmt.Errorf("%w: Plan principal binding does not match authorization principal", plan.ErrConflict)
 		}
 		if principalRevision != 0 && principalRevision != binding.PrincipalRevision {
-			return plan.ErrConflict
+			return fmt.Errorf("%w: Plan identity bindings have different principal revisions", plan.ErrConflict)
 		}
 		principalRevision = binding.PrincipalRevision
 	}
 	if principalRevision == 0 {
-		return plan.ErrConflict
+		return fmt.Errorf("%w: Plan has no technical principal revision for authorization coverage", plan.ErrConflict)
 	}
 	var snapshotDoc []byte
 	if err := tx.QueryRow(ctx, `SELECT doc FROM target_snapshots WHERE id=$1`, p.Payload.Target.SnapshotRef).Scan(&snapshotDoc); err != nil {
@@ -1187,13 +1187,13 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 		currentClusterOwner.TeamID = teamID
 	}
 	if currentClusterOwner.Validate() != nil || currentClusterOwner != expectedClusterOwner {
-		return plan.ErrConflict
+		return fmt.Errorf("%w: authorization coverage target cluster owner changed", plan.ErrConflict)
 	}
 	if principal.Kind == identity.PrincipalTeam && (teamID == "" || principal.TeamID != teamID) {
-		return plan.ErrConflict
+		return fmt.Errorf("%w: Team principal does not own the target cluster", plan.ErrConflict)
 	}
 	if principal.Kind != identity.PrincipalTeam && principal.Kind != identity.PrincipalService {
-		return plan.ErrConflict
+		return fmt.Errorf("%w: unsupported principal kind for authorization coverage", plan.ErrConflict)
 	}
 	var now time.Time
 	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
@@ -1293,7 +1293,7 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 		// Inputs. The validator re-checks Phase 5 eligibility, strict Catalog inputs (incl. cross-field
 		// rules and digest), target constraints and the Approval floor; it never calls an Adapter.
 		if err := actionValidator(p.Payload.Operation, actionInput, resolved, p.Payload.Approvals); err != nil {
-			return err
+			return fmt.Errorf("authorization coverage Action validation: %w", err)
 		}
 		if principal.Kind == identity.PrincipalService && teamID != "" {
 			var matching []authorization.Delegation
@@ -1313,7 +1313,7 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 				matching = append(matching, delegation)
 			}
 			if len(matching) != 1 {
-				return plan.ErrConflict
+				return fmt.Errorf("%w: expected exactly one applicable Delegation for action %s/%s, found %d", plan.ErrConflict, p.Payload.Operation.Operation.ID, actionInput.Action.ID, len(matching))
 			}
 			expectedDelegations[matching[0].ID] = matching[0].Revision
 		}
@@ -1333,12 +1333,12 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 			matched++
 		}
 		if matched == 0 {
-			return plan.ErrConflict
+			return fmt.Errorf("%w: no current audited Grant covers action %s/%s for the exact target and principal revision %d", plan.ErrConflict, p.Payload.Operation.Operation.ID, actionInput.Action.ID, principalRevision)
 		}
 	}
 	if !planRevisionRefsEqual(recordedGrants, expectedGrants) ||
 		!planRevisionRefsEqual(recordedDelegations, expectedDelegations) {
-		return plan.ErrConflict
+		return fmt.Errorf("%w: Plan Grant/Delegation revision vector does not equal current applicable coverage (grants recorded=%d expected=%d, delegations recorded=%d expected=%d)", plan.ErrConflict, len(recordedGrants), len(expectedGrants), len(recordedDelegations), len(expectedDelegations))
 	}
 	return nil
 }
