@@ -64,7 +64,7 @@ func (a *App) composeDesktopTriggerWorker(graph *phase3file.Store, recorder audi
 	if err != nil {
 		return nil, err
 	}
-	targets, err := a.newDesktopAutonomousTargetResolver(graph, recorder)
+	targets, err := a.newDesktopAutonomousTargetResolver(graph, recorder, managers...)
 	if err != nil {
 		return nil, err
 	}
