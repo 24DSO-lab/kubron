@@ -120,7 +120,7 @@
         <table v-if="grants.length" class="identity-table">
           <thead><tr><th>{{ t('technicalIdentities.action') }}</th><th>{{ t('technicalIdentities.cluster') }}</th><th>{{ t('technicalIdentities.columns.state') }}</th><th>{{ t('technicalIdentities.columns.revision') }}</th><th>{{ t('technicalIdentities.expires') }}</th><th></th></tr></thead>
           <tbody><tr v-for="grant in grants" :key="grant.id">
-            <td>kubernetes.deployment.scale@1</td><td>{{ clusterName(grant.targets?.ClusterIDs?.[0] || grant.targets?.clusterIds?.[0] || '') }}</td>
+            <td>{{ t('technicalIdentities.actionScale') }}</td><td>{{ clusterName(grant.targets?.ClusterIDs?.[0] || grant.targets?.clusterIds?.[0] || '') }}</td>
             <td>{{ grantState(grant) }}</td><td>{{ grant.revision }}</td><td>{{ grant.expiresAt }}</td>
             <td><button class="btn btn-sm btn-danger" type="button" :disabled="grantBusy || grant.state === 'revoked'" @click="revokeSourceGrant(grant)">{{ t('technicalIdentities.revokeGrant') }}</button></td>
           </tr></tbody>
