@@ -415,7 +415,7 @@ users:
 		t.Fatalf("build production credential broker: %v", err)
 	}
 	broker := &d3Broker{Service: baseBroker}
-	a.broker = broker
+	SetBroker(a, broker)
 	a.initPlan()
 	if a.planErr != nil || a.planService == nil || a.planTrustedIdentity == nil || a.planGrantEvaluator == nil {
 		t.Fatalf("recompose production D1 Plan services: plan=%v identity=%v grant=%v", a.planErr, a.planTrustedIdentity, a.planGrantEvaluator)

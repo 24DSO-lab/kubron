@@ -9,7 +9,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"log/slog"
 	"reflect"
 	"strconv"
 
@@ -61,7 +60,6 @@ func (p *Processor) ProcessReceipt(ctx context.Context, processing trigger.Proce
 	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: receipt.OrganizationID}
 	facts, err := p.verifier.VerifyProcessing(ctx, owner, receipt.ID)
 	if err != nil {
-		slog.Warn("autonomous receipt handoff stage failed", "stage", "processing_verification", "class", handoffFailureClass(err))
 		return trigger.Handoff{}, ClassifyError(err)
 	}
 	if facts.FencingEpoch != receipt.FencingEpoch || facts.ReceiptState != string(trigger.ReceiptProcessing) {
@@ -84,7 +82,6 @@ func (p *Processor) ProcessReceipt(ctx context.Context, processing trigger.Proce
 		Owner: owner, Processing: processing, Processor: processor,
 	})
 	if err != nil {
-		slog.Warn("autonomous receipt handoff stage failed", "stage", "plan_commit", "class", handoffFailureClass(err))
 		return trigger.Handoff{}, ClassifyError(err)
 	}
 	if committed.Validate() != nil || !committed.Owner.Equal(owner) || !committedPlanMatchesReceipt(committed, receipt, processing.MappingDigest(), facts, processor) {
@@ -98,7 +95,6 @@ func (p *Processor) ProcessReceipt(ctx context.Context, processing trigger.Proce
 		IdempotencyKey: run.IdempotencyKey(key),
 	})
 	if err != nil {
-		slog.Warn("autonomous receipt handoff stage failed", "stage", "run_commit", "class", handoffFailureClass(err))
 		return trigger.Handoff{}, ClassifyError(err)
 	}
 	handoff := trigger.Handoff{PlanID: committed.ID, PlanDigest: committed.Digest, RunID: string(runReceipt.Run().ID())}
@@ -125,29 +121,6 @@ func committedPlanMatchesReceipt(committed plan.Plan, receipt trigger.Receipt, m
 		autonomous.Receipt.State == string(trigger.ReceiptProcessing) && autonomous.Receipt.FencingEpoch <= receipt.FencingEpoch &&
 		autonomous.SourcePrincipal.Kind == string(receipt.SourcePrincipal.Kind) && autonomous.SourcePrincipal.ID == receipt.SourcePrincipal.ID &&
 		autonomous.ProcessorPrincipal == processor && committed.Payload.Provenance.TriggerRef == receipt.TriggerID
-}
-
-// handoffFailureClass returns only static categories: receipt/Plan/Run identifiers and dependency error
-// text are deliberately excluded from logs.
-func handoffFailureClass(err error) string {
-	switch {
-	case errors.Is(err, plan.ErrConflict):
-		return "plan_conflict"
-	case errors.Is(err, plan.ErrUnavailable):
-		return "plan_unavailable"
-	case errors.Is(err, plan.ErrForbidden):
-		return "plan_forbidden"
-	case errors.Is(err, run.ErrUnavailable):
-		return "run_unavailable"
-	case errors.Is(err, run.ErrForbidden):
-		return "run_forbidden"
-	case errors.Is(err, trigger.ErrConflict):
-		return "receipt_conflict"
-	case errors.Is(err, trigger.ErrUnavailable):
-		return "receipt_unavailable"
-	default:
-		return "dependency_failure"
-	}
 }
 
 // ClassifyError marks known authorization and integrity denials as permanent worker rejections.
