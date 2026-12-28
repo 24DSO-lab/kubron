@@ -21,16 +21,16 @@ const desktopTriggerProcessorDisplayName = "Kubron Desktop Trigger Processor"
 
 // DesktopLocalPermissionGrantView excludes the Critical Audit and mutation identifiers.
 type DesktopLocalPermissionGrantView struct {
-	ID                string
-	Revision          uint64
-	Principal         identity.PrincipalRef
-	PrincipalRevision uint64
-	Permission        string
-	ClusterID         string
-	TeamID            string
-	State             string
-	ExpiresAt         time.Time
-	CreatedBy         identity.ActorRef
+	ID                string                `json:"id"`
+	Revision          uint64                `json:"revision"`
+	Principal         identity.PrincipalRef `json:"principal"`
+	PrincipalRevision uint64                `json:"principalRevision"`
+	Permission        string                `json:"permission"`
+	ClusterID         string                `json:"clusterId"`
+	TeamID            string                `json:"teamId"`
+	State             string                `json:"state"`
+	ExpiresAt         time.Time             `json:"expiresAt"`
+	CreatedBy         identity.ActorRef     `json:"createdBy"`
 }
 
 func desktopLocalPermissionGrantView(g authorization.LocalPermissionGrant) DesktopLocalPermissionGrantView {
@@ -406,10 +406,6 @@ func (a *App) ListDesktopLocalPermissionGrants(principalID string) ([]DesktopLoc
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	svc, _, err := a.desktopProcessorAuthorizationService(ctx)
-	if err != nil {
-		return nil, err
-	}
 	graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store })
 	if !ok || graphStore.Phase3Graph() == nil || graphStore.Phase3Graph().Authorization == nil {
 		return nil, authorization.ErrUnavailable
@@ -417,9 +413,6 @@ func (a *App) ListDesktopLocalPermissionGrants(principalID string) ([]DesktopLoc
 	principal := identity.PrincipalRef{Kind: identity.PrincipalService, ID: principalID, OrgID: target.LocalOrgID}
 	if principal.Validate() != nil {
 		return nil, authorization.ErrInvalid
-	}
-	if _, err := a.newDesktopIdentityService(graphStore.Phase3Graph(), a.criticalAudit); err != nil {
-		return nil, err
 	}
 	items, err := graphStore.Phase3Graph().Authorization.ListLocalPermissionGrants(ctx, principal)
 	if err != nil {
@@ -429,6 +422,5 @@ func (a *App) ListDesktopLocalPermissionGrants(principalID string) ([]DesktopLoc
 	for _, item := range items {
 		out = append(out, desktopLocalPermissionGrantView(item))
 	}
-	_ = svc
 	return out, nil
 }

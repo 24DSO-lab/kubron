@@ -336,7 +336,8 @@ async function loadIdentities() {
   const owner = selectedOwner.value
   if (!owner) { identities.value = []; return }
   try {
-    identities.value = (await callApp('ListTechnicalIdentities', ownerArg(owner)) ?? []) as TechnicalIdentity[]
+    identities.value = ((await callApp('ListTechnicalIdentities', ownerArg(owner)) ?? []) as TechnicalIdentity[])
+      .filter(x => x.displayName !== 'Kubron Desktop Trigger Processor')
     if (selected.value) {
       selected.value = identities.value.find(x => x.id === selected.value?.id) ?? null
       if (selected.value) await loadBindings()
