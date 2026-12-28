@@ -610,6 +610,11 @@ func expectedDesktopRevisions(p plan.Plan, catalogVersion string, scheduled bool
 		if err := add("processor-principal", a.ProcessorPrincipal.ID, a.ProcessorPrincipal.Revision); err != nil {
 			return nil, "", "", err
 		}
+		if a.Rollout != nil {
+			if err := add("rollout", a.Rollout.ID, a.Rollout.Revision); err != nil {
+				return nil, "", "", err
+			}
+		}
 	}
 	if !technical {
 		if err := add("local-user", userID, 1); err != nil {
@@ -820,6 +825,10 @@ func (r *DesktopFactRevalidator) validateForExecution(ctx context.Context, owner
 			"technical-principal", "technical-binding", "technical-credential",
 			"grant", "authorization-grant", "delegation", "authorization-delegation":
 			// Re-resolved by the shared D1 Plan-bound reviewer after this complete vector check.
+		case "rollout":
+			// The committed Run carries the immutable rollout scope/revision and each
+			// Step carries the exact target binding. Rollout admission re-reads the
+			// authoritative head before dispatch; here we bind the vector to provenance.
 		case "processor-principal":
 			ferr = r.validateAutonomousProcessor(ctx, p, item.Ref, item.Value)
 		case "local-permission":
