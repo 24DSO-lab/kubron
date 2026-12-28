@@ -298,6 +298,11 @@ func (a *App) startDesktopTriggerRuntime(graph *phase3file.Store, recorder audit
 
 // startDesktopTriggerRuntimeLocked must be called with triggerLifecycleMu held.
 func (a *App) startDesktopTriggerRuntimeLocked(graph *phase3file.Store, recorder audit.CriticalRecorder, managers ...planidentity.PlanConnectionManager) {
+	a.startDesktopTriggerRuntimeLockedWithProcessorWrapper(graph, recorder, nil, managers...)
+}
+
+func (a *App) startDesktopTriggerRuntimeLockedWithProcessorWrapper(graph *phase3file.Store, recorder audit.CriticalRecorder,
+	wrap func(trigger.ReceiptProcessor) trigger.ReceiptProcessor, managers ...planidentity.PlanConnectionManager) {
 	if a.triggerStopping || a.triggerRuntime != nil || a.runRuntime == nil || a.webPlan {
 		return
 	}
@@ -305,6 +310,13 @@ func (a *App) startDesktopTriggerRuntimeLocked(graph *phase3file.Store, recorder
 	if err != nil {
 		slog.Warn("Desktop Trigger processing is disabled; trusted processor composition is unavailable", "error", err)
 		return
+	}
+	if wrap != nil {
+		worker.Processor = wrap(worker.Processor)
+		if err := worker.Validate(); err != nil {
+			slog.Warn("Desktop Trigger processor wrapper is invalid; Autonomous processing remains disabled", "error", err)
+			return
+		}
 	}
 	a.startDesktopTriggerWorkerLocked(worker.Tick, worker.WorkerID)
 }

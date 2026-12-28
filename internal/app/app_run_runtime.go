@@ -17,6 +17,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 	"github.com/24DSO-lab/kubron/internal/target"
+	"github.com/24DSO-lab/kubron/internal/trigger"
 )
 
 // desktopRunStopTimeout bounds how long process shutdown waits for in-flight Run Engine items;
@@ -33,6 +34,7 @@ type desktopRunRuntimeTestOptions struct {
 	tuning                RunRuntimeTuning
 	wrapReviewer          func(engineReviewer) engineReviewer
 	disableTriggerRuntime bool
+	wrapTriggerProcessor func(trigger.ReceiptProcessor) trigger.ReceiptProcessor
 }
 
 func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
@@ -76,7 +78,11 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 	// worker on a later pass; never replace or restart an already-running Engine.
 	if a.runRuntime != nil {
 		if len(testOptions) != 1 || !testOptions[0].disableTriggerRuntime {
-			a.startDesktopTriggerRuntimeLocked(graph, recorder, triggerManagers...)
+			if len(testOptions) == 1 && testOptions[0].wrapTriggerProcessor != nil {
+				a.startDesktopTriggerRuntimeLockedWithProcessorWrapper(graph, recorder, testOptions[0].wrapTriggerProcessor, triggerManagers...)
+			} else {
+				a.startDesktopTriggerRuntimeLocked(graph, recorder, triggerManagers...)
+			}
 		}
 		return
 	}
@@ -208,7 +214,11 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 	a.runRuntime = rt
 	slog.Info("run engine workers started", "worker", rt.WorkerID(), "allowed_actions", rt.AllowedActions())
 	if !disableTriggerRuntime {
-		a.startDesktopTriggerRuntimeLocked(graph, recorder, triggerManagers...)
+		if len(testOptions) == 1 && testOptions[0].wrapTriggerProcessor != nil {
+			a.startDesktopTriggerRuntimeLockedWithProcessorWrapper(graph, recorder, testOptions[0].wrapTriggerProcessor, triggerManagers...)
+		} else {
+			a.startDesktopTriggerRuntimeLocked(graph, recorder, triggerManagers...)
+		}
 	}
 }
 
