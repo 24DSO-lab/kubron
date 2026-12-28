@@ -234,9 +234,11 @@ func (v desktopAutonomousRunCommitValidator) ValidateAutonomousRun(ctx context.C
 	return nil
 }
 
-type desktopAutonomousRunAuthorizationError struct { reasonCode string }
+type desktopAutonomousRunAuthorizationError struct{ reasonCode string }
 
-func (e desktopAutonomousRunAuthorizationError) Error() string { return "app: autonomous Run commit denied" }
+func (e desktopAutonomousRunAuthorizationError) Error() string {
+	return "app: autonomous Run commit denied"
+}
 func (e desktopAutonomousRunAuthorizationError) Unwrap() error { return run.ErrForbidden }
 func (e desktopAutonomousRunAuthorizationError) SafeReasonCode() string { return e.reasonCode }
 

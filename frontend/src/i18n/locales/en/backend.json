@@ -1624,5 +1624,9 @@
   "autonomousPlanIncompleteProcessingDelegationProvenance": "{p0}: incomplete processing delegation provenance",
   "autonomousPlanNotBoundToProcessingReceipt": "{p0}: committed Plan is not bound to the processing receipt",
   "autonomousPlanReplayNotBoundToProcessingReceipt": "{p0}: idempotent Plan replay is not bound to the processing receipt",
-  "autonomousPlanReplayReceiptMismatch": "{p0}: autonomous Plan replay receipt mismatch"
+  "autonomousPlanReplayReceiptMismatch": "{p0}: autonomous Plan replay receipt mismatch",
+  "{p0}: receipt snapshot differs: {p1}": "{p0}: receipt snapshot differs: {p1}",
+  "{p0}: {p1}: {p2}": "{p0}: {p1}: {p2}",
+  "{p0}: {p1}: {p2}; audit outcome: {p3}": "{p0}: {p1}: {p2}; audit outcome: {p3}",
+  "{p0}: autonomous evidence unavailable: {p1}": "{p0}: autonomous evidence unavailable: {p1}"
 }

@@ -381,14 +381,15 @@ func bindAutonomousRollout(run Run, steps []Step, p plan.Plan, a plan.Autonomous
 	return bound, steps, manifest, nil
 }
 
-
 // autonomousRunAuthorizationError retains the public forbidden classification while exposing
 // only a bounded reason code to trusted internal diagnostics.
 type autonomousRunAuthorizationError struct {
 	reasonCode string
 }
 
-func (e autonomousRunAuthorizationError) Error() string { return "run: autonomous authorization denied" }
+func (e autonomousRunAuthorizationError) Error() string {
+	return "run: autonomous authorization denied"
+}
 func (e autonomousRunAuthorizationError) Unwrap() error { return ErrForbidden }
 func (e autonomousRunAuthorizationError) SafeReasonCode() string { return e.reasonCode }
 

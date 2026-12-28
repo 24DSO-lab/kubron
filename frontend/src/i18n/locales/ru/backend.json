@@ -1624,5 +1624,9 @@
   "autonomousPlanIncompleteProcessingDelegationProvenance": "{p0}: неполная provenance делегирования обработки",
   "autonomousPlanNotBoundToProcessingReceipt": "{p0}: зафиксированный Plan не связан с квитанцией обработки",
   "autonomousPlanReplayNotBoundToProcessingReceipt": "{p0}: повтор Plan по idempotency не связан с квитанцией обработки",
-  "autonomousPlanReplayReceiptMismatch": "{p0}: квитанция повтора Autonomous Plan не совпадает"
+  "autonomousPlanReplayReceiptMismatch": "{p0}: квитанция повтора Autonomous Plan не совпадает",
+  "{p0}: receipt snapshot differs: {p1}": "{p0}: снимок receipt не совпадает: {p1}",
+  "{p0}: {p1}: {p2}": "{p0}: {p1}: {p2}",
+  "{p0}: {p1}: {p2}; audit outcome: {p3}": "{p0}: {p1}: {p2}; результат аудита: {p3}",
+  "{p0}: autonomous evidence unavailable: {p1}": "{p0}: данные автономного режима недоступны: {p1}"
 }

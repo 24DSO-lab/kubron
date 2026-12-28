@@ -204,9 +204,13 @@ func processorFailureReasonCode(err error) string {
 	var coded interface{ SafeReasonCode() string }
 	if errors.As(err, &coded) && coded != nil {
 		code := coded.SafeReasonCode()
-		if code == "" || len(code) > 64 { return "" }
+		if code == "" || len(code) > 64 {
+			return ""
+		}
 		for _, r := range code {
-			if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' { return "" }
+			if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' {
+				return ""
+			}
 		}
 		return code
 	}

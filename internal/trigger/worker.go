@@ -53,11 +53,11 @@ const (
 // ProcessorFailure preserves an internal cause for errors.Is while exposing only a safe stage and reason.
 // The Worker deliberately does not render Cause, because adapter and credential errors can be sensitive.
 type ProcessorFailure struct {
-	Stage     ProcessorStage
+	Stage      ProcessorStage
 	Reason     ProcessorFailureReason
 	ReasonCode string
-	CauseType string
-	Cause     error
+	CauseType  string
+	Cause      error
 }
 
 func (e *ProcessorFailure) Error() string {
@@ -71,7 +71,9 @@ func (e *ProcessorFailure) Error() string {
 	}
 	switch e.Reason {
 	case ProcessorFailureConflict, ProcessorFailureUnavailable, ProcessorFailureForbidden, ProcessorFailureInvalid:
-		if e.ReasonCode != "" { return stage + " (" + string(e.Reason) + ": " + e.ReasonCode + ")" }
+		if e.ReasonCode != "" {
+			return stage + " (" + string(e.Reason) + ": " + e.ReasonCode + ")"
+		}
 		return stage + " (" + string(e.Reason) + ")"
 	default:
 		if e.CauseType != "" {

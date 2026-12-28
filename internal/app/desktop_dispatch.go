@@ -23,10 +23,10 @@ import (
 const desktopDeploymentID = "desktop-local"
 
 type desktopDispatchTrustResolver struct {
-	deploymentID string
-	identities   *planidentity.Resolver
-	coord    desktopDispatchFence
-	controls desktopDispatchControls
+	deploymentID       string
+	identities         *planidentity.Resolver
+	coord              desktopDispatchFence
+	controls           desktopDispatchControls
 	autonomousEvidence securitygate.AutonomousEvidenceSource
 }
 
