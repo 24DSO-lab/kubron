@@ -290,6 +290,10 @@ func (s *AutonomousRunService) CreateAutonomousRun(ctx context.Context, c Autono
 	}
 	receipt, err := s.runs.CreateRun(ctx, request)
 	if errors.Is(err, ErrForbidden) {
+		var coded interface{ SafeReasonCode() string }
+		if errors.As(err, &coded) && coded != nil && safeAutonomousReasonCode(coded.SafeReasonCode()) {
+			return CreateRunReceipt{}, err
+		}
 		return CreateRunReceipt{}, autonomousRunAuthorizationError{reasonCode: "run_repository_create_denied"}
 	}
 	if err != nil && (errors.Is(err, ErrOutcomeUnknown) || errors.Is(err, ErrUnavailable)) {
@@ -387,3 +391,15 @@ type autonomousRunAuthorizationError struct {
 func (e autonomousRunAuthorizationError) Error() string { return "run: autonomous authorization denied" }
 func (e autonomousRunAuthorizationError) Unwrap() error { return ErrForbidden }
 func (e autonomousRunAuthorizationError) SafeReasonCode() string { return e.reasonCode }
+
+func safeAutonomousReasonCode(code string) bool {
+	if code == "" || len(code) > 64 {
+		return false
+	}
+	for _, r := range code {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' {
+			return false
+		}
+	}
+	return true
+}
