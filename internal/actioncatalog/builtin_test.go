@@ -150,8 +150,8 @@ func TestBuiltinCatalogContainsDeploymentScaleAction(t *testing.T) {
 	if action.Approvals == nil || action.Approvals.Quorum != 1 || !action.Approvals.RequireApproverDistinctFromInitiator {
 		t.Fatalf("unexpected approvals: %#v", action.Approvals)
 	}
-	if action.AutonomousApprovals == nil || action.AutonomousApprovals.Quorum != 0 {
-		t.Fatalf("autonomous execution must use its separately reviewed non-interactive approval contract: %#v", action.AutonomousApprovals)
+	if action.AutonomousApprovals == nil || action.AutonomousApprovals.Quorum != 1 || !action.AutonomousApprovals.RequireApproverDistinctFromInitiator {
+		t.Fatalf("unexpected autonomous approvals: %#v", action.AutonomousApprovals)
 	}
 
 	// Verify retry/recovery
