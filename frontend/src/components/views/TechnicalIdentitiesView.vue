@@ -104,6 +104,8 @@
       </table>
       <p v-else-if="!bindingsLoading" class="muted">{{ t('technicalIdentities.noBindings') }}</p>
 
+      <CredentialProvisioningPanel v-if="selected" :principal="identityRef(selected)" :bindings="bindings" @changed="loadBindings" />
+
       <section class="identity-grants">
         <h3>{{ t('technicalIdentities.sourceGrantsTitle') }}</h3>
         <p class="identity-sub">{{ t('technicalIdentities.sourceGrantsHint') }}</p>
@@ -179,6 +181,7 @@ import { askConfirm } from '../../resources/confirm'
 import { errorText } from '../../composables/errorText'
 import { useNotifications } from '../../composables/useNotifications'
 import { useClusters } from '../../composables/useClusters'
+import CredentialProvisioningPanel from '../credential/CredentialProvisioningPanel.vue'
 import type { ClusterStatus } from '../../types'
 
 interface OwnerScope {
