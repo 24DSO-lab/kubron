@@ -138,6 +138,7 @@
 - `internal/trigger/worker_test.go`
 - `internal/webphase6/autonomous_permission_postgres_test.go`
 - `scripts/i18n-check.mjs`
+- `PR458_FINAL_ACCEPTANCE.md` (этот отчёт; report-only file)
 
 </details>
 
