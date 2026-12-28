@@ -165,7 +165,21 @@ func processorFailure(stage trigger.ProcessorStage, cause error) error {
 		errors.Is(cause, target.ErrInvalid):
 		reason = trigger.ProcessorFailureInvalid
 	}
-	return &trigger.ProcessorFailure{Stage: stage, Reason: reason, Cause: ClassifyError(cause)}
+	return &trigger.ProcessorFailure{Stage: stage, Reason: reason, CauseType: processorErrorType(cause), Cause: ClassifyError(cause)}
+}
+
+func processorErrorType(err error) string {
+	for err != nil {
+		next := errors.Unwrap(err)
+		if next == nil {
+			break
+		}
+		err = next
+	}
+	if err == nil {
+		return ""
+	}
+	return reflect.TypeOf(err).String()
 }
 
 func permanentHandoffRejection(cause error) error {
