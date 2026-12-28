@@ -10,7 +10,7 @@
 - Целевая ветка: `refactor`
 - Проверенный HEAD: `cf3a4a2e9df6b8da47df7f14166a9208b657c0ad`
 - PR: открыт, Draft; merge не выполнялся.
-- GitHub показывает 551 commit в истории PR и 99 изменённых файлов. Список ниже — полный список файлов, возвращённый GitHub для PR. Ссылки на [commits](https://github.com/24DSO-lab/kubron/pull/458/commits) и [Files changed](https://github.com/24DSO-lab/kubron/pull/458/files).
+- GitHub показывает 551 commit в истории PR. PR содержит 99 файлов реализации/документации, перечисленных ниже, плюс этот итоговый отчёт — всего 100 изменённых файлов после его добавления. Ссылки на [commits](https://github.com/24DSO-lab/kubron/pull/458/commits) и [Files changed](https://github.com/24DSO-lab/kubron/pull/458/files).
 
 ## 2. Коммиты финальной стабилизации
 
@@ -25,7 +25,8 @@
 | [5a94266](https://github.com/24DSO-lab/kubron/commit/5a9426606d930399b15a1c7a7258cb39f1e2fd5f) | Восстановление полного readiness change set |
 | [0832e63](https://github.com/24DSO-lab/kubron/commit/0832e635f58796925470b480fc4907599d97833e) | Исправление test adapter declaration в crash recovery test |
 | [fcd1965](https://github.com/24DSO-lab/kubron/commit/fcd196559ea9398012eb9c32c2b55dfe147a3fea) | Устранение фиксированного Sleep при проверке receipt lease fencing |
-| [cf3a4a2](https://github.com/24DSO-lab/kubron/commit/cf3a4a2e9df6b8da47df7f14166a9208b657c0ad) | Устранение фиксированного Sleep при проверке stale-fact dispatch denial; финальный HEAD |
+| [cf3a4a2](https://github.com/24DSO-lab/kubron/commit/cf3a4a2e9df6b8da47df7f14166a9208b657c0ad) | Устранение фиксированного Sleep при проверке stale-fact dispatch denial; финальный implementation HEAD |
+| [3697d2d](https://github.com/24DSO-lab/kubron/commit/3697d2db8c97d5b00aa5baa053eda098bb0a0c64) | Первоначальная публикация этого итогового отчёта (report-only commit) |
 
 Все перечисленные коммиты содержат обязательный trailer:
 
