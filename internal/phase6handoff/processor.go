@@ -95,7 +95,7 @@ func (p *Processor) ProcessReceipt(ctx context.Context, processing trigger.Proce
 		IdempotencyKey: run.IdempotencyKey(key),
 	})
 	if err != nil {
-		return trigger.Handoff{}, fmt.Errorf("create Autonomous Run: %w", ClassifyError(err))
+		return trigger.Handoff{}, &trigger.ProcessorFailure{Stage: trigger.ProcessorStageCreateRun, Cause: ClassifyError(err)}
 	}
 	handoff := trigger.Handoff{PlanID: committed.ID, PlanDigest: committed.Digest, RunID: string(runReceipt.Run().ID())}
 	if handoff.Validate() != nil {
