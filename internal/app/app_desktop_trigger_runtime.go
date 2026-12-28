@@ -101,7 +101,7 @@ func (a *App) composeDesktopTriggerWorker(graph *phase3file.Store, recorder audi
 	if err != nil {
 		return nil, err
 	}
-	processor, err := phase6handoff.New(plans, runs, verifier)
+	processor, err := phase6handoff.New(desktopAutonomousPlanCreator{coord: graph.Coord, inner: plans}, runs, verifier)
 	if err != nil {
 		return nil, err
 	}
