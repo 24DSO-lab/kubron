@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -174,6 +175,23 @@ func TestWorkerLeavesTransientOutcomeForFencedRetry(t *testing.T) {
 	receipt, err = inbox.Get(context.Background(), "org-1", "source-1", "event-1")
 	if err != nil || receipt.State != ReceiptCompleted || receipt.FencingEpoch != 2 || receipt.LeaseOwner != "" {
 		t.Fatalf("expired lease was not reclaimed with a new epoch: %+v, %v", receipt, err)
+	}
+}
+
+func TestWorkerExposesSafeProcessorFailureStageWithoutCause(t *testing.T) {
+	ingress, inbox := acceptWorkerFixture(t, time.Now().UTC())
+	worker := Worker{Ingress: ingress, Pending: inbox, WorkerID: "worker-a", Lease: time.Minute, BatchSize: 1,
+		Processor: receiptProcessorFunc(func(context.Context, ProcessingContext) (Handoff, error) {
+			return Handoff{}, &ProcessorFailure{Stage: ProcessorStageCreatePlan, Cause: errors.New("secret credential payload")}
+		})}
+	_, err := worker.Tick(context.Background())
+	if !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), string(ProcessorStageCreatePlan)) ||
+		strings.Contains(err.Error(), "secret credential payload") {
+		t.Fatalf("processor failure diagnostic was not safely classified: %v", err)
+	}
+	receipt, readErr := inbox.Get(context.Background(), "org-1", "source-1", "event-1")
+	if readErr != nil || receipt.State != ReceiptProcessing {
+		t.Fatalf("ambiguous processor failure must retain the receipt lease: %+v, %v", receipt, readErr)
 	}
 }
 
