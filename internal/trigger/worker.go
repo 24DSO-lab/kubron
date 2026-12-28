@@ -183,9 +183,13 @@ func (w *Worker) ProcessClaimed(ctx context.Context, batch ClaimBatch) (int, err
 			}
 			return processed + 1, nil
 		}
-		// Keep the recoverable ErrUnavailable classification while preserving the
-		// underlying cause for diagnostics. Do not complete or reject an ambiguous receipt.
-		return processed, fmt.Errorf("%w: receipt processor: %w", ErrUnavailable, processErr)
+		// Expose only a stable stage code from trusted handoff processors. Arbitrary
+		// processor errors may contain credentials or payloads and must stay redacted.
+		var diagnostic *ProcessorFailure
+		if errors.As(processErr, &diagnostic) && diagnostic != nil {
+			return processed, fmt.Errorf("%w: %s", ErrUnavailable, diagnostic.Error())
+		}
+		return processed, ErrUnavailable
 	}
 	if handoff.Validate() != nil {
 		return processed, ErrUnavailable
