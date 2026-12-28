@@ -22,6 +22,41 @@ type Handoff struct {
 	RunID      string
 }
 
+// ProcessorStage is a bounded diagnostic category for the durable receipt handoff.
+type ProcessorStage string
+
+const (
+	ProcessorStageVerifyProcessing ProcessorStage = "verify_processing"
+	ProcessorStageCreatePlan       ProcessorStage = "create_plan"
+	ProcessorStageCreateRun        ProcessorStage = "create_run"
+)
+
+// ProcessorFailure preserves an internal cause for errors.Is while exposing only a safe stage.
+// The Worker deliberately does not render Cause, because adapter and credential errors can be sensitive.
+type ProcessorFailure struct {
+	Stage ProcessorStage
+	Cause error
+}
+
+func (e *ProcessorFailure) Error() string {
+	if e == nil {
+		return "trigger: receipt processor failed"
+	}
+	switch e.Stage {
+	case ProcessorStageVerifyProcessing, ProcessorStageCreatePlan, ProcessorStageCreateRun:
+		return "trigger: receipt processor failed at " + string(e.Stage)
+	default:
+		return "trigger: receipt processor failed"
+	}
+}
+
+func (e *ProcessorFailure) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Cause
+}
+
 func (h Handoff) Validate() error {
 	if !identity.ValidID(h.PlanID) || !validDigest(h.PlanDigest) || !identity.ValidID(h.RunID) {
 		return ErrInvalid
