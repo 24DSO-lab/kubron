@@ -805,6 +805,9 @@ func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 	if err != nil {
 		t.Fatalf("second real Plan Draft → Commit: %v", err)
 	}
+	if _, err := d3AppendPlanApproval(a, secondPlan); err != nil {
+		t.Fatalf("approve second Plan before testing Run commit revocation: %v", err)
+	}
 	secondDigest, err := trigger.ReceiptDigest(secondReceipt)
 	if err != nil {
 		t.Fatal(err)
@@ -950,6 +953,9 @@ func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("Plan before Run Grant expiry: %v", err)
+	}
+	if _, err := d3AppendPlanApproval(a, expiryPlan); err != nil {
+		t.Fatalf("approve Plan before testing Run Grant expiry: %v", err)
 	}
 	expiryDigest, err := trigger.ReceiptDigest(expiryReceipt)
 	if err != nil {

@@ -592,7 +592,7 @@ func (p *d3ApprovalProcessor) ProcessReceipt(ctx context.Context, processing tri
 	}
 	receipt := processing.Receipt()
 	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: receipt.OrganizationID}
-	sum := sha256.Sum256([]byte(owner.OrganizationID + "\\x00" + owner.TeamID + "\\x00" + receipt.ID))
+	sum := sha256.Sum256([]byte(owner.OrganizationID + "\x00" + owner.TeamID + "\x00" + receipt.ID))
 	commitKey := "acm-" + hex.EncodeToString(sum[:16])
 	committed, lookupErr := p.commits.GetCommitByIdempotency(ctx, owner, commitKey)
 	if lookupErr != nil {
