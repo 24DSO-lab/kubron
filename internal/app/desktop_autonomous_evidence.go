@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/audit"
@@ -143,6 +144,10 @@ func readConsistentDesktopReceiptEvidence(ctx context.Context, reader desktopAut
 			facts.ReceiptRunID == receipt.RunID && facts.ReceiptLeaseUntil.Equal(receipt.LeaseUntil) {
 			return receipt, facts, nil
 		}
+		if attempt == maxAttempts-1 {
+			return trigger.Receipt{}, run.AutonomousProcessingFacts{}, fmt.Errorf("%w: receipt snapshot differs: %s",
+				run.ErrForbidden, desktopReceiptEvidenceMismatch(receipt, facts, owner, receiptID, digest, digestErr))
+		}
 	}
 	return trigger.Receipt{}, run.AutonomousProcessingFacts{}, run.ErrForbidden
 }
@@ -197,7 +202,7 @@ func (s *desktopAutonomousEvidenceSource) ResolveAutonomousEvidence(ctx context.
 		)
 		if err != nil {
 			if errors.Is(err, run.ErrForbidden) {
-				return deny("receipt snapshot or processing facts mismatch")
+				return deny(err.Error())
 			}
 			return securitygate.AutonomousEvidence{}, err
 		}
@@ -243,8 +248,8 @@ func (s *desktopAutonomousEvidenceSource) ResolveAutonomousEvidence(ctx context.
 	if err != nil {
 		return deny("current plan facts could not be resolved")
 	}
-	if reason := desktopAutonomousPlanFactsMismatch(req.Plan, currentFacts); reason != "" {
-		return deny("current plan facts differ: " + reason)
+	if differences := desktopAutonomousPlanFactsDiff(req.Plan, currentFacts); len(differences) != 0 {
+		return deny("current plan facts differ:\n" + strings.Join(differences, "\n"))
 	}
 	preconditionsAt, err := s.preconditions.VerifyAutonomousActionPreconditions(ctx, req.Plan, req.RunID, req.StepID, req.Action)
 	if err != nil {
@@ -288,6 +293,103 @@ func (s *desktopAutonomousEvidenceSource) ResolveAutonomousEvidence(ctx context.
 		PrincipalRevision: identity.PrincipalRevision, CredentialBindingRef: identity.CredentialBindingRef,
 		CredentialBindingRevision: identity.CredentialBindingRevision,
 	}, nil
+}
+
+func desktopReceiptEvidenceMismatch(receipt trigger.Receipt, facts run.AutonomousProcessingFacts,
+	owner run.OwnerScope, receiptID, digest string, digestErr error) string {
+	var differences []string
+	add := func(field string, expected, actual any) {
+		if !reflect.DeepEqual(expected, actual) {
+			differences = append(differences, fmt.Sprintf("%s: expected=%#v actual=%#v", field, expected, actual))
+		}
+	}
+	add("receipt.id", receiptID, receipt.ID)
+	add("receipt.digest", digest, facts.ReceiptDigest)
+	add("receipt.digest_error", nil, errorString(digestErr))
+	add("owner", owner, facts.Owner)
+	add("receipt_id", receiptID, facts.ReceiptID)
+	add("fencing_epoch", receipt.FencingEpoch, facts.FencingEpoch)
+	add("state", string(receipt.State), facts.ReceiptState)
+	add("plan_id", receipt.PlanID, facts.ReceiptPlanID)
+	add("plan_digest", receipt.PlanDigest, facts.ReceiptPlanDigest)
+	add("run_id", receipt.RunID, facts.ReceiptRunID)
+	add("lease_until", receipt.LeaseUntil, facts.ReceiptLeaseUntil)
+	if len(differences) == 0 {
+		differences = append(differences, "receipt handoff state or snapshot validation differs")
+	}
+	return strings.Join(differences, "; ")
+}
+
+func errorString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+func desktopAutonomousPlanFactsDiff(committed plan.Plan, current plan.AutonomousPlanFacts) []string {
+	var differences []string
+	add := func(field string, expected, actual any) {
+		if !reflect.DeepEqual(expected, actual) {
+			differences = append(differences, fmt.Sprintf("%s: committed=%#v current=%#v", field, expected, actual))
+		}
+	}
+	if current.Autonomous == nil || committed.Payload.Autonomous == nil {
+		return []string{"autonomous provenance: missing on one side"}
+	}
+	add("owner", committed.Owner, current.Owner)
+	add("target_binding", committed.Payload.Target, current.TrustedPlanFacts.Target)
+	add("identities", committed.Payload.Identities, current.Identities)
+	add("policy", committed.Payload.Policy, current.Policy)
+	add("approvals", committed.Payload.Approvals, current.Approvals)
+	add("provenance.initiator", committed.Payload.Provenance.Initiator, current.Provenance.Initiator)
+	add("provenance.trigger_kind", committed.Payload.Provenance.TriggerKind, current.Provenance.TriggerKind)
+	add("provenance.trigger_ref", committed.Payload.Provenance.TriggerRef, current.Provenance.TriggerRef)
+	add("operation", committed.Payload.Operation.Operation, current.Operation)
+	add("action_input_digests", desktopActionInputDigests(committed.Payload.Operation.Actions),
+		desktopActionInputDigests(current.Inputs))
+	add("resolved_target", committed.Payload.Autonomous.Target, desktopAutonomyTarget(current.Target))
+	add("autonomous_source", committed.Payload.Autonomous.Source, current.Autonomous.Source)
+	add("autonomous_trigger", committed.Payload.Autonomous.Trigger, current.Autonomous.Trigger)
+	add("autonomous_processor", committed.Payload.Autonomous.ProcessorPrincipal, current.Autonomous.ProcessorPrincipal)
+	add("autonomous_deployment", committed.Payload.Autonomous.DeploymentID, current.Autonomous.DeploymentID)
+	add("autonomous_action", committed.Payload.Autonomous.Action, current.Autonomous.Action)
+	add("autonomous_action_input_digest", committed.Payload.Autonomous.ActionInputDigest, current.Autonomous.ActionInputDigest)
+	add("autonomous_budgets", committed.Payload.Autonomous.Budgets, current.Autonomous.Budgets)
+	add("autonomous_time_window", committed.Payload.Autonomous.TimeWindow, current.Autonomous.TimeWindow)
+	add("autonomous_rollout", committed.Payload.Autonomous.Rollout, current.Autonomous.Rollout)
+	add("revisions", desktopRevisionItems(committed.Payload.Revisions), desktopRevisionItems(current.Revisions))
+	if committed.Payload.Revisions.FenceDomain != current.Revisions.FenceDomain {
+		add("revision_fence_domain", committed.Payload.Revisions.FenceDomain, current.Revisions.FenceDomain)
+	}
+	if committed.Payload.Autonomous.Receipt.Digest != current.Autonomous.Receipt.Digest {
+		add("receipt_digest", committed.Payload.Autonomous.Receipt.Digest, current.Autonomous.Receipt.Digest)
+	}
+	if committed.Payload.Autonomous.Receipt.FencingEpoch != current.Autonomous.Receipt.FencingEpoch {
+		differences = append(differences, fmt.Sprintf("receipt_fencing_epoch: committed=%d current=%d (monotonic advancement is allowed)",
+			committed.Payload.Autonomous.Receipt.FencingEpoch, current.Autonomous.Receipt.FencingEpoch))
+	}
+	if committed.Payload.Autonomous.Receipt.State != current.Autonomous.Receipt.State {
+		differences = append(differences, fmt.Sprintf("receipt_state: committed=%q current=%q (state transition is normalized during comparison)",
+			committed.Payload.Autonomous.Receipt.State, current.Autonomous.Receipt.State))
+	}
+	return differences
+}
+
+func desktopActionInputDigests(inputs []plan.ActionInput) []string {
+	out := make([]string, len(inputs))
+	for i := range inputs {
+		out[i] = inputs[i].InputDigest
+	}
+	return out
+}
+
+func desktopRevisionItems(vector plan.RevisionVector) []string {
+	out := make([]string, 0, len(vector.Items))
+	for _, item := range vector.Items {
+		out = append(out, fmt.Sprintf("%s[%s]=%d", item.Domain, item.Ref, item.Value))
+	}
+	return out
 }
 
 func sameCurrentDesktopAutonomousPlanFacts(committed plan.Plan, current plan.AutonomousPlanFacts) bool {
