@@ -785,8 +785,21 @@ func (r *DesktopFactRevalidator) validateForExecution(ctx context.Context, owner
 	// its owning repository instead of requiring the global fence to remain unchanged.
 
 	seen := make(map[string]bool, len(exp))
+	phase3FenceSeen := false
 	for _, item := range p.Payload.Revisions.Items {
 		if scheduled && (item.Domain == "local-user" || item.Domain == "local-user-rbac") {
+			continue
+		}
+		// Older Desktop Plan composers persisted the snapshot fence as an Items
+		// marker as well as in the RevisionVector envelope. The autonomous Web
+		// facts resolver uses the envelope only. Accept the legacy marker only
+		// when it exactly mirrors that envelope; it is not an independent fact.
+		if item.Domain == "phase3-fence" {
+			if phase3FenceSeen || item.Ref != p.Payload.Revisions.FenceDomain ||
+				item.Value != p.Payload.Revisions.FenceRevision {
+				return stale("phase3 fence marker does not match revision vector envelope")
+			}
+			phase3FenceSeen = true
 			continue
 		}
 		key := item.Domain + "/" + item.Ref
