@@ -343,7 +343,7 @@ func TestDesktopAutonomousProcessorFailureCauseDiagnostic(t *testing.T) {
 	if err != nil {
 		var failure *trigger.ProcessorFailure
 		if errors.As(err, &failure) && failure != nil {
-			t.Fatalf("Autonomous processor failed: stage=%s reason=%s cause=%v", failure.Stage, failure.Reason, failure.Cause)
+			t.Fatalf("Autonomous processor failed: stage=%s reason=%s cause_code=%s cause_type=%s", failure.Stage, failure.Reason, failure.ReasonCode, failure.CauseType)
 		}
 		t.Fatalf("Autonomous processor failed: %v", err)
 	}

@@ -165,7 +165,7 @@ func processorFailure(stage trigger.ProcessorStage, cause error) error {
 		errors.Is(cause, target.ErrInvalid):
 		reason = trigger.ProcessorFailureInvalid
 	}
-	return &trigger.ProcessorFailure{Stage: stage, Reason: reason, CauseType: processorErrorType(cause), Cause: ClassifyError(cause)}
+	return &trigger.ProcessorFailure{Stage: stage, Reason: reason, ReasonCode: processorFailureReasonCode(cause), CauseType: processorErrorType(cause), Cause: ClassifyError(cause)}
 }
 
 func processorErrorType(err error) string {
@@ -198,4 +198,17 @@ func nilDependency(dependency any) bool {
 	}
 	value := reflect.ValueOf(dependency)
 	return (value.Kind() == reflect.Pointer || value.Kind() == reflect.Interface) && value.IsNil()
+}
+
+func processorFailureReasonCode(err error) string {
+	var coded interface{ SafeReasonCode() string }
+	if errors.As(err, &coded) && coded != nil {
+		code := coded.SafeReasonCode()
+		if code == "" || len(code) > 64 { return "" }
+		for _, r := range code {
+			if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' { return "" }
+		}
+		return code
+	}
+	return ""
 }
