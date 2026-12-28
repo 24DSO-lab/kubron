@@ -102,6 +102,7 @@
       "worker_composition_invalid": "无法安全构建 Trigger worker。",
       "restart_required": "保存的 Processor 与当前进程配置不同。请重启 Desktop。",
       "worker_not_started": "Trigger worker 尚未启动。请检查 Run Engine 和 Processor grants。"
-    }
+    },
+    "saved": "已保存。"
   }
 }

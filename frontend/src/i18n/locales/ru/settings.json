@@ -102,6 +102,7 @@
       "worker_composition_invalid": "Не удалось безопасно собрать Trigger worker.",
       "restart_required": "Сохранённый Processor отличается от активной конфигурации процесса. Перезапустите Desktop.",
       "worker_not_started": "Trigger worker не запущен. Проверьте Run Engine и Processor grants."
-    }
+    },
+    "saved": "Сохранено."
   }
 }

@@ -64,5 +64,6 @@
   "createLocalOperate": "授予 operate",
   "permission": "权限",
   "noLocalOperate": "没有本地 operate grants。",
-  "confirmRevokeLocalOperate": "确定撤销此本地 operate grant？"
+  "confirmRevokeLocalOperate": "确定撤销此本地 operate grant？",
+  "actionScale": "Kubernetes Deployment 扩缩容 (kubernetes.deployment.scale@1)"
 }

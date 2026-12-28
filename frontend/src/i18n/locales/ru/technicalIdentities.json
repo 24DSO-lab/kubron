@@ -64,5 +64,6 @@
   "createLocalOperate": "Выдать operate",
   "permission": "Разрешение",
   "noLocalOperate": "Локальных operate grants нет.",
-  "confirmRevokeLocalOperate": "Отозвать это локальное разрешение operate?"
+  "confirmRevokeLocalOperate": "Отозвать это локальное разрешение operate?",
+  "actionScale": "Масштабирование Kubernetes Deployment (kubernetes.deployment.scale@1)"
 }

@@ -102,6 +102,7 @@
       "worker_composition_invalid": "The Trigger worker could not be composed safely.",
       "restart_required": "The saved Processor selection differs from the active process configuration. Restart Desktop.",
       "worker_not_started": "The Trigger worker has not started. Check the Run Engine and Processor grants."
-    }
+    },
+    "saved": "Saved."
   }
 }
