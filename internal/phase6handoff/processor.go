@@ -82,7 +82,7 @@ func (p *Processor) ProcessReceipt(ctx context.Context, processing trigger.Proce
 		Owner: owner, Processing: processing, Processor: processor,
 	})
 	if err != nil {
-		return trigger.Handoff{}, fmt.Errorf("create Autonomous Plan: %w", ClassifyError(err))
+		return trigger.Handoff{}, &trigger.ProcessorFailure{Stage: trigger.ProcessorStageCreatePlan, Cause: ClassifyError(err)}
 	}
 	if committed.Validate() != nil || !committed.Owner.Equal(owner) || !committedPlanMatchesReceipt(committed, receipt, processing.MappingDigest(), facts, processor) {
 		return trigger.Handoff{}, permanentHandoffRejection(trigger.ErrConflict)
