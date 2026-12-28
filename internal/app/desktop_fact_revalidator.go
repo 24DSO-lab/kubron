@@ -722,7 +722,8 @@ func (r *DesktopFactRevalidator) ValidateForExecution(ctx context.Context, owner
 // ValidateScheduledForExecution revalidates the same technical identity, credential, policy,
 // grant, delegation, target and catalog facts while omitting only the creator's local-user/RBAC
 // revisions. The Schedule owner and Plan binding are checked by the caller; this method checks
-// the unchanged Plan fence and every remaining security fact against its trusted source.
+// every remaining security fact against its trusted source. The shared fence is not a freshness
+// requirement because unrelated File-graph writes advance it after Plan commit.
 func (r *DesktopFactRevalidator) ValidateScheduledForExecution(ctx context.Context, owner plan.OwnerScope, p plan.Plan) error {
 	return r.validateForExecution(ctx, owner, p, true)
 }
@@ -783,7 +784,7 @@ func (r *DesktopFactRevalidator) validateForExecution(ctx context.Context, owner
 		var ferr error
 		switch item.Domain {
 		case "phase3-fence":
-			// validated against the coordinator by fenceValidator above
+			// Snapshot-consistency marker only; the owning repositories below prove freshness.
 		case "action-catalog":
 			ferr = r.ValidateFact(ctx, securitygate.CatalogFact{CatalogVersion: item.Ref})
 		case "target-group":
