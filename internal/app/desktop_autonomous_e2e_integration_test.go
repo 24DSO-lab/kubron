@@ -477,6 +477,15 @@ func TestDesktopAutonomousCrashAfterDurableRunCreationReopensReceiptStoreWithout
 	if crashing.handoff.Validate() != nil {
 		t.Fatalf("Plan/Run were not durably created before simulated crash: %+v", crashing.handoff)
 	}
+	// The injected failure occurs before Run Engine dispatch starts. This test proves
+	// durable handoff replay and one subsequent Runner invocation; it does not simulate
+	// an OS process kill or a crash after an external Kubernetes request.
+	if got := adapter.dispatches.Load(); got != 0 {
+		t.Fatalf("Runner was invoked before the simulated receipt-worker crash: %d", got)
+	}
+	if got := state.updates.Load(); got != 0 {
+		t.Fatalf("Kubernetes was mutated before the simulated receipt-worker crash: %d", got)
+	}
 	receiptID := trigger.ReceiptID(target.LocalOrgID, source.ID, d3AutonomousEventID)
 	receipt, err := graph.Triggers.GetReceiptByID(context.Background(), target.LocalOrgID, receiptID)
 	if err != nil || receipt.State != trigger.ReceiptProcessing || receipt.PlanID != "" || receipt.RunID != "" {
@@ -498,7 +507,12 @@ func TestDesktopAutonomousCrashAfterDurableRunCreationReopensReceiptStoreWithout
 	// Simulate process loss: close every File-backed repository, then reopen the complete
 	// Desktop application, including Plan, Run, Trigger, Budget, controls and Critical Audit.
 	graph = d3ReopenApplication(t, f, recorder)
-	time.Sleep(5100 * time.Millisecond) // let the abandoned five-second lease expire
+	rrEventually(t, "the persisted five-second receipt lease to expire after reopen", func() bool {
+		current, readErr := graph.Triggers.GetReceiptByID(context.Background(), target.LocalOrgID, receiptID)
+		return readErr == nil && current.State == trigger.ReceiptProcessing &&
+			current.FencingEpoch == receipt.FencingEpoch && current.LeaseUntil.Equal(receipt.LeaseUntil) &&
+			!time.Now().UTC().Before(current.LeaseUntil)
+	})
 	// Rebuild the Plan-bound Kubernetes Client Provider and typed adapter from the reopened app.
 	client, dynamicClient = d3KubeClientsForServer(t, server.URL)
 	manager, registry, adapter := d3ManagerAndRegistryForClient(t, f, client, dynamicClient, recorder.actionConfirmed.Load)
@@ -729,6 +743,9 @@ func TestDesktopAutonomousDenialMatrixNeverMutatesKubernetes(t *testing.T) {
 		{name: "missing processor configuration", mutateBefore: func(t *testing.T, f *d3Fixture, _ *d3KubeAPI, _ trigger.Source, _ identity.Identity, _ authorization.Grant, _ authorization.LocalPermissionGrant) {
 			t.Setenv(desktopTriggerProcessorPrincipalEnv, "")
 		}},
+		{name: "unknown processor principal", mutateBefore: func(t *testing.T, f *d3Fixture, _ *d3KubeAPI, _ trigger.Source, _ identity.Identity, _ authorization.Grant, _ authorization.LocalPermissionGrant) {
+			t.Setenv(desktopTriggerProcessorPrincipalEnv, "missing-desktop-processor")
+		}},
 		{name: "revoked Source and Mapping revision", mutateBefore: func(t *testing.T, f *d3Fixture, _ *d3KubeAPI, source trigger.Source, _ identity.Identity, _ authorization.Grant, _ authorization.LocalPermissionGrant) {
 			d3UpdateTriggerSource(t, f, source, func(next *trigger.Source) { next.State = "revoked" })
 		}},
@@ -797,6 +814,15 @@ func TestDesktopAutonomousDenialMatrixNeverMutatesKubernetes(t *testing.T) {
 		{name: "stale typed Scale preflight", afterHandoff: true, mutateAfter: func(t *testing.T, _ *d3Fixture, state *d3KubeAPI, _ *trigger.Receipt) {
 			state.replicas.Store(4)
 		}},
+		{name: "Kubernetes Authorization API denies Scale", afterHandoff: true, mutateAfter: func(t *testing.T, _ *d3Fixture, state *d3KubeAPI, _ *trigger.Receipt) {
+			state.rbacAllowed.Store(false)
+		}},
+		{name: "Kubernetes Authorization API unavailable", afterHandoff: true, mutateAfter: func(t *testing.T, _ *d3Fixture, state *d3KubeAPI, _ *trigger.Receipt) {
+			state.rbacError.Store(true)
+		}},
+		{name: "Kubernetes Authorization API incomplete", afterHandoff: true, mutateAfter: func(t *testing.T, _ *d3Fixture, state *d3KubeAPI, _ *trigger.Receipt) {
+			state.rbacIncomplete.Store(true)
+		}},
 		{name: "changed Source MappingDigest after Plan commit", afterHandoff: true, mutateAfter: func(t *testing.T, f *d3Fixture, _ *d3KubeAPI, _ *trigger.Receipt) {
 			graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
 			source, err := graph.Triggers.GetSourceByKeyID(context.Background(), d3AutonomousKeyID)
@@ -860,10 +886,10 @@ func TestDesktopAutonomousDenialMatrixNeverMutatesKubernetes(t *testing.T) {
 			if !tc.mutateBeforeCompose && tc.mutateBefore != nil {
 				tc.mutateBefore(t, f, state, source, processor, processingGrant, localPermission)
 			}
-			if tc.name == "missing processor configuration" {
+			if tc.name == "missing processor configuration" || tc.name == "unknown processor principal" {
 				graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
 				if _, err := f.app.composeDesktopTriggerWorker(graph, recorder); err == nil {
-					t.Fatal("missing processor configuration unexpectedly composed a Trigger worker")
+					t.Fatalf("%s unexpectedly composed a Trigger worker", tc.name)
 				}
 				d3AssertNoKubernetesMutation(t, state, adapter)
 				return
@@ -884,6 +910,13 @@ func TestDesktopAutonomousDenialMatrixNeverMutatesKubernetes(t *testing.T) {
 				}
 				d3StartRunOnly(t, f, state, manager, registry, recorder)
 				d3WaitRunDenied(t, f, receipt)
+				if tc.name == "Kubernetes Authorization API denies Scale" ||
+					tc.name == "Kubernetes Authorization API unavailable" ||
+					tc.name == "Kubernetes Authorization API incomplete" {
+					if got := state.rbacChecks.Load(); got == 0 {
+						t.Fatal("denial did not reach the independent Kubernetes Authorization API")
+					}
+				}
 			} else {
 				_, _ = d3TickWithCause(worker)
 				receiptID := trigger.ReceiptID(target.LocalOrgID, source.ID, d3AutonomousEventID)

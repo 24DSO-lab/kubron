@@ -1,8 +1,8 @@
 # ADR-0072: Trusted triggers, Autonomous guardrails и Desktop/Web parity
 
-- Статус: In Progress
+- Статус: Implemented for the current Desktop Scale canary; manual operational acceptance pending
 - Принятие: 2026-12-26 — владелец продукта подтвердил, что вся поддерживаемая функциональность, кроме команд, должна работать в Desktop и Web.
-- Дата актуализации: 2026-12-26
+- Дата актуализации: 2026-12-28
 - Объединяет: ADR-0052, 0058, 0072…0074, 0076, 0077, 0079, 0080, 0081
 
 ## Продуктовый контракт
@@ -27,35 +27,35 @@ Dispatch допустим только если одновременно под�
 
 Неизвестный/неполный факт, unavailable backend, audit failure, stale revision, budget error или отсутствие atomicity означает deny.
 
-## Backend parity
+## Backend parity — current implementation
 
-Web/PostgreSQL уже имеет production trigger receipt/handoff, canonical receipt digest, LocalPermissionGrant, durable Budget и PostgreSQL atomic dispatch boundary. PR #456 включил только kubernetes.deployment.scale@1 в Web Plan-bound production registry.
+Web/PostgreSQL and standalone Desktop/File both compose the supported Plan-bound Scale path. Desktop uses one process-scoped Run Engine and the existing File-backed Phase 3 graph; it does not require Kubron Server or a system daemon. The graph includes Trigger source/receipt persistence, Identity, Authorization, Credential, Target, Plan, Run, Budget, controls, Critical Audit and the shared Revision Coordinator.
 
-Desktop уже имеет process-scoped Run Engine, File graph, Target/Autonomy/Identity/Authorization/Credential/Plan/Run/Budget repositories и shared Revision Coordinator. Но текущая Desktop production composition всё ещё создаёт пустой production registry; desktopRunParts не передаёт Boundary, Trust, Budget или AutonomousEvidence. Desktop File LocalPermissionGrant и полный local trigger receipt/handoff/dispatch boundary не реализованы. Поэтому Desktop Autonomous mutation сейчас недоступна — это implementation gap, а не целевое ограничение.
+Desktop Trigger Worker is deliberately limited to signed receipt processing and the durable receipt → Plan → Run handoff. It has no Runner or Kubernetes mutation capability. The existing Run Engine executes the committed Run through the production Scale registry and atomic dispatch boundary. The dispatch path revalidates the committed Plan, exact Target UID, source and processor provenance, Action Grant, processing Grant, local `operate` permission, credential binding/version, policy and rollout revisions, Budget, Kill Switch, typed preflight and independent Kubernetes Authorization API. Only `kubernetes.deployment.scale@1` is enabled.
 
-## Обязательная реализация для закрытия ADR
+Processor configuration is explicit and fail-closed: `KUBRON_DESKTOP_TRIGGER_PROCESSOR_PRINCIPAL_ID` must resolve to an active, audited Organization-owned ServicePrincipal in local Organization `local`. Its cluster-scoped processing Grant is separate from the Trigger Source execution principal's Action Grant and LocalPermissionGrant. The latter is a Kubron-local `operate` permission and is not Kubernetes RBAC.
 
-1. File-backed LocalPermissionGrant с теми же principal/permission/cluster/owner/expiry/CAS/audit/revoke semantics, что PostgreSQL.
-2. Desktop-local trusted trigger sources, authenticated ingress, durable receipt, canonical digest, deduplication, source revision checks и receipt-to-Plan/Run handoff.
-3. File-backed controls/rollout evidence и production-ready Budget lifecycle, объединённые с существующим Revision Coordinator.
-4. File-backed AtomicDispatchBoundaryRepository с одной линейной consistency section: security revision validation, budget consume/hold, Run/Step CAS, lease/fencing/cancel и durable boundary receipt.
-5. Desktop Plan-bound Scale client provider и immutable Target Snapshot resolver. Регистрировать только kubernetes.deployment.scale@1, только после всех gates; не использовать ambient interactive client.
-6. Общие Web/PostgreSQL и Desktop/File conformance tests для allow/deny semantics; backend-specific concurrency/crash tests.
-7. Failure injection для revoke/kill-switch race, expired credentials/grants, stale revision, changed UID, budget exhaustion, audit failure, crash до/после boundary, потеря ответа после Kubernetes side effect и restart reconciliation.
-8. После зелёного полного CI обновить статус ADR и отдельно подтвердить ручную acceptance на Desktop.
+The crash/reopen test injects failure after durable Plan and Run creation but before receipt completion, reopens the File-backed graph, and verifies the exact Plan/Run/Step handoff is reused. It does not kill the OS process or model a crash after an external Kubernetes request. Unknown external outcomes are handled by reconciliation and cannot be blindly retried.
+
+## Remaining acceptance and implementation boundaries
+
+1. Desktop processor provisioning currently has audited Wails App methods but no dedicated Settings screen or in-app health panel; environment configuration and restart are required and documented.
+2. Automated tests cover the simulated durable handoff crash boundary, stale fencing, receipt replay, the negative mutation matrix and independent Kubernetes Authorization API denial/unavailability/incomplete responses.
+3. Operators must provision real identities, grants, credentials and Kubernetes RBAC in their environment; CI cannot prove that a real cluster is configured.
+4. Manual acceptance remains required for packaged Windows Desktop lifecycle, user-session policy and real-cluster Authorization API behavior.
 
 ## Запрещено
 
 - Требовать Kubron Server или Web UI для Desktop-only Autonomous.
 - Создавать Desktop daemon, второй Run Engine, отдельный Budget ledger или отдельный Kill Switch repository.
-- Включать Desktop Scale allowlist до готовности File evidence и atomic dispatch.
+- Включать дополнительные Desktop Actions без их отдельного reviewed allowlist, полного evidence chain и atomic dispatch.
 - Подменять LocalPermissionGrant локальным operate, пользовательскими credentials или Kubernetes RBAC.
 - Переносить Desktop-local events на сервер как обязательный путь.
 - Считать успешный Web CI доказательством Desktop parity.
 
 ## Текущая allowlist
 
-kubernetes.deployment.scale@1 — единственная включённая mutating production Action, и пока только в Web Plan-bound runtime. Medium risk не снижается. Остальные mutating Actions не разрешены автоматически.
+kubernetes.deployment.scale@1 — единственная включённая mutating production Action в Web/PostgreSQL и Desktop/File Plan-bound runtime. Medium risk не снижается. Остальные mutating Actions не разрешены автоматически.
 
 ## Нормативные contracts Budget, Time Window, Kill Switch и Rollout
 
@@ -83,6 +83,6 @@ Kill Switch — deny-only control со scope global, Organization, Cluster и ex
 
 ### Atomic dispatch boundary
 
-Web/PostgreSQL boundary проверяет revision fence, committed Plan, authoritative trigger/source/processor receipt, controls, budget, Run → Step → Attempt state, lease/fencing/cancel и DB time после получения всех decision-relevant locks; затем атомарно фиксирует budget consume/hold, Step/Attempt CAS, evidence и receipt. Runner/Kubernetes call выполняется только после commit. File/Desktop должен реализовать эквивалентную линейную consistency section поверх общего Revision Coordinator и durable File graph; пока её нет, Desktop dispatch запрещён.
+Web/PostgreSQL boundary проверяет revision fence, committed Plan, authoritative trigger/source/processor receipt, controls, budget, Run → Step → Attempt state, lease/fencing/cancel и DB time после получения всех decision-relevant locks; затем атомарно фиксирует budget consume/hold, Step/Attempt CAS, evidence и receipt. Desktop/File использует существующий Revision Coordinator и durable File graph для соответствующей fenced dispatch consistency section. Runner/Kubernetes call выполняется только после успешной durable boundary commit; отсутствие или недоступность любой части evidence означает deny.
 
 Canonical Trigger Receipt digest связывает immutable accepted provenance: tenant/source/trigger identity, payload digest, source type и key ID, source revision, mapping digest, source principal, source mutation и Critical Audit provenance, event type/version, ObservedAt в UTC, target reference и correlation ID. Mutable state, CreatedAt/UpdatedAt, lease owner/expiry, fencing epoch, rejection reason и Plan/Run handoff в digest не входят. Facts resolver и Run verifier перечитывают authoritative receipt и пересчитывают digest на своих transaction boundaries.
