@@ -15,6 +15,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/phase6handoff"
 	"github.com/24DSO-lab/kubron/internal/plan"
+	"github.com/24DSO-lab/kubron/internal/planidentity"
 	"github.com/24DSO-lab/kubron/internal/run"
 	runworker "github.com/24DSO-lab/kubron/internal/run/worker"
 	"github.com/24DSO-lab/kubron/internal/store"
@@ -37,7 +38,7 @@ type desktopTriggerRuntime struct {
 
 // composeDesktopTriggerWorker builds only the receipt → Autonomous Plan → Run handoff.
 // It receives the existing File repositories and services; it has no Runner or dispatch capability.
-func (a *App) composeDesktopTriggerWorker(graph *phase3file.Store, recorder audit.CriticalRecorder) (*trigger.Worker, error) {
+func (a *App) composeDesktopTriggerWorker(graph *phase3file.Store, recorder audit.CriticalRecorder, managers ...planidentity.PlanConnectionManager) (*trigger.Worker, error) {
 	if a == nil || graph == nil || graph.Triggers == nil || graph.Plans == nil || graph.Runs == nil ||
 		graph.Identity == nil || graph.Authorization == nil || graph.Autonomy == nil || graph.Coord == nil ||
 		recorder == nil || a.auth == nil || a.planCatalog == nil || a.planGrantEvaluator == nil {
@@ -88,7 +89,7 @@ func (a *App) composeDesktopTriggerWorker(graph *phase3file.Store, recorder audi
 	}); err != nil {
 		return nil, err
 	}
-	plans, err := a.newDesktopAutonomousPlanService(graph, recorder, processorID)
+	plans, err := a.newDesktopAutonomousPlanService(graph, recorder, processorID, managers...)
 	if err != nil {
 		return nil, err
 	}
@@ -269,22 +270,22 @@ func verifyDesktopTriggerProcessorPrincipal(ctx context.Context, identities inte
 	return nil
 }
 
-func (a *App) startDesktopTriggerRuntime(graph *phase3file.Store, recorder audit.CriticalRecorder) {
+func (a *App) startDesktopTriggerRuntime(graph *phase3file.Store, recorder audit.CriticalRecorder, managers ...planidentity.PlanConnectionManager) {
 	if a == nil {
 		return
 	}
 	lifecycleMu := a.triggerLifecycleLock()
 	lifecycleMu.Lock()
 	defer lifecycleMu.Unlock()
-	a.startDesktopTriggerRuntimeLocked(graph, recorder)
+	a.startDesktopTriggerRuntimeLocked(graph, recorder, managers...)
 }
 
 // startDesktopTriggerRuntimeLocked must be called with triggerLifecycleMu held.
-func (a *App) startDesktopTriggerRuntimeLocked(graph *phase3file.Store, recorder audit.CriticalRecorder) {
+func (a *App) startDesktopTriggerRuntimeLocked(graph *phase3file.Store, recorder audit.CriticalRecorder, managers ...planidentity.PlanConnectionManager) {
 	if a.triggerStopping || a.triggerRuntime != nil || a.runRuntime == nil || a.webPlan {
 		return
 	}
-	worker, err := a.composeDesktopTriggerWorker(graph, recorder)
+	worker, err := a.composeDesktopTriggerWorker(graph, recorder, managers...)
 	if err != nil {
 		slog.Warn("Desktop Trigger processing is disabled; trusted processor composition is unavailable", "error", err)
 		return

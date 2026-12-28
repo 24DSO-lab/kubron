@@ -13,6 +13,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/phase6handoff"
 	"github.com/24DSO-lab/kubron/internal/plan"
+	"github.com/24DSO-lab/kubron/internal/planidentity"
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
@@ -81,7 +82,7 @@ func (r desktopAutonomousFactsResolver) ResolveAutonomousPlanFacts(ctx context.C
 	return out, err
 }
 
-func (a *App) newDesktopAutonomousTargetResolver(graph *phase3file.Store, recorder audit.CriticalRecorder) (*desktopAutonomousTargetResolver, error) {
+func (a *App) newDesktopAutonomousTargetResolver(graph *phase3file.Store, recorder audit.CriticalRecorder, managers ...planidentity.PlanConnectionManager) (*desktopAutonomousTargetResolver, error) {
 	if a == nil || graph == nil || graph.Credentials == nil || graph.Identity == nil ||
 		a.broker == nil || a.k8sMgr == nil || a.store == nil || recorder == nil {
 		return nil, trigger.ErrUnavailable
@@ -94,10 +95,14 @@ func (a *App) newDesktopAutonomousTargetResolver(graph *phase3file.Store, record
 	if err != nil {
 		return nil, err
 	}
+	var connections planidentity.PlanConnectionManager = a.k8sMgr
+	if len(managers) > 0 && managers[0] != nil {
+		connections = managers[0]
+	}
 	objects, err := newDesktopPlanBoundPrincipalTargetReader(desktopPlanBoundPrincipalTargetReaderDeps{
 		Identities:  identities,
 		Credentials: desktopPrincipalCredentialReader{store: graph.Credentials, outcomes: outcomes},
-		Broker:      a.broker, Connections: a.k8sMgr, Timeout: 25 * time.Second,
+		Broker:      a.broker, Connections: connections, Timeout: 25 * time.Second,
 	})
 	if err != nil {
 		return nil, err
@@ -148,12 +153,12 @@ func (a *App) newDesktopAutonomousFactsResolver(graph *phase3file.Store, recorde
 // newDesktopAutonomousPlanService composes the same Draft → Commit service used by Web,
 // but selects the local File fence and the Desktop-owned processor principal explicitly.
 func (a *App) newDesktopAutonomousPlanService(graph *phase3file.Store, recorder audit.CriticalRecorder,
-	processorPrincipalID string) (*plan.AutonomousService, error) {
+	processorPrincipalID string, managers ...planidentity.PlanConnectionManager) (*plan.AutonomousService, error) {
 	if a == nil || graph == nil || graph.Plans == nil || a.planCatalog == nil ||
 		a.planGrantEvaluator == nil || !identity.ValidID(processorPrincipalID) {
 		return nil, plan.ErrUnavailable
 	}
-	targets, err := a.newDesktopAutonomousTargetResolver(graph, recorder)
+	targets, err := a.newDesktopAutonomousTargetResolver(graph, recorder, managers...)
 	if err != nil {
 		return nil, err
 	}

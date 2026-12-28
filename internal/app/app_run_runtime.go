@@ -45,7 +45,7 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 	lifecycleMu := a.triggerLifecycleLock()
 	lifecycleMu.Lock()
 	defer lifecycleMu.Unlock()
-	if a.triggerStopping || a.runRuntime != nil || a.webPlan || a.auth == nil || a.planCatalog == nil || a.store == nil {
+	if a.triggerStopping || a.webPlan || a.auth == nil || a.planCatalog == nil || a.store == nil {
 		return
 	}
 	graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store })
@@ -67,6 +67,18 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 		if triggerErr := graph.OpenTriggers(recorder); triggerErr != nil {
 			slog.Warn("run engine: Desktop Trigger inbox is unavailable; Autonomous processing remains disabled", "error", triggerErr)
 		}
+	}
+	var triggerManagers []planidentity.PlanConnectionManager
+	if len(testOptions) == 1 && testOptions[0].manager != nil {
+		triggerManagers = append(triggerManagers, testOptions[0].manager)
+	}
+	// Trigger processing may become ready after the Run Engine. Recompose only the receipt
+	// worker on a later pass; never replace or restart an already-running Engine.
+	if a.runRuntime != nil {
+		if len(testOptions) != 1 || !testOptions[0].disableTriggerRuntime {
+			a.startDesktopTriggerRuntimeLocked(graph, recorder, triggerManagers...)
+		}
+		return
 	}
 	if graph.Controls != nil {
 		if auditErr := graph.Controls.SetAuditReader(recorder, target.LocalOrgID); auditErr != nil {
@@ -191,7 +203,7 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 	a.runRuntime = rt
 	slog.Info("run engine workers started", "worker", rt.WorkerID(), "allowed_actions", rt.AllowedActions())
 	if !disableTriggerRuntime {
-		a.startDesktopTriggerRuntimeLocked(graph, recorder)
+		a.startDesktopTriggerRuntimeLocked(graph, recorder, triggerManagers...)
 	}
 }
 
