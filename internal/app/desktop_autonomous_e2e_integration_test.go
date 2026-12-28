@@ -965,21 +965,26 @@ func TestDesktopAutonomousStoppedRolloutDeniesNextRunBeforeRunnerInvocation(t *t
 		t.Fatalf("first Autonomous handoff is not complete: receipt=%+v err=%v", firstReceipt, err)
 	}
 
-	// Fail the first invocation before it reaches the typed Kubernetes adapter. The
-	// Unknown outcome must trip the configured StopCriteria and must not mutate K8s.
-	adapter.failDispatch.Store(true)
+	// The API applies the Scale update but drops the HTTP response. Readback is then
+	// unavailable, so the Run must become Unknown and trip StopCriteria rather than retry.
+	state.dropUpdateResponse.Store(true)
 	d3StartRunOnly(t, f, state, manager, registry, recorder)
 	firstRun := d3WaitRunDenied(t, f, firstReceipt)
-	if firstRun.State() != run.RunUnknown && firstRun.State() != run.RunFailed && firstRun.State() != run.RunBlocked {
-		t.Fatalf("injected pre-mutation adapter failure should resolve as Unknown/Failed, got %s", firstRun.State())
+	if firstRun.State() != run.RunUnknown {
+		t.Fatalf("lost response plus unavailable readback must resolve as Unknown, got %s", firstRun.State())
 	}
 	if got := adapter.dispatches.Load(); got != 1 {
-		t.Fatalf("first controlled failure did not reach exactly one Runner boundary: %d", got)
+		t.Fatalf("ambiguous external result did not reach exactly one Runner boundary: %d", got)
 	}
-	if got := state.updates.Load(); got != 0 {
-		t.Fatalf("pre-mutation adapter failure changed Kubernetes %d time(s)", got)
+	if got := state.updates.Load(); got != 1 || state.replicas.Load() != 3 {
+		t.Fatalf("the API-side effect before response loss = updates:%d replicas:%d, want one applied mutation", got, state.replicas.Load())
 	}
 	f.app.stopRunRuntime()
+	// Reopen the real File-backed graph before accepting the next receipt. The Unknown
+	// Run and Rollout stop latch must survive restart and prevent a blind second invocation.
+	graph = d3ReopenApplication(t, f, recorder)
+	ingress = &trigger.Ingress{Registry: graph.Triggers, Inbox: graph.Triggers}
+	manager, registry, adapter = d3ManagerAndRegistryForClient(t, f, recorder.actionConfirmed.Load)
 
 	scope := autonomy.RolloutScope{DeploymentID: desktopDeploymentID, OrganizationID: target.LocalOrgID, ClusterID: d3ClusterID}
 	stop, err := graph.Controls.StopState(context.Background(), scope, 1)
@@ -1006,11 +1011,11 @@ func TestDesktopAutonomousStoppedRolloutDeniesNextRunBeforeRunnerInvocation(t *t
 	if secondRun.State() != run.RunBlocked && secondRun.State() != run.RunFailed {
 		t.Fatalf("stopped Rollout did not block the subsequent Run: %s", secondRun.State())
 	}
-	if got := adapter.dispatches.Load(); got != 1 {
-		t.Fatalf("stopped Rollout allowed another Runner invocation: count=%d", got)
+	if got := adapter.dispatches.Load(); got != 0 {
+		t.Fatalf("stopped Rollout invoked the post-restart Runner: count=%d", got)
 	}
-	if got := state.updates.Load(); got != 0 {
-		t.Fatalf("stopped Rollout path mutated Kubernetes %d time(s)", got)
+	if got := state.updates.Load(); got != 1 {
+		t.Fatalf("unknown outcome was blindly repeated after restart: Kubernetes mutations=%d, want exactly one", got)
 	}
 }
 
