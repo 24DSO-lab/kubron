@@ -155,7 +155,7 @@ func processorFailure(stage trigger.ProcessorStage, cause error) error {
 		reason = trigger.ProcessorFailureConflict
 	case errors.Is(cause, plan.ErrUnavailable), errors.Is(cause, run.ErrUnavailable), errors.Is(cause, trigger.ErrUnavailable),
 		errors.Is(cause, autonomy.ErrUnavailable), errors.Is(cause, authorization.ErrUnavailable), errors.Is(cause, target.ErrUnavailable),
-		errors.Is(cause, audit.ErrCriticalDurability):
+		errors.Is(cause, audit.ErrCriticalDurability), errors.Is(cause, audit.ErrOutcomeUnknown):
 		reason = trigger.ProcessorFailureUnavailable
 	case errors.Is(cause, plan.ErrForbidden), errors.Is(cause, run.ErrForbidden), errors.Is(cause, autonomy.ErrForbidden),
 		errors.Is(cause, authorization.ErrForbidden), errors.Is(cause, target.ErrForbidden):

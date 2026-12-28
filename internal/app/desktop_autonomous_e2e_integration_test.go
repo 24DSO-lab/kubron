@@ -431,7 +431,7 @@ func TestDesktopAutonomousCrashAfterDurableRunCreationReopensReceiptStoreWithout
 	worker.Lease = 5 * time.Second
 	crashing := &d3CrashAfterHandoffProcessor{inner: worker.Processor}
 	worker.Processor = crashing
-	if processed, err := worker.Tick(context.Background()); err == nil || processed != 0 {
+	if processed, err := d3TickWithCause(worker); err == nil || processed != 0 {
 		t.Fatalf("crash injection did not interrupt after durable handoff: processed=%d err=%v", processed, err)
 	}
 	if crashing.handoff.Validate() != nil {
@@ -771,7 +771,7 @@ func TestDesktopAutonomousDenialMatrixNeverMutatesKubernetes(t *testing.T) {
 				return
 			}
 			if tc.afterHandoff {
-				processed, err := worker.Tick(context.Background())
+				processed, err := d3TickWithCause(worker)
 				if err != nil || processed != 1 {
 					t.Fatalf("production Trigger worker did not commit Plan/Run handoff: processed=%d err=%v", processed, err)
 				}
@@ -787,7 +787,7 @@ func TestDesktopAutonomousDenialMatrixNeverMutatesKubernetes(t *testing.T) {
 				d3StartRunOnly(t, f, state, manager, registry, recorder)
 				d3WaitRunDenied(t, f, receipt)
 			} else {
-				_, _ = worker.Tick(context.Background())
+				_, _ = d3TickWithCause(worker)
 				receiptID := trigger.ReceiptID(target.LocalOrgID, source.ID, d3AutonomousEventID)
 				receipt, err := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph().Triggers.GetReceiptByID(
 					context.Background(), target.LocalOrgID, receiptID)
@@ -857,7 +857,7 @@ func TestDesktopAutonomousStoppedRolloutDeniesNextRunBeforeRunnerInvocation(t *t
 		t.Fatalf("accept first signed Trigger: %v", err)
 	}
 	firstWorker := d3RunWorkerForTrigger(t, f, recorder, manager)
-	if processed, err := firstWorker.Tick(context.Background()); err != nil || processed != 1 {
+	if processed, err := d3TickWithCause(firstWorker); err != nil || processed != 1 {
 		t.Fatalf("create first durable Autonomous Plan/Run: processed=%d err=%v", processed, err)
 	}
 	firstReceiptID := trigger.ReceiptID(target.LocalOrgID, source.ID, d3AutonomousEventID)
