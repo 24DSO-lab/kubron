@@ -72,5 +72,8 @@
     "setup": "Настроить credential",
     "rotate": "Обновить credential",
     "complete": "Credential Source настроен, привязка активирована."
-  }
+  },
+  "bindingPending": "Ожидает",
+  "bindingActive": "Активна",
+  "bindingRevoked": "Отозвана"
 }

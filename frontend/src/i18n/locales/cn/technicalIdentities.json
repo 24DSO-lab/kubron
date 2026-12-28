@@ -72,5 +72,8 @@
     "setup": "设置凭据",
     "rotate": "轮换凭据",
     "complete": "Source 凭据已配置，关联已激活。"
-  }
+  },
+  "bindingPending": "待处理",
+  "bindingActive": "已激活",
+  "bindingRevoked": "已撤销"
 }

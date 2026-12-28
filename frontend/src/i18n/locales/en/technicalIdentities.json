@@ -72,5 +72,8 @@
     "setup": "Set up credential",
     "rotate": "Rotate credential",
     "complete": "Source credential provisioned and binding activated."
-  }
+  },
+  "bindingPending": "Pending",
+  "bindingActive": "Active",
+  "bindingRevoked": "Revoked"
 }

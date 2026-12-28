@@ -27,7 +27,7 @@ type DesktopPrincipalProvisioningSession struct {
 type DesktopPrincipalProvisioningResult struct {
 	Session   DesktopPrincipalProvisioningSession `json:"session"`
 	Challenge *credential.Challenge               `json:"challenge,omitempty"`
-	Complete  bool                                 `json:"complete"`
+	Complete  bool                                `json:"complete"`
 }
 
 func (a *App) desktopPrincipalProvisioningDeps(ctx context.Context, session DesktopPrincipalProvisioningSession) (credential.Subject, credential.ProvisioningContext, error) {
@@ -137,7 +137,9 @@ func (a *App) BeginDesktopPrincipalCredentialProvisioning(principal identity.Pri
 		return DesktopPrincipalProvisioningResult{}, credential.ErrBindingUnusable
 	}
 	kubeconfig, err := a.store.Clusters().Kubeconfig(clusterID)
-	if err != nil { return DesktopPrincipalProvisioningResult{}, credential.ErrBindingUnusable }
+	if err != nil {
+		return DesktopPrincipalProvisioningResult{}, credential.ErrBindingUnusable
+	}
 	descriptor, err := a.broker.Describe(kubeconfig, meta.ContextName)
 	if err != nil {
 		return DesktopPrincipalProvisioningResult{}, err
@@ -195,6 +197,8 @@ func (a *App) CancelDesktopPrincipalCredentialProvisioning(session DesktopPrinci
 		return err
 	}
 	provisioner, ok := a.broker.(credential.ProvisioningBroker)
-	if !ok { return credential.ErrNotConfigured }
+	if !ok {
+		return credential.ErrNotConfigured
+	}
 	return provisioner.CancelProvisioning(ctx, subject, by, challengeID)
 }

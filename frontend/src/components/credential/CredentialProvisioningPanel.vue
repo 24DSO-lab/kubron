@@ -5,7 +5,7 @@
     <h3>{{ t('technicalIdentities.credentialSetup.title') }}</h3>
     <p class="identity-sub">{{ t('technicalIdentities.credentialSetup.hint') }}</p>
     <div v-for="binding in bindings" :key="binding.id" class="credential-binding-row">
-      <div><strong>{{ clusterName(binding.clusterId) }}</strong><small>{{ t('technicalIdentities.bindingState.' + binding.state) }} · r{{ binding.revision }}</small></div>
+      <div><strong>{{ clusterName(binding.clusterId) }}</strong><small>{{ bindingState(binding.state) }} · r{{ binding.revision }}</small></div>
       <button class="btn" type="button" :disabled="busy" @click="begin(binding)">{{ binding.state === 'active' ? t('technicalIdentities.credentialSetup.rotate') : t('technicalIdentities.credentialSetup.setup') }}</button>
     </div>
     <ChallengeDialog v-if="challenge" :challenge="challenge" :busy="busy" :error="error" :attempt="attempt"
@@ -43,6 +43,11 @@ let clockTimer: number | undefined
 const remainingSec = computed(() => challenge.value ? Math.max(0, Math.ceil((Date.parse(challenge.value.expiresAt) - now.value) / 1000)) : 0)
 const expired = computed(() => !!challenge.value && remainingSec.value <= 0)
 function clusterName(id: string) { return clusters.value.find(c => c.id === id)?.displayName ?? id }
+function bindingState(state: Binding['state']) {
+  if (state === 'active') return t('technicalIdentities.bindingActive')
+  if (state === 'revoked') return t('technicalIdentities.bindingRevoked')
+  return t('technicalIdentities.bindingPending')
+}
 function clearTimers() {
   if (pollTimer !== undefined) window.clearInterval(pollTimer)
   if (clockTimer !== undefined) window.clearInterval(clockTimer)
