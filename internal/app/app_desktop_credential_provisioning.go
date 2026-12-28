@@ -8,11 +8,10 @@ import (
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/auth"
-
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/identity"
-	"github.com/24DSO-lab/kubron/internal/target"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
+	"github.com/24DSO-lab/kubron/internal/target"
 )
 
 // DesktopPrincipalProvisioningSession contains only non-secret challenge provenance.
@@ -117,22 +116,36 @@ func (a *App) BeginDesktopPrincipalCredentialProvisioning(principal identity.Pri
 		return DesktopPrincipalProvisioningResult{}, credential.ErrBindingUnusable
 	}
 	sessionID, err := desktopTriggerID("desktop-session-")
-	if err != nil { return DesktopPrincipalProvisioningResult{}, err }
+	if err != nil {
+		return DesktopPrincipalProvisioningResult{}, err
+	}
 	eventID, err := desktopTriggerID("evt-")
-	if err != nil { return DesktopPrincipalProvisioningResult{}, err }
+	if err != nil {
+		return DesktopPrincipalProvisioningResult{}, err
+	}
 	session := DesktopPrincipalProvisioningSession{SessionID: sessionID, EventID: eventID, Principal: principal, ClusterID: clusterID, BindingID: bindingID}
 	subject, by, err := a.desktopPrincipalProvisioningDeps(ctx, session)
-	if err != nil { return DesktopPrincipalProvisioningResult{}, err }
+	if err != nil {
+		return DesktopPrincipalProvisioningResult{}, err
+	}
 	provisioner, ok := a.broker.(credential.ProvisioningBroker)
-	if !ok { return DesktopPrincipalProvisioningResult{}, credential.ErrNotConfigured }
+	if !ok {
+		return DesktopPrincipalProvisioningResult{}, credential.ErrNotConfigured
+	}
 	meta, err := a.store.Clusters().Get(clusterID)
-	if err != nil || meta == nil { return DesktopPrincipalProvisioningResult{}, credential.ErrBindingUnusable }
+	if err != nil || meta == nil {
+		return DesktopPrincipalProvisioningResult{}, credential.ErrBindingUnusable
+	}
 	kubeconfig, err := a.store.Clusters().Kubeconfig(clusterID)
 	if err != nil { return DesktopPrincipalProvisioningResult{}, credential.ErrBindingUnusable }
 	descriptor, err := a.broker.Describe(kubeconfig, meta.ContextName)
-	if err != nil { return DesktopPrincipalProvisioningResult{}, err }
+	if err != nil {
+		return DesktopPrincipalProvisioningResult{}, err
+	}
 	result, err := provisioner.BeginProvisioning(ctx, subject, by, descriptor)
-	if err != nil { return DesktopPrincipalProvisioningResult{}, err }
+	if err != nil {
+		return DesktopPrincipalProvisioningResult{}, err
+	}
 	return DesktopPrincipalProvisioningResult{Session: session, Challenge: result.Challenge, Complete: result.Challenge == nil}, nil
 }
 
@@ -140,11 +153,17 @@ func (a *App) AnswerDesktopPrincipalCredentialProvisioning(session DesktopPrinci
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	subject, by, err := a.desktopPrincipalProvisioningDeps(ctx, session)
-	if err != nil { return DesktopPrincipalProvisioningResult{}, err }
+	if err != nil {
+		return DesktopPrincipalProvisioningResult{}, err
+	}
 	provisioner, ok := a.broker.(credential.ProvisioningBroker)
-	if !ok { return DesktopPrincipalProvisioningResult{}, credential.ErrNotConfigured }
+	if !ok {
+		return DesktopPrincipalProvisioningResult{}, credential.ErrNotConfigured
+	}
 	result, err := provisioner.AnswerProvisioning(ctx, subject, by, challengeID, answer)
-	if err != nil { return DesktopPrincipalProvisioningResult{}, err }
+	if err != nil {
+		return DesktopPrincipalProvisioningResult{}, err
+	}
 	return DesktopPrincipalProvisioningResult{Session: session, Challenge: result.Challenge, Complete: result.Challenge == nil}, nil
 }
 
@@ -152,13 +171,19 @@ func (a *App) PollDesktopPrincipalCredentialProvisioning(session DesktopPrincipa
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	subject, by, err := a.desktopPrincipalProvisioningDeps(ctx, session)
-	if err != nil { return DesktopPrincipalProvisioningResult{}, err }
+	if err != nil {
+		return DesktopPrincipalProvisioningResult{}, err
+	}
 	poller, ok := a.broker.(interface {
 		PollProvisioning(context.Context, credential.Subject, credential.ProvisioningContext, string) (credential.Result, error)
 	})
-	if !ok { return DesktopPrincipalProvisioningResult{}, credential.ErrNotConfigured }
+	if !ok {
+		return DesktopPrincipalProvisioningResult{}, credential.ErrNotConfigured
+	}
 	result, err := poller.PollProvisioning(ctx, subject, by, challengeID)
-	if err != nil { return DesktopPrincipalProvisioningResult{}, err }
+	if err != nil {
+		return DesktopPrincipalProvisioningResult{}, err
+	}
 	return DesktopPrincipalProvisioningResult{Session: session, Challenge: result.Challenge, Complete: result.Challenge == nil}, nil
 }
 
@@ -166,7 +191,9 @@ func (a *App) CancelDesktopPrincipalCredentialProvisioning(session DesktopPrinci
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	subject, by, err := a.desktopPrincipalProvisioningDeps(ctx, session)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	provisioner, ok := a.broker.(credential.ProvisioningBroker)
 	if !ok { return credential.ErrNotConfigured }
 	return provisioner.CancelProvisioning(ctx, subject, by, challengeID)

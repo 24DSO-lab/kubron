@@ -24,7 +24,6 @@ import (
 	"github.com/24DSO-lab/kubron/internal/target"
 )
 
-
 type desktopCredentialProvisioningAuthorizer struct{ app *App }
 
 func (a desktopCredentialProvisioningAuthorizer) AuthorizeProvisioning(ctx context.Context, by credential.ProvisioningContext, principal identity.PrincipalRef) error {
