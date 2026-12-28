@@ -1624,5 +1624,9 @@
   "autonomousPlanIncompleteProcessingDelegationProvenance": "{p0}: 处理委派来源证明不完整",
   "autonomousPlanNotBoundToProcessingReceipt": "{p0}: 已提交 Plan 未绑定到处理回执",
   "autonomousPlanReplayNotBoundToProcessingReceipt": "{p0}: 幂等 Plan 重放未绑定到处理回执",
-  "autonomousPlanReplayReceiptMismatch": "{p0}: Autonomous Plan 重放回执不匹配"
+  "autonomousPlanReplayReceiptMismatch": "{p0}: Autonomous Plan 重放回执不匹配",
+  "{p0}: receipt snapshot differs: {p1}": "{p0}：回执快照不一致：{p1}",
+  "{p0}: {p1}: {p2}": "{p0}：{p1}：{p2}",
+  "{p0}: {p1}: {p2}; audit outcome: {p3}": "{p0}：{p1}：{p2}；审计结果：{p3}",
+  "{p0}: autonomous evidence unavailable: {p1}": "{p0}：自主证据不可用：{p1}"
 }
