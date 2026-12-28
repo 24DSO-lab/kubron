@@ -527,9 +527,9 @@ func expectedDesktopRevisions(p plan.Plan, catalogVersion string, scheduled bool
 	if rv.FenceDomain != "local" || rv.FenceRevision == 0 {
 		return nil, "", "", unavailable("missing local fence")
 	}
-	if err := add("phase3-fence", "local", rv.FenceRevision); err != nil {
-		return nil, "", "", err
-	}
+	// FenceDomain/FenceRevision are RevisionVector envelope metadata, not entries in Items.
+	// The owning Phase 3 coordinator validates the envelope; execution-time Desktop
+	// revalidation proves each security domain against its own source below.
 	if p.Payload.CatalogVersion == "" || p.Payload.CatalogVersion != catalogVersion {
 		return nil, "", "", stale("catalog version mismatch")
 	}
@@ -803,8 +803,6 @@ func (r *DesktopFactRevalidator) validateForExecution(ctx context.Context, owner
 		seen[key] = true
 		var ferr error
 		switch item.Domain {
-		case "phase3-fence":
-			// Snapshot-consistency marker only; the owning repositories below prove freshness.
 		case "action-catalog":
 			ferr = r.ValidateFact(ctx, securitygate.CatalogFact{CatalogVersion: item.Ref})
 		case "target-group":
