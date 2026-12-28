@@ -245,6 +245,9 @@ func (s *AutonomousRunService) CreateAutonomousRun(ctx context.Context, c Autono
 	if receipt, lookupErr := s.runs.ResolveCreateRunIdempotency(ctx, c.Owner, c.IdempotencyKey, digest); lookupErr == nil {
 		return receipt, nil
 	} else if !errors.Is(lookupErr, ErrNotFound) {
+		if errors.Is(lookupErr, ErrForbidden) {
+			return CreateRunReceipt{}, autonomousRunAuthorizationError{reasonCode: "run_idempotency_lookup_denied"}
+		}
 		return CreateRunReceipt{}, lookupErr
 	}
 	now := utc(s.clock())
@@ -286,6 +289,9 @@ func (s *AutonomousRunService) CreateAutonomousRun(ctx context.Context, c Autono
 		return CreateRunReceipt{}, err
 	}
 	receipt, err := s.runs.CreateRun(ctx, request)
+	if errors.Is(err, ErrForbidden) {
+		return CreateRunReceipt{}, autonomousRunAuthorizationError{reasonCode: "run_repository_create_denied"}
+	}
 	if err != nil && (errors.Is(err, ErrOutcomeUnknown) || errors.Is(err, ErrUnavailable)) {
 		// Resolve only by readback on the same key/digest; a new key is never generated.
 		if rb, rbErr := s.runs.ResolveCreateRunIdempotency(context.WithoutCancel(ctx), c.Owner, c.IdempotencyKey, digest); rbErr == nil {
@@ -298,6 +304,9 @@ func (s *AutonomousRunService) CreateAutonomousRun(ctx context.Context, c Autono
 func (s *AutonomousRunService) loadAutonomousPlan(ctx context.Context, c AutonomousRunCommand) (plan.Plan, error) {
 	p, err := s.plans.GetPlan(ctx, c.Owner, c.PlanID)
 	if err != nil {
+		if errors.Is(err, plan.ErrForbidden) {
+			return plan.Plan{}, autonomousRunAuthorizationError{reasonCode: "plan_read_denied"}
+		}
 		return plan.Plan{}, mapPlanError(err)
 	}
 	if p, err = cloneCommittedPlan(p); err != nil {
