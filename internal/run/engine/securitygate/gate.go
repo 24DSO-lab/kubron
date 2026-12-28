@@ -18,6 +18,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"time"
 
@@ -298,7 +299,17 @@ func New(c Config) (*Gate, error) {
 	return &Gate{c: c}, nil
 }
 
-func (g *Gate) Revalidate(ctx context.Context, req engine.SecurityRequest) (engine.SecurityDecision, error) {
+func (g *Gate) Revalidate(ctx context.Context, req engine.SecurityRequest) (decision engine.SecurityDecision, retErr error) {
+	isAutonomous := req.Plan.Payload.Provenance.TriggerKind == plan.TriggerKindAutonomous || req.Plan.Payload.Autonomous != nil
+	if isAutonomous {
+		defer func() {
+			if retErr != nil {
+				slog.Warn("Autonomous security revalidation denied",
+					"plan", req.Plan.ID, "run", req.Run.ID,
+					"before_dispatch", req.BeforeDispatch, "error", retErr)
+			}
+		}()
+	}
 	if g == nil || ctx.Err() != nil {
 		return engine.SecurityDecision{}, engine.ErrBlocked
 	}
