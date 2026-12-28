@@ -607,24 +607,25 @@ func d3WaitRunDenied(t *testing.T, f *d3Fixture, receipt trigger.Receipt) run.Ru
 	t.Helper()
 	graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
 	owner := run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: target.LocalOrgID}
-	// The denial matrix deliberately substitutes receipt.RunID in one case. Resolve the
-	// durable Run by its immutable Plan binding so the test observes the real Run rather
-	// than timing out while looking up the attacker-controlled receipt value.
+	// The denial matrix deliberately substitutes either receipt.PlanID or
+	// receipt.RunID. Resolve the original durable Run through whichever immutable
+	// handoff identity remains trustworthy; never rely solely on the mutated field.
 	runs, _, err := graph.Runs.ListRuns(context.Background(), owner, run.RunFilter{}, run.PageCursor{}, 100)
 	if err != nil {
-		t.Fatalf("list durable Runs for denied Plan %q: %v", receipt.PlanID, err)
+		t.Fatalf("list durable Runs for denied receipt Plan %q / Run %q: %v", receipt.PlanID, receipt.RunID, err)
 	}
 	var runID run.RunID
 	for _, candidate := range runs {
-		if candidate.PlanID() == receipt.PlanID {
-			if runID != "" {
-				t.Fatalf("Plan %q unexpectedly has multiple durable Runs", receipt.PlanID)
-			}
-			runID = candidate.ID()
+		if candidate.PlanID() != receipt.PlanID && candidate.ID() != run.RunID(receipt.RunID) {
+			continue
 		}
+		if runID != "" {
+			t.Fatalf("receipt identities unexpectedly resolve to multiple durable Runs: Plan=%q Run=%q", receipt.PlanID, receipt.RunID)
+		}
+		runID = candidate.ID()
 	}
 	if runID == "" {
-		t.Fatalf("no durable Run found for immutable Plan %q", receipt.PlanID)
+		t.Fatalf("no durable Run found for either receipt identity: Plan=%q Run=%q", receipt.PlanID, receipt.RunID)
 	}
 	var current run.Run
 	rrEventually(t, "Autonomous Run to be blocked by current SecurityGate evidence", func() bool {
