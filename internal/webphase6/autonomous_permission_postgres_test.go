@@ -492,76 +492,16 @@ func autonomousCommitKey(owner plan.OwnerScope, receiptID string) string {
 	return "acm-" + hex.EncodeToString(sum[:16])
 }
 
-func approveAutonomousPlanForTest(t *testing.T, fx *autonomousPermissionFixture, committed plan.Plan) {
-	t.Helper()
-	if committed.Payload.Approvals.Quorum == 0 {
-		return
-	}
-	drafts, err := fx.pg.PlanDraftRepository()
-	if err != nil {
-		t.Fatal(err)
-	}
-	commits, err := fx.pg.PlanRepository()
-	if err != nil {
-		t.Fatal(err)
-	}
-	service, err := plan.NewService(plan.ServiceDeps{
-		Drafts: drafts, Commits: commits, Catalog: plan.CatalogAdapter{Catalog: fx.catalog},
-		Facts: autonomousPermissionUnusedFacts{}, Access: autonomousPermissionApprovalAccess{}, Audit: fx.pg.CriticalRecorder(),
-	})
-	if err != nil {
-		t.Fatalf("compose production Plan approval service: %v", err)
-	}
-	event := plan.ApprovalEvent{
-		PlanID: committed.ID, PlanDigest: committed.Digest, Decision: plan.DecisionApprove,
-		Scope:        append([]string(nil), committed.Payload.Approvals.RequiredScopes...),
-		TargetDigest: committed.Payload.Target.SnapshotDigest, Risk: committed.Payload.Policy.Risk,
-	}
-	if committed.Payload.Policy.Version == plan.PolicyDecisionVersion {
-		event.PolicyDecisionVersion = plan.PolicyDecisionVersion
-		event.PolicyDecisionDigest, err = plan.PolicyDecisionDigest(committed.Payload.Policy)
-		if err != nil {
-			t.Fatalf("digest approval policy: %v", err)
-		}
-	} else {
-		event.PolicyRef = committed.Payload.Policy.PolicyRef
-		event.PolicyRevision = committed.Payload.Policy.PolicyRevision
-	}
-	if _, err := service.AppendApproval(context.Background(), plan.ActorRef{Kind: string(identity.ActorUser), ID: "lane-g-approver"},
-		committed.Owner, "lane-g-approval-"+committed.ID, event); err != nil {
-		t.Fatalf("append approval through production Plan service: %v", err)
-	}
-}
-
 func processAutonomousPermissionHandoff(t *testing.T, fx *autonomousPermissionFixture) trigger.Handoff {
 	t.Helper()
 	ctx := context.Background()
 	handoff, err := fx.processor.ProcessReceipt(ctx, fx.processing)
-	if err == nil {
-		if handoff.Validate() != nil {
-			t.Fatalf("production handoff returned invalid result: %+v", handoff)
-		}
-		return handoff
-	}
-	var processorFailure *trigger.ProcessorFailure
-	if !errors.Is(err, run.ErrApprovalPending) && errors.As(err, &processorFailure) && processorFailure != nil && processorFailure.Cause != nil {
-		t.Fatalf("production Autonomous Plan/Run handoff: stage=%s reason=%s cause=%v", processorFailure.Stage, processorFailure.Reason, processorFailure.Cause)
-	}
-	if !errors.Is(err, run.ErrApprovalPending) {
-		t.Fatalf("production Autonomous Plan/Run handoff: handoff=%+v err=%v", handoff, err)
-	}
-	commits, repoErr := fx.pg.PlanRepository()
-	if repoErr != nil {
-		t.Fatal(repoErr)
-	}
-	committed, repoErr := commits.GetCommitByIdempotency(ctx, fx.owner, autonomousCommitKey(fx.owner, fx.processing.Receipt().ID))
-	if repoErr != nil {
-		t.Fatalf("read Plan committed before required approval: %v", repoErr)
-	}
-	approveAutonomousPlanForTest(t, fx, committed.Plan)
-	handoff, err = fx.processor.ProcessReceipt(ctx, fx.processing)
 	if err != nil || handoff.Validate() != nil {
-		t.Fatalf("production handoff after production approval: handoff=%+v err=%v", handoff, err)
+		var processorFailure *trigger.ProcessorFailure
+		if errors.As(err, &processorFailure) && processorFailure != nil && processorFailure.Cause != nil {
+			t.Fatalf("production Autonomous Plan/Run handoff: stage=%s reason=%s cause=%v", processorFailure.Stage, processorFailure.Reason, processorFailure.Cause)
+		}
+		t.Fatalf("production Autonomous Plan/Run handoff: handoff=%+v err=%v", handoff, err)
 	}
 	return handoff
 }
@@ -758,16 +698,16 @@ func TestPostgresAutonomousLocalPermissionDispatchEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read production committed Plan: %v", err)
 	}
-	if committed.Payload.Approvals.Quorum == 0 {
-		t.Fatal("positive integration Plan must require the production approval path")
+	if committed.Payload.Approvals.Quorum != 0 {
+		t.Fatalf("autonomous Plan must use its catalog-owned non-interactive approval contract, got quorum=%d", committed.Payload.Approvals.Quorum)
 	}
 	approvalEvents, err := commits.ListApprovals(context.Background(), fx.owner, committed.ID)
-	if err != nil || len(approvalEvents) != 1 || approvalEvents[0].Decision != plan.DecisionApprove {
-		t.Fatalf("production Plan approval service must persist one approval event: events=%+v err=%v", approvalEvents, err)
+	if err != nil || len(approvalEvents) != 0 {
+		t.Fatalf("autonomous Plan unexpectedly entered the interactive approval workflow: events=%+v err=%v", approvalEvents, err)
 	}
 	approval, err := plan.EffectiveApproval(committed, approvalEvents, time.Now().UTC())
-	if err != nil || approval.State != plan.ApprovalApproved {
-		t.Fatalf("production approval contract must report the committed Plan approved: state=%s err=%v", approval.State, err)
+	if err != nil || approval.State != plan.ApprovalNotRequired {
+		t.Fatalf("autonomous approval contract must report approval not required: state=%s err=%v", approval.State, err)
 	}
 	foundLocalPermissionRevision := false
 	for _, revision := range committed.Payload.Revisions.Items {

@@ -123,13 +123,10 @@ func NewBuiltinCatalog() (*Catalog, error) {
 		// source, processor, exact target, Policy, Budget, Critical Audit and
 		// dispatch evidence are all independently revalidated. Manual Plans keep
 		// the one-human-approval floor above.
-		AutonomousApprovals: &ApprovalRequirements{
-			Quorum:                               1,
-			RequireApproverDistinctFromInitiator: true,
-		},
-		Retry:               RetryAfterReconciliation,
-		Idempotency:         &ContractRef{ID: "deployment.scale.idempotency", Version: 1},
-		Verification:        &ContractRef{ID: "deployment.scale.verify", Version: 1},
+		AutonomousApprovals: &ApprovalRequirements{},
+		Retry:        RetryAfterReconciliation,
+		Idempotency:  &ContractRef{ID: "deployment.scale.idempotency", Version: 1},
+		Verification: &ContractRef{ID: "deployment.scale.verify", Version: 1},
 		Recovery: &RecoveryContract{
 			Class:          RecoveryManualReconciliation,
 			Reconciliation: ContractRef{ID: "deployment.scale.reconcile", Version: 1},
