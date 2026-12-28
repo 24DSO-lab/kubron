@@ -320,8 +320,14 @@ func (s *Store) SetAutonomousCommitValidator(validator interface {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.autonomousCommitValidator != nil || s.poisoned.Load() {
+	if s.poisoned.Load() {
 		return plan.ErrUnavailable
+	}
+	// Worker composition may be retried after a lease expires or a late dependency
+	// becomes available. Preserve the first trusted validator; never replace the
+	// authority already guarding durable Autonomous Plan commits.
+	if s.autonomousCommitValidator != nil {
+		return nil
 	}
 	s.autonomousCommitValidator = validator
 	return nil
