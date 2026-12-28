@@ -60,7 +60,7 @@ func (p *Processor) ProcessReceipt(ctx context.Context, processing trigger.Proce
 	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: receipt.OrganizationID}
 	facts, err := p.verifier.VerifyProcessing(ctx, owner, receipt.ID)
 	if err != nil {
-		return trigger.Handoff{}, &trigger.ProcessorFailure{Stage: trigger.ProcessorStageVerifyProcessing, Cause: ClassifyError(err)}
+		return trigger.Handoff{}, processorFailure(trigger.ProcessorStageVerifyProcessing, err)
 	}
 	if facts.FencingEpoch != receipt.FencingEpoch || facts.ReceiptState != string(trigger.ReceiptProcessing) {
 		return trigger.Handoff{}, trigger.ErrConflict
@@ -82,7 +82,7 @@ func (p *Processor) ProcessReceipt(ctx context.Context, processing trigger.Proce
 		Owner: owner, Processing: processing, Processor: processor,
 	})
 	if err != nil {
-		return trigger.Handoff{}, &trigger.ProcessorFailure{Stage: trigger.ProcessorStageCreatePlan, Cause: ClassifyError(err)}
+		return trigger.Handoff{}, processorFailure(trigger.ProcessorStageCreatePlan, err)
 	}
 	if committed.Validate() != nil || !committed.Owner.Equal(owner) || !committedPlanMatchesReceipt(committed, receipt, processing.MappingDigest(), facts, processor) {
 		return trigger.Handoff{}, permanentHandoffRejection(trigger.ErrConflict)
@@ -95,7 +95,7 @@ func (p *Processor) ProcessReceipt(ctx context.Context, processing trigger.Proce
 		IdempotencyKey: run.IdempotencyKey(key),
 	})
 	if err != nil {
-		return trigger.Handoff{}, &trigger.ProcessorFailure{Stage: trigger.ProcessorStageCreateRun, Cause: ClassifyError(err)}
+		return trigger.Handoff{}, processorFailure(trigger.ProcessorStageCreateRun, err)
 	}
 	handoff := trigger.Handoff{PlanID: committed.ID, PlanDigest: committed.Digest, RunID: string(runReceipt.Run().ID())}
 	if handoff.Validate() != nil {
@@ -139,6 +139,21 @@ func ClassifyError(err error) error {
 		return permanentHandoffRejection(err)
 	}
 	return err
+}
+
+func processorFailure(stage trigger.ProcessorStage, cause error) error {
+	reason := trigger.ProcessorFailureUnknown
+	switch {
+	case errors.Is(cause, plan.ErrConflict), errors.Is(cause, run.ErrIdempotencyConflict), errors.Is(cause, trigger.ErrConflict):
+		reason = trigger.ProcessorFailureConflict
+	case errors.Is(cause, plan.ErrUnavailable), errors.Is(cause, run.ErrUnavailable), errors.Is(cause, trigger.ErrUnavailable):
+		reason = trigger.ProcessorFailureUnavailable
+	case errors.Is(cause, plan.ErrForbidden), errors.Is(cause, run.ErrForbidden):
+		reason = trigger.ProcessorFailureForbidden
+	case errors.Is(cause, plan.ErrInvalid), errors.Is(cause, run.ErrInvalid), errors.Is(cause, trigger.ErrInvalid):
+		reason = trigger.ProcessorFailureInvalid
+	}
+	return &trigger.ProcessorFailure{Stage: stage, Reason: reason, Cause: ClassifyError(cause)}
 }
 
 func permanentHandoffRejection(cause error) error {
