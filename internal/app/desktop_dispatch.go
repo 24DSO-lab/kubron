@@ -6,6 +6,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/autonomy"
@@ -129,28 +130,38 @@ type desktopDispatchBoundaryTrust struct {
 
 var _ runfile.DispatchTrust = desktopDispatchBoundaryTrust{}
 
+func desktopDispatchDenied(reason string, cause error) error {
+	if cause != nil {
+		return fmt.Errorf("%w: %s: %w", runDomain.ErrDispatchDenied, reason, cause)
+	}
+	return fmt.Errorf("%w: %s", runDomain.ErrDispatchDenied, reason)
+}
+
 func (r desktopDispatchBoundaryTrust) ValidateDispatch(ctx context.Context, cmd runDomain.DispatchBoundaryCommand, committedStep runDomain.Step, _ time.Time, stopped bool) (runDomain.DispatchEvidence, error) {
 	if r.graph == nil || r.graph.Coord == nil || r.graph.Plans == nil || r.graph.Controls == nil ||
 		r.identities == nil || !r.graph.Coord.Held(ctx) || ctx.Err() != nil ||
 		cmd.Facts.DeploymentID != r.deploymentID {
-		return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
+		return runDomain.DispatchEvidence{}, desktopDispatchDenied("dispatch dependencies, revision fence, or deployment identity unavailable", nil)
 	}
 	owner := plan.OwnerScope{Kind: plan.OwnerKind(cmd.Owner.Kind), OrganizationID: cmd.Owner.OrganizationID, TeamID: cmd.Owner.TeamID}
 	p, err := r.graph.Plans.GetPlan(ctx, owner, cmd.PlanID)
-	if err != nil || p.Validate() != nil || !p.Owner.Equal(owner) || p.Digest != string(cmd.PlanDigest) {
-		return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
+	if err != nil {
+		return runDomain.DispatchEvidence{}, desktopDispatchDenied("committed Plan unavailable", err)
+	}
+	if p.Validate() != nil || !p.Owner.Equal(owner) || p.Digest != string(cmd.PlanDigest) {
+		return runDomain.DispatchEvidence{}, desktopDispatchDenied("committed Plan identity or digest mismatch", nil)
 	}
 	if cmd.Autonomous {
 		if p.Payload.Autonomous == nil || p.Payload.Provenance.TriggerKind != plan.TriggerKindAutonomous ||
 			r.autonomousEvidence == nil || !cmd.RequireBudget || r.revalidator == nil {
-			return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
+			return runDomain.DispatchEvidence{}, desktopDispatchDenied("Autonomous dispatch prerequisites are incomplete", nil)
 		}
 		if err := r.revalidator.ValidateForExecution(ctx, owner, p); err != nil {
 			return runDomain.DispatchEvidence{}, errors.Join(runDomain.ErrDispatchDenied, err)
 		}
 	} else {
 		if p.Payload.Autonomous != nil || p.Payload.Provenance.TriggerKind == plan.TriggerKindAutonomous || r.revalidator == nil {
-			return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
+			return runDomain.DispatchEvidence{}, desktopDispatchDenied("manual dispatch has Autonomous provenance or no revalidator", nil)
 		}
 		if err := r.revalidator.ValidateForExecution(ctx, owner, p); err != nil {
 			return runDomain.DispatchEvidence{}, errors.Join(runDomain.ErrDispatchDenied, err)
@@ -158,7 +169,7 @@ func (r desktopDispatchBoundaryTrust) ValidateDispatch(ctx context.Context, cmd 
 	}
 	if cmd.Facts.Organization != owner.OrganizationID || cmd.Facts.ActionID == "" || cmd.Facts.ActionVersion == 0 ||
 		cmd.Facts.Cluster == "" || cmd.Facts.Target.ClusterID != cmd.Facts.Cluster {
-		return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
+		return runDomain.DispatchEvidence{}, desktopDispatchDenied("dispatch facts are incomplete or inconsistent", nil)
 	}
 	var action plan.ActionRef
 	matches := 0
@@ -169,11 +180,11 @@ func (r desktopDispatchBoundaryTrust) ValidateDispatch(ctx context.Context, cmd 
 		}
 	}
 	if matches != 1 {
-		return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
+		return runDomain.DispatchEvidence{}, desktopDispatchDenied("dispatch Action is not uniquely present in committed Plan", nil)
 	}
 	identity, err := desktopDispatchIdentityForStep(committedStep, p, cmd)
 	if err != nil {
-		return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
+		return runDomain.DispatchEvidence{}, desktopDispatchDenied("Run Step identity binding does not match committed Plan", err)
 	}
 	call := engine.ActionCall{Owner: p.Owner, Action: action, Target: p.Payload.Target, Identity: identity}
 	_, _, resolved, err := r.identities.ResolvePlanCall(ctx, p, call)
@@ -184,22 +195,26 @@ func (r desktopDispatchBoundaryTrust) ValidateDispatch(ctx context.Context, cmd 
 	wantTarget := autonomy.TargetRef{ClusterID: targetID.ClusterID, APIGroup: targetID.Group, APIVersion: targetID.Version,
 		Kind: targetID.Kind, APIResource: targetID.Resource, Namespace: targetID.Namespace, Name: targetID.Name, UID: targetID.UID}
 	profileID, profileRevision, err := desktopDispatchProfile(p.Payload.Policy)
-	if err != nil || wantTarget != cmd.Facts.Target || profileID != cmd.Facts.ProfileID || profileRevision != cmd.Facts.ProfileRevision {
-		return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
+	if err != nil {
+		return runDomain.DispatchEvidence{}, desktopDispatchDenied("committed Plan policy profile is invalid", err)
+	}
+	if wantTarget != cmd.Facts.Target || profileID != cmd.Facts.ProfileID || profileRevision != cmd.Facts.ProfileRevision {
+		return runDomain.DispatchEvidence{}, desktopDispatchDenied("dispatch target or profile facts differ from committed Plan", nil)
 	}
 	if cmd.Autonomous {
 		evidence, evidenceErr := r.autonomousEvidence.ResolveAutonomousEvidence(ctx, securitygate.AutonomousEvidenceRequest{
 			Owner: owner, Plan: p, RunID: string(cmd.RunID), StepID: string(cmd.StepID), Action: action,
 			ClusterID: cmd.Facts.Cluster, BeforeDispatch: true,
 		})
-		if evidenceErr != nil || !evidence.ClusterOwned || !evidence.TargetOwned ||
-			evidence.Target != p.Payload.Autonomous.Target ||
-			evidence.DeploymentID != cmd.Facts.DeploymentID ||
-			evidence.PrincipalRef != identity.PrincipalRef ||
+		if evidenceErr != nil {
+			return runDomain.DispatchEvidence{}, desktopDispatchDenied("Autonomous evidence revalidation failed", evidenceErr)
+		}
+		if !evidence.ClusterOwned || !evidence.TargetOwned || evidence.Target != p.Payload.Autonomous.Target ||
+			evidence.DeploymentID != cmd.Facts.DeploymentID || evidence.PrincipalRef != identity.PrincipalRef ||
 			evidence.PrincipalRevision != identity.PrincipalRevision ||
 			evidence.CredentialBindingRef != identity.CredentialBindingRef ||
 			evidence.CredentialBindingRevision != identity.CredentialBindingRevision {
-			return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
+			return runDomain.DispatchEvidence{}, desktopDispatchDenied("Autonomous evidence does not match committed target or execution identity", nil)
 		}
 	}
 	var proof autonomy.ControlsProof
@@ -209,14 +224,14 @@ func (r desktopDispatchBoundaryTrust) ValidateDispatch(ctx context.Context, cmd 
 			return runDomain.DispatchEvidence{}, errors.Join(runDomain.ErrDispatchDenied, err)
 		}
 	} else if cmd.Autonomous {
-		return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
+		return runDomain.DispatchEvidence{}, desktopDispatchDenied("Autonomous dispatch has no expected controls proof", nil)
 	}
 	if stopped {
-		return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
+		return runDomain.DispatchEvidence{}, desktopDispatchDenied("Rollout Stop Criteria is active", nil)
 	}
 	fence, err := r.graph.Coord.Current(ctx)
 	if err != nil || fence == 0 {
-		return runDomain.DispatchEvidence{}, runDomain.ErrDispatchDenied
+		return runDomain.DispatchEvidence{}, desktopDispatchDenied("organization revision fence is unavailable", err)
 	}
 	return runDomain.DispatchEvidence{ControlsProof: proof, OrganizationFence: fence}, nil
 }

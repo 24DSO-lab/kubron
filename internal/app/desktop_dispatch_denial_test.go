@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -17,6 +18,14 @@ import (
 	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/target"
 )
+
+func TestDesktopDispatchDeniedPreservesDiagnosticCause(t *testing.T) {
+	cause := errors.New("Autonomous evidence revision mismatch")
+	err := desktopDispatchDenied("Autonomous evidence revalidation failed", cause)
+	if !errors.Is(err, run.ErrDispatchDenied) || !errors.Is(err, cause) {
+		t.Fatalf("dispatch denial must preserve the safe diagnostic cause: %v", err)
+	}
+}
 
 // executableCatalog makes the built-in incident.open read-only for TESTS ONLY, so the real Desktop Plan
 // resolver, the production security gate and the Engine can be exercised against a counting adapter.
