@@ -312,8 +312,6 @@ func desktopTestAutonomousFacts(ctx context.Context, t *testing.T, f *revalFixtu
 		{Domain: "phase3-fence", Ref: "local", Value: fence},
 		{Domain: "action-catalog", Ref: version, Value: 1},
 		{Domain: "target-group", Ref: base.Payload.Target.TargetGroupID, Value: base.Payload.Target.TargetGroupRevision},
-		{Domain: "local-user", Ref: f.user.ID, Value: 1},
-		{Domain: "local-user-rbac", Ref: plan.LocalUserRBACDigest(f.user), Value: 1},
 		{Domain: "identity", Ref: principalRef, Value: sourcePrincipal.Revision},
 		{Domain: "credential-binding", Ref: "desktop-test-binding", Value: 1},
 		{Domain: "credential", Ref: "desktop-test-binding", Value: 1},
