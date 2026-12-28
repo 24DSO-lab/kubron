@@ -72,6 +72,9 @@ func (e *ProcessorFailure) Error() string {
 	case ProcessorFailureConflict, ProcessorFailureUnavailable, ProcessorFailureForbidden, ProcessorFailureInvalid:
 		return stage + " (" + string(e.Reason) + ")"
 	default:
+		if e.CauseType != "" {
+			return stage + " (" + string(ProcessorFailureUnknown) + ": " + e.CauseType + ")"
+		}
 		return stage + " (" + string(ProcessorFailureUnknown) + ")"
 	}
 }
