@@ -61,7 +61,7 @@ func (p *Processor) ProcessReceipt(ctx context.Context, processing trigger.Proce
 	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: receipt.OrganizationID}
 	facts, err := p.verifier.VerifyProcessing(ctx, owner, receipt.ID)
 	if err != nil {
-		return trigger.Handoff{}, ClassifyError(err)
+		return trigger.Handoff{}, fmt.Errorf("verify Trigger processing evidence: %w", ClassifyError(err))
 	}
 	if facts.FencingEpoch != receipt.FencingEpoch || facts.ReceiptState != string(trigger.ReceiptProcessing) {
 		return trigger.Handoff{}, trigger.ErrConflict
