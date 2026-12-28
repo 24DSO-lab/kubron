@@ -12,9 +12,14 @@ import (
 	"reflect"
 	"strconv"
 
+	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/authorization"
+	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run"
+	"github.com/24DSO-lab/kubron/internal/target"
 	"github.com/24DSO-lab/kubron/internal/trigger"
 )
 
@@ -144,13 +149,20 @@ func ClassifyError(err error) error {
 func processorFailure(stage trigger.ProcessorStage, cause error) error {
 	reason := trigger.ProcessorFailureUnknown
 	switch {
-	case errors.Is(cause, plan.ErrConflict), errors.Is(cause, run.ErrIdempotencyConflict), errors.Is(cause, trigger.ErrConflict):
+	case errors.Is(cause, plan.ErrConflict), errors.Is(cause, run.ErrIdempotencyConflict), errors.Is(cause, trigger.ErrConflict),
+		errors.Is(cause, autonomy.ErrConflict), errors.Is(cause, authorization.ErrConflict), errors.Is(cause, identity.ErrConflict),
+		errors.Is(cause, target.ErrConflict), errors.Is(cause, audit.ErrCriticalConflict), errors.Is(cause, credential.ErrVersionConflict):
 		reason = trigger.ProcessorFailureConflict
-	case errors.Is(cause, plan.ErrUnavailable), errors.Is(cause, run.ErrUnavailable), errors.Is(cause, trigger.ErrUnavailable):
+	case errors.Is(cause, plan.ErrUnavailable), errors.Is(cause, run.ErrUnavailable), errors.Is(cause, trigger.ErrUnavailable),
+		errors.Is(cause, autonomy.ErrUnavailable), errors.Is(cause, authorization.ErrUnavailable), errors.Is(cause, target.ErrUnavailable),
+		errors.Is(cause, audit.ErrCriticalDurability):
 		reason = trigger.ProcessorFailureUnavailable
-	case errors.Is(cause, plan.ErrForbidden), errors.Is(cause, run.ErrForbidden):
+	case errors.Is(cause, plan.ErrForbidden), errors.Is(cause, run.ErrForbidden), errors.Is(cause, autonomy.ErrForbidden),
+		errors.Is(cause, authorization.ErrForbidden), errors.Is(cause, target.ErrForbidden):
 		reason = trigger.ProcessorFailureForbidden
-	case errors.Is(cause, plan.ErrInvalid), errors.Is(cause, run.ErrInvalid), errors.Is(cause, trigger.ErrInvalid):
+	case errors.Is(cause, plan.ErrInvalid), errors.Is(cause, plan.ErrNotFound), errors.Is(cause, run.ErrInvalid),
+		errors.Is(cause, trigger.ErrInvalid), errors.Is(cause, autonomy.ErrInvalid), errors.Is(cause, authorization.ErrInvalid),
+		errors.Is(cause, target.ErrInvalid):
 		reason = trigger.ProcessorFailureInvalid
 	}
 	return &trigger.ProcessorFailure{Stage: stage, Reason: reason, Cause: ClassifyError(cause)}
