@@ -212,6 +212,24 @@ func testService(t *testing.T, authz *testAuthorizer, drafts *testDrafts, commit
 	return s
 }
 
+func TestCommitDraftReturnsUnavailableWhenCommitReceiptIsAbsent(t *testing.T) {
+	owner := OwnerScope{Kind: OwnerOrganization, OrganizationID: "org-trusted"}
+	authz := &testAuthorizer{owner: owner}
+	drafts := &testDrafts{}
+	commits := &testCommits{}
+	facts := &testFacts{}
+	auditLog := &testAudit{}
+	s := testService(t, authz, drafts, commits, facts, auditLog)
+
+	if _, err := s.CreateDraft(context.Background(), ActorRef{Kind: "user", ID: "alice"}, owner, "draft-reconcile", validPayload()); err != nil {
+		t.Fatalf("create Draft: %v", err)
+	}
+	_, err := s.CommitDraft(context.Background(), ActorRef{Kind: "user", ID: "alice"}, owner, "draft-reconcile", 1, "commit-reconcile")
+	if !errors.Is(err, ErrUnavailable) || errors.Is(err, audit.ErrOutcomeUnknown) {
+		t.Fatalf("commit without a durable idempotency receipt = %v, want ErrUnavailable", err)
+	}
+}
+
 func TestApprovalStateAuthorizesBeforeAnyRepositoryRead(t *testing.T) {
 	authz := &testAuthorizer{owner: OwnerScope{Kind: OwnerOrganization, OrganizationID: "org-1"}, err: ErrForbidden}
 	commits := &testCommits{}

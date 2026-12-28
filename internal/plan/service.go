@@ -296,6 +296,11 @@ func (s *Service) commitDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 		// Commit may have crossed its linearization point. Reconcile by tenant + key;
 		// never retry CommitPlan blindly and never return a success-shaped Plan.
 		committed, reconcileErr := s.commits.GetCommitByIdempotency(context.WithoutCancel(ctx), owner, idempotencyKey)
+		if errors.Is(reconcileErr, ErrNotFound) {
+			// A successful read-back that proves no idempotency receipt exists means
+			// the failed commit did not cross its durable linearization point.
+			return Plan{}, normalize(err)
+		}
 		if reconcileErr != nil {
 			return Plan{}, fmt.Errorf("%w: Plan commit receipt reconciliation failed", audit.ErrOutcomeUnknown)
 		}
