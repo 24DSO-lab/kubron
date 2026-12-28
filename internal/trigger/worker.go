@@ -26,9 +26,12 @@ type Handoff struct {
 type ProcessorStage string
 
 const (
+	// ProcessorStageVerifyProcessing identifies receipt/source/processor verification failures.
 	ProcessorStageVerifyProcessing ProcessorStage = "verify_processing"
-	ProcessorStageCreatePlan       ProcessorStage = "create_plan"
-	ProcessorStageCreateRun        ProcessorStage = "create_run"
+	// ProcessorStageCreatePlan identifies Autonomous Plan creation failures.
+	ProcessorStageCreatePlan ProcessorStage = "create_plan"
+	// ProcessorStageCreateRun identifies Autonomous Run creation failures.
+	ProcessorStageCreateRun ProcessorStage = "create_run"
 )
 
 // ProcessorFailure preserves an internal cause for errors.Is while exposing only a safe stage.
