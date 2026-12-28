@@ -743,7 +743,7 @@ func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 		}
 		reclaimable := false
 		for _, candidate := range pending {
-			if candidate.ID == crashReceiptID {
+			if candidate.ID == crashReceiptID && (candidate.LeaseUntil.IsZero() || !candidate.LeaseUntil.After(time.Now().UTC())) {
 				reclaimable = true
 				break
 			}
