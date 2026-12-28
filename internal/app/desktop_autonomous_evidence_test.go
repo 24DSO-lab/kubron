@@ -18,7 +18,7 @@ import (
 
 func TestDesktopAutonomousEvidenceCompositionFailsClosedWithoutPreflight(t *testing.T) {
 	if _, err := newDesktopAutonomousActionPreconditions(nil, nil); !errors.Is(err, trigger.ErrUnavailable) {
-		t.Fatalf("preconditions without production Scale preflight returned %v", err)
+		t.Fatalf("preconditions without production Scale observer returned %v", err)
 	}
 	if _, err := newDesktopAutonomousEvidenceSource(nil, nil, nil, nil, nil, nil, nil); !errors.Is(err, run.ErrUnavailable) {
 		t.Fatalf("evidence source without trusted providers returned %v", err)
