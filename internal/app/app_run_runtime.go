@@ -161,7 +161,7 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 				store.NewTargetOwnership(a.store), a.planGrantEvaluator)
 			var autonomousEvidence securitygate.AutonomousEvidenceSource
 			if desktopRegistry != nil && graph.Triggers != nil && graph.Controls != nil {
-				evidence, evidenceErr := a.newDesktopAutonomousEvidence(graph, recorder, desktopRegistry.Preflight())
+				evidence, evidenceErr := a.newDesktopAutonomousEvidence(graph, recorder, desktopRegistry.Runner())
 				if evidenceErr != nil {
 					slog.Warn("run engine: Desktop Autonomous evidence source unavailable; Autonomous dispatch remains fail-closed", "error", evidenceErr)
 				} else {
