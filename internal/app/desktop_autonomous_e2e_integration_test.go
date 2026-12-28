@@ -459,7 +459,7 @@ func TestDesktopAutonomousCrashAfterDurableRunCreationReopensReceiptStoreWithout
 	graph = d3ReopenApplication(t, f, recorder)
 	time.Sleep(5100 * time.Millisecond) // let the abandoned five-second lease expire
 	// Rebuild the Plan-bound Kubernetes Client Provider and typed adapter from the reopened app.
-	client, dynamicClient := d3KubeClientsForServer(t, server.URL)
+	client, dynamicClient = d3KubeClientsForServer(t, server.URL)
 	manager, registry, adapter := d3ManagerAndRegistryForClient(t, f, client, dynamicClient, recorder.actionConfirmed.Load)
 	recoveredWorker, err := f.app.composeDesktopTriggerWorker(graph, recorder, manager)
 	if err != nil {
