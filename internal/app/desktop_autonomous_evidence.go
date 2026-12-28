@@ -201,10 +201,17 @@ func (s *desktopAutonomousEvidenceSource) ResolveAutonomousEvidence(ctx context.
 			}
 			return securitygate.AutonomousEvidence{}, err
 		}
-		if processingFacts.Processor != a.ProcessorPrincipal || !processingFacts.ProcessorAuthorized ||
-			processingFacts.ReceiptDigest != a.Receipt.Digest ||
-			processingFacts.FencingEpoch != a.Receipt.FencingEpoch {
-			return deny("processor principal, authorization, receipt digest or fencing epoch mismatch")
+		switch {
+		case processingFacts.Processor != a.ProcessorPrincipal:
+			return deny("processor principal mismatch")
+		case !processingFacts.ProcessorAuthorized:
+			return deny("processor is not authorized")
+		case processingFacts.ReceiptDigest != a.Receipt.Digest:
+			return deny("immutable receipt digest mismatch")
+		case processingFacts.FencingEpoch < a.Receipt.FencingEpoch:
+			return deny("receipt fencing epoch rolled back")
+		case processingFacts.FencingEpoch == 0:
+			return deny("receipt fencing epoch is missing")
 		}
 		processing, err = s.ingress.EvidenceContext(ctx, receipt)
 		if err != nil {
@@ -233,8 +240,11 @@ func (s *desktopAutonomousEvidenceSource) ResolveAutonomousEvidence(ctx context.
 	currentFacts, err := s.facts.ResolveAutonomousPlanFacts(ctx, plan.AutonomousFactsRequest{
 		Owner: req.Owner, Processing: processing, Processor: a.ProcessorPrincipal, Target: exact,
 	})
-	if err != nil || !sameCurrentDesktopAutonomousPlanFacts(req.Plan, currentFacts) {
-		return deny("current plan security facts differ from committed plan")
+	if err != nil {
+		return deny("current plan facts could not be resolved")
+	}
+	if reason := desktopAutonomousPlanFactsMismatch(req.Plan, currentFacts); reason != "" {
+		return deny("current plan facts differ: " + reason)
 	}
 	preconditionsAt, err := s.preconditions.VerifyAutonomousActionPreconditions(ctx, req.Plan, req.RunID, req.StepID, req.Action)
 	if err != nil {
@@ -281,31 +291,52 @@ func (s *desktopAutonomousEvidenceSource) ResolveAutonomousEvidence(ctx context.
 }
 
 func sameCurrentDesktopAutonomousPlanFacts(committed plan.Plan, current plan.AutonomousPlanFacts) bool {
-	if current.Autonomous == nil || committed.Payload.Autonomous == nil ||
-		!current.Owner.Equal(committed.Owner) ||
-		!reflect.DeepEqual(current.TrustedPlanFacts.Target, committed.Payload.Target) ||
-		!reflect.DeepEqual(current.Identities, committed.Payload.Identities) ||
-		!sameDesktopAutonomousRevisionVector(current.Revisions, committed.Payload.Revisions) ||
-		!reflect.DeepEqual(current.Policy, committed.Payload.Policy) ||
-		!reflect.DeepEqual(current.Approvals, committed.Payload.Approvals) ||
-		current.Provenance.Initiator != committed.Payload.Provenance.Initiator ||
-		current.Provenance.TriggerKind != committed.Payload.Provenance.TriggerKind ||
-		current.Provenance.TriggerRef != committed.Payload.Provenance.TriggerRef ||
-		current.Operation != committed.Payload.Operation.Operation ||
-		!reflect.DeepEqual(current.Inputs, committed.Payload.Operation.Actions) ||
-		current.Target.Validate() != nil || desktopAutonomyTarget(current.Target) != committed.Payload.Autonomous.Target {
-		return false
+	return desktopAutonomousPlanFactsMismatch(committed, current) == ""
+}
+
+func desktopAutonomousPlanFactsMismatch(committed plan.Plan, current plan.AutonomousPlanFacts) string {
+	if current.Autonomous == nil || committed.Payload.Autonomous == nil {
+		return "autonomous provenance is missing"
+	}
+	switch {
+	case !current.Owner.Equal(committed.Owner):
+		return "owner changed"
+	case !reflect.DeepEqual(current.TrustedPlanFacts.Target, committed.Payload.Target):
+		return "target binding changed"
+	case !reflect.DeepEqual(current.Identities, committed.Payload.Identities):
+		return "execution identity changed"
+	case !sameDesktopAutonomousRevisionVector(current.Revisions, committed.Payload.Revisions):
+		return "security revision vector changed"
+	case !reflect.DeepEqual(current.Policy, committed.Payload.Policy):
+		return "policy decision changed"
+	case !reflect.DeepEqual(current.Approvals, committed.Payload.Approvals):
+		return "approval requirements changed"
+	case current.Provenance.Initiator != committed.Payload.Provenance.Initiator:
+		return "initiator changed"
+	case current.Provenance.TriggerKind != committed.Payload.Provenance.TriggerKind:
+		return "trigger kind changed"
+	case current.Provenance.TriggerRef != committed.Payload.Provenance.TriggerRef:
+		return "trigger reference changed"
+	case current.Operation != committed.Payload.Operation.Operation:
+		return "operation changed"
+	case !reflect.DeepEqual(current.Inputs, committed.Payload.Operation.Actions):
+		return "action inputs changed"
+	case current.Target.Validate() != nil || desktopAutonomyTarget(current.Target) != committed.Payload.Autonomous.Target:
+		return "resolved target changed"
 	}
 	currentProvenance := *current.Autonomous
 	committedEpoch := committed.Payload.Autonomous.Receipt.FencingEpoch
 	if committedEpoch == 0 || currentProvenance.Receipt.FencingEpoch < committedEpoch {
-		return false
+		return "receipt fencing epoch rolled back"
 	}
 	// Receipt leases may be reclaimed after a crash. The Plan remains immutable and
 	// retains its original epoch; current evidence may advance monotonically, never roll back.
 	currentProvenance.Receipt.FencingEpoch = committedEpoch
 	currentProvenance.Receipt.State = committed.Payload.Autonomous.Receipt.State
-	return reflect.DeepEqual(currentProvenance, *committed.Payload.Autonomous)
+	if !reflect.DeepEqual(currentProvenance, *committed.Payload.Autonomous) {
+		return "autonomous provenance changed"
+	}
+	return ""
 }
 
 // sameDesktopAutonomousRevisionVector compares the durable security facts while treating
