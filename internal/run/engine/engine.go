@@ -185,7 +185,7 @@ func (e *Engine) ExecuteNext(ctx context.Context, req Request) (Result, error) {
 		if err == nil {
 			err = ErrBlocked
 		}
-		return e.blockStep(ctx, heartbeat, claim, step, req, securityBlockReason(err))
+		return e.blockStep(ctx, heartbeat, claim, step, req, securityBlockReason(err), err)
 	}
 	call.DecisionRef = decision.DecisionRef
 	if e.deps.Atomic == nil && claim.Plan.Payload.Provenance.TriggerKind == "autonomous" {
@@ -304,7 +304,7 @@ func (e *Engine) atomicBoundary(ctx context.Context, heartbeat *leaseHeartbeat, 
 	step Step, attempt Attempt, auditID string, req Request) (Step, Result, bool, error) {
 	trust, err := e.deps.Trust.ResolveDispatchTrust(ctx, claim, step, attempt)
 	if err != nil {
-		res, berr := e.blockStep(ctx, heartbeat, claim, step, req, "dispatch_trust_unavailable")
+		res, berr := e.blockStep(ctx, heartbeat, claim, step, req, "dispatch_trust_unavailable", err)
 		return step, res, true, berr
 	}
 	_ = contract
@@ -318,7 +318,7 @@ func (e *Engine) atomicBoundary(ctx context.Context, heartbeat *leaseHeartbeat, 
 		if errors.Is(err, ErrBudgetExhausted) {
 			reason = "budget_exhausted"
 		}
-		res, berr := e.blockStep(ctx, heartbeat, claim, step, req, reason)
+		res, berr := e.blockStep(ctx, heartbeat, claim, step, req, reason, err)
 		return step, res, true, berr
 	}
 	var out AtomicDispatchResult
@@ -351,7 +351,7 @@ func (e *Engine) atomicBoundary(ctx context.Context, heartbeat *leaseHeartbeat, 
 		if berr := e.releaseUndispatchedBudget(ctx, claim, step, attempt.ID, "dispatch_boundary_denied"); berr != nil {
 			return step, Result{}, true, berr
 		}
-		res, berr := e.blockStep(ctx, heartbeat, claim, step, req, "dispatch_boundary_denied")
+		res, berr := e.blockStep(ctx, heartbeat, claim, step, req, "dispatch_boundary_denied", err)
 		return step, res, true, berr
 	case errors.Is(err, ErrFenced), errors.Is(err, ErrConflict):
 		return step, Result{Run: claim.Run, Step: step}, true, err
@@ -429,7 +429,7 @@ func (e *Engine) block(ctx context.Context, heartbeat *leaseHeartbeat, c Claim, 
 	return e.blockStep(ctx, heartbeat, c, c.Step, req, reason)
 }
 
-func (e *Engine) blockStep(ctx context.Context, heartbeat *leaseHeartbeat, c Claim, current Step, req Request, reason string) (Result, error) {
+func (e *Engine) blockStep(ctx context.Context, heartbeat *leaseHeartbeat, c Claim, current Step, req Request, reason string, causes ...error) (Result, error) {
 	// If a durable Critical Audit intent already exists, close it as a definitive pre-dispatch
 	// failure. The Step is still undispatched, so an audit write error must never trigger Action
 	// invocation or convert this known-no-dispatch case into an external-outcome unknown.
@@ -451,8 +451,21 @@ func (e *Engine) blockStep(ctx context.Context, heartbeat *leaseHeartbeat, c Cla
 	if err != nil {
 		return Result{}, err
 	}
+	var cause error
+	for _, candidate := range causes {
+		if candidate != nil {
+			cause = candidate
+			break
+		}
+	}
 	if auditErr != nil {
-		return Result{Run: c.Run, Step: blocked}, fmt.Errorf("%w: %w", ErrBlocked, auditErr)
+		if cause != nil {
+			return Result{Run: c.Run, Step: blocked}, fmt.Errorf("%w: %s: %w; audit outcome: %w", ErrBlocked, reason, cause, auditErr)
+		}
+		return Result{Run: c.Run, Step: blocked}, fmt.Errorf("%w: %s: %w", ErrBlocked, reason, auditErr)
+	}
+	if cause != nil {
+		return Result{Run: c.Run, Step: blocked}, fmt.Errorf("%w: %s: %w", ErrBlocked, reason, cause)
 	}
 	return Result{Run: c.Run, Step: blocked}, fmt.Errorf("%w: %s", ErrBlocked, reason)
 }
