@@ -34,11 +34,28 @@ const (
 	ProcessorStageCreateRun ProcessorStage = "create_run"
 )
 
-// ProcessorFailure preserves an internal cause for errors.Is while exposing only a safe stage.
+// ProcessorFailureReason is a bounded, non-sensitive failure classification.
+type ProcessorFailureReason string
+
+const (
+	// ProcessorFailureUnknown means the cause did not match a known domain sentinel.
+	ProcessorFailureUnknown ProcessorFailureReason = "unknown"
+	// ProcessorFailureConflict means an authoritative revision or idempotency conflict occurred.
+	ProcessorFailureConflict ProcessorFailureReason = "conflict"
+	// ProcessorFailureUnavailable means a required dependency or durable store was unavailable.
+	ProcessorFailureUnavailable ProcessorFailureReason = "unavailable"
+	// ProcessorFailureForbidden means an authorization or policy check denied the operation.
+	ProcessorFailureForbidden ProcessorFailureReason = "forbidden"
+	// ProcessorFailureInvalid means the request or evidence was invalid.
+	ProcessorFailureInvalid ProcessorFailureReason = "invalid"
+)
+
+// ProcessorFailure preserves an internal cause for errors.Is while exposing only a safe stage and reason.
 // The Worker deliberately does not render Cause, because adapter and credential errors can be sensitive.
 type ProcessorFailure struct {
-	Stage ProcessorStage
-	Cause error
+	Stage  ProcessorStage
+	Reason ProcessorFailureReason
+	Cause  error
 }
 
 func (e *ProcessorFailure) Error() string {
