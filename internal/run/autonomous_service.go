@@ -390,7 +390,7 @@ type autonomousRunAuthorizationError struct {
 func (e autonomousRunAuthorizationError) Error() string {
 	return "run: autonomous authorization denied"
 }
-func (e autonomousRunAuthorizationError) Unwrap() error { return ErrForbidden }
+func (e autonomousRunAuthorizationError) Unwrap() error          { return ErrForbidden }
 func (e autonomousRunAuthorizationError) SafeReasonCode() string { return e.reasonCode }
 
 func safeAutonomousReasonCode(code string) bool {

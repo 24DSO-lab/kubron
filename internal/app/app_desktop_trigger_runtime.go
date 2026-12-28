@@ -239,7 +239,7 @@ type desktopAutonomousRunAuthorizationError struct{ reasonCode string }
 func (e desktopAutonomousRunAuthorizationError) Error() string {
 	return "app: autonomous Run commit denied"
 }
-func (e desktopAutonomousRunAuthorizationError) Unwrap() error { return run.ErrForbidden }
+func (e desktopAutonomousRunAuthorizationError) Unwrap() error          { return run.ErrForbidden }
 func (e desktopAutonomousRunAuthorizationError) SafeReasonCode() string { return e.reasonCode }
 
 func desktopAutonomousRunDenied(reasonCode string) error {
