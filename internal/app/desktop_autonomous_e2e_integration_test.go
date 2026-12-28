@@ -955,21 +955,35 @@ func TestDesktopAutonomousExpiredReceiptLeaseCannotCommitWithStaleFencingEpoch(t
 	if err != nil {
 		t.Fatalf("first worker claim: %v", err)
 	}
-	time.Sleep(45 * time.Millisecond)
+	receiptID := trigger.ReceiptID(target.LocalOrgID, source.ID, d3AutonomousEventID)
+	staleReceipt, err := graph.Triggers.GetReceiptByID(context.Background(), target.LocalOrgID, receiptID)
+	if err != nil || staleReceipt.State != trigger.ReceiptProcessing {
+		t.Fatalf("first worker did not retain its processing lease: receipt=%+v err=%v", staleReceipt, err)
+	}
 	currentWorker, err := f.app.composeDesktopTriggerWorker(graph, recorder, manager)
 	if err != nil {
 		t.Fatalf("compose replacement Trigger worker: %v", err)
 	}
-	currentBatch, err := currentWorker.ClaimPending(context.Background())
-	if err != nil {
-		t.Fatalf("replacement worker claim: %v", err)
-	}
+	var currentBatch trigger.ClaimBatch
+	rrEventually(t, "the replacement worker to reclaim the receipt after its lease expires", func() bool {
+		candidate, claimErr := currentWorker.ClaimPending(context.Background())
+		if claimErr != nil {
+			return false
+		}
+		currentReceipt, readErr := graph.Triggers.GetReceiptByID(context.Background(), target.LocalOrgID, receiptID)
+		if readErr != nil || currentReceipt.State != trigger.ReceiptProcessing ||
+			currentReceipt.FencingEpoch <= staleReceipt.FencingEpoch {
+			return false
+		}
+		currentBatch = candidate
+		return true
+	})
 	if processed, err := staleWorker.ProcessClaimed(context.Background(), staleBatch); err == nil || processed != 0 {
 		t.Fatalf("stale fencing epoch was not rejected: processed=%d err=%v", processed, err)
 	}
-	receiptID := trigger.ReceiptID(target.LocalOrgID, source.ID, d3AutonomousEventID)
 	receipt, err := graph.Triggers.GetReceiptByID(context.Background(), target.LocalOrgID, receiptID)
-	if err != nil || receipt.State != trigger.ReceiptProcessing || receipt.FencingEpoch < 2 {
+	if err != nil || receipt.State != trigger.ReceiptProcessing ||
+		receipt.FencingEpoch <= staleReceipt.FencingEpoch {
 		t.Fatalf("receipt did not retain the replacement worker's fenced claim: receipt=%+v err=%v", receipt, err)
 	}
 	_ = currentBatch // deliberately not processed: this test isolates stale-epoch denial.
