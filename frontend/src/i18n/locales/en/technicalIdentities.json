@@ -9,10 +9,27 @@
   "teamScope": "Team {id}",
   "noScopes": "You do not administer any technical identity scopes.",
   "empty": "No technical identities in this scope.",
-  "kind": { "service": "Service principal", "team": "Team principal" },
-  "state": { "active": "Active", "suspended": "Suspended", "revoked": "Revoked" },
-  "bindingState": { "pending": "Pending", "active": "Active", "revoked": "Revoked" },
-  "columns": { "name": "Name", "kind": "Kind", "state": "State", "revision": "Revision", "actions": "Actions" },
+  "kind": {
+    "service": "Service principal",
+    "team": "Team principal"
+  },
+  "state": {
+    "active": "Active",
+    "suspended": "Suspended",
+    "revoked": "Revoked"
+  },
+  "bindingState": {
+    "pending": "Pending",
+    "active": "Active",
+    "revoked": "Revoked"
+  },
+  "columns": {
+    "name": "Name",
+    "kind": "Kind",
+    "state": "State",
+    "revision": "Revision",
+    "actions": "Actions"
+  },
   "suspend": "Suspend",
   "resume": "Resume",
   "revoke": "Revoke",
@@ -33,5 +50,19 @@
     "revoked": "Technical identity revoked.",
     "assigned": "Cluster assignment created in pending state.",
     "bindingRevoked": "Cluster assignment revoked."
-  }
+  },
+  "sourceGrantsTitle": "Source Action grants",
+  "sourceGrantsHint": "This Source principal receives only the selected Action grant. Kubernetes RBAC is checked independently.",
+  "createScaleGrant": "Grant deployment Scale",
+  "action": "Action",
+  "expires": "Expires",
+  "revokeGrant": "Revoke grant",
+  "noGrants": "No Action grants.",
+  "confirmRevokeGrant": "Revoke this Action grant?",
+  "localOperateTitle": "Local operate permission",
+  "localOperateHint": "Short-lived Kubron local permission only; it is not proof of Kubernetes authorization.",
+  "createLocalOperate": "Grant operate",
+  "permission": "Permission",
+  "noLocalOperate": "No local operate grants.",
+  "confirmRevokeLocalOperate": "Revoke this local operate grant?"
 }

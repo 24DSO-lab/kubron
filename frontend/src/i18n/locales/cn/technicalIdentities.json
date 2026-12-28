@@ -9,10 +9,27 @@
   "teamScope": "团队 {id}",
   "noScopes": "您没有管理技术身份范围的权限。",
   "empty": "此范围内没有技术身份。",
-  "kind": { "service": "服务主体", "team": "团队主体" },
-  "state": { "active": "启用", "suspended": "已暂停", "revoked": "已撤销" },
-  "bindingState": { "pending": "待激活", "active": "已激活", "revoked": "已撤销" },
-  "columns": { "name": "名称", "kind": "类型", "state": "状态", "revision": "版本", "actions": "操作" },
+  "kind": {
+    "service": "服务主体",
+    "team": "团队主体"
+  },
+  "state": {
+    "active": "启用",
+    "suspended": "已暂停",
+    "revoked": "已撤销"
+  },
+  "bindingState": {
+    "pending": "待激活",
+    "active": "已激活",
+    "revoked": "已撤销"
+  },
+  "columns": {
+    "name": "名称",
+    "kind": "类型",
+    "state": "状态",
+    "revision": "版本",
+    "actions": "操作"
+  },
   "suspend": "暂停",
   "resume": "恢复",
   "revoke": "撤销",
@@ -33,5 +50,19 @@
     "revoked": "技术身份已撤销。",
     "assigned": "已创建待激活的集群关联。",
     "bindingRevoked": "集群关联已撤销。"
-  }
+  },
+  "sourceGrantsTitle": "Source Action grants",
+  "sourceGrantsHint": "此 Source principal 仅获得所选 Action grant。Kubernetes RBAC 将独立检查。",
+  "createScaleGrant": "授予 deployment Scale",
+  "action": "Action",
+  "expires": "到期时间",
+  "revokeGrant": "撤销 grant",
+  "noGrants": "没有 Action grants。",
+  "confirmRevokeGrant": "确定撤销此 Action grant？",
+  "localOperateTitle": "本地 operate 权限",
+  "localOperateHint": "短期 Kubron 本地权限；它不能证明 Kubernetes 授权。",
+  "createLocalOperate": "授予 operate",
+  "permission": "权限",
+  "noLocalOperate": "没有本地 operate grants。",
+  "confirmRevokeLocalOperate": "确定撤销此本地 operate grant？"
 }

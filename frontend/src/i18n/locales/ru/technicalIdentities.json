@@ -9,10 +9,27 @@
   "teamScope": "Команда {id}",
   "noScopes": "У вас нет прав на управление техническими identity.",
   "empty": "В этой области нет технических identity.",
-  "kind": { "service": "Service principal", "team": "Team principal" },
-  "state": { "active": "Активна", "suspended": "Приостановлена", "revoked": "Отозвана" },
-  "bindingState": { "pending": "Ожидает активации", "active": "Активна", "revoked": "Отозвана" },
-  "columns": { "name": "Имя", "kind": "Тип", "state": "Состояние", "revision": "Ревизия", "actions": "Действия" },
+  "kind": {
+    "service": "Service principal",
+    "team": "Team principal"
+  },
+  "state": {
+    "active": "Активна",
+    "suspended": "Приостановлена",
+    "revoked": "Отозвана"
+  },
+  "bindingState": {
+    "pending": "Ожидает активации",
+    "active": "Активна",
+    "revoked": "Отозвана"
+  },
+  "columns": {
+    "name": "Имя",
+    "kind": "Тип",
+    "state": "Состояние",
+    "revision": "Ревизия",
+    "actions": "Действия"
+  },
   "suspend": "Приостановить",
   "resume": "Возобновить",
   "revoke": "Отозвать",
@@ -33,5 +50,19 @@
     "revoked": "Техническая identity отозвана.",
     "assigned": "Создана ожидающая привязка к кластеру.",
     "bindingRevoked": "Привязка к кластеру отозвана."
-  }
+  },
+  "sourceGrantsTitle": "Action grants для Source",
+  "sourceGrantsHint": "Source principal получает только выбранный Action grant. Kubernetes RBAC проверяется независимо.",
+  "createScaleGrant": "Выдать deployment Scale",
+  "action": "Action",
+  "expires": "Истекает",
+  "revokeGrant": "Отозвать grant",
+  "noGrants": "Action grants отсутствуют.",
+  "confirmRevokeGrant": "Отозвать этот Action grant?",
+  "localOperateTitle": "Локальное разрешение operate",
+  "localOperateHint": "Краткоживущее локальное разрешение Kubron; оно не подтверждает права Kubernetes.",
+  "createLocalOperate": "Выдать operate",
+  "permission": "Разрешение",
+  "noLocalOperate": "Локальных operate grants нет.",
+  "confirmRevokeLocalOperate": "Отозвать это локальное разрешение operate?"
 }
