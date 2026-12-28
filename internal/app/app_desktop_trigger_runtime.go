@@ -185,7 +185,7 @@ type desktopAutonomousRunCommitValidator struct {
 func (v desktopAutonomousRunCommitValidator) ValidateAutonomousRun(ctx context.Context, req run.CreateRunRequest) error {
 	if v.verifier == nil || v.targets == nil || v.authorization == nil || v.ingress == nil || v.receipts == nil || v.revalidator == nil || ctx == nil || ctx.Err() != nil ||
 		req.Autonomous == nil || req.Plan.Payload.Autonomous == nil {
-		return run.ErrForbidden
+		return desktopAutonomousRunDenied("validator_dependencies_invalid")
 	}
 	autonomous := req.Plan.Payload.Autonomous
 	owner := run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: req.Plan.Owner.OrganizationID}
@@ -196,21 +196,21 @@ func (v desktopAutonomousRunCommitValidator) ValidateAutonomousRun(ctx context.C
 		facts.SourceRevision != autonomous.Source.Revision || facts.MappingDigest != autonomous.Source.MappingDigest ||
 		facts.Processor.Kind != autonomous.ProcessorPrincipal.Kind || facts.Processor.ID != autonomous.ProcessorPrincipal.ID ||
 		facts.Processor.Revision != autonomous.ProcessorPrincipal.Revision {
-		return run.ErrForbidden
+		return desktopAutonomousRunDenied("processing_facts_mismatch")
 	}
 	receipt, err := v.receipts.GetReceiptByID(ctx, owner.OrganizationID, autonomous.Receipt.ID)
 	if err != nil || receipt.State != trigger.ReceiptProcessing || receipt.FencingEpoch != facts.FencingEpoch {
-		return run.ErrForbidden
+		return desktopAutonomousRunDenied("receipt_state_mismatch")
 	}
 	// Re-resolve the committed Plan's entire revision vector inside the same File fence.
 	// This includes processing and LocalPermissionGrant state, and deliberately omits
 	// only the local interactive creator identity for autonomous technical Plans.
 	if err := v.revalidator.ValidateScheduledForExecution(ctx, req.Plan.Owner, req.Plan); err != nil {
-		return run.ErrForbidden
+		return desktopAutonomousRunDenied("plan_revision_revalidation_denied")
 	}
 	processing, err := v.ingress.ProcessingContext(ctx, receipt)
 	if err != nil || processing.MappingDigest() != autonomous.Source.MappingDigest {
-		return run.ErrForbidden
+		return desktopAutonomousRunDenied("processing_context_denied")
 	}
 	exact, err := v.targets.ResolveFresh(ctx, processing)
 	if err != nil || exact.Validate() != nil || exact.SnapshotRef != req.Plan.Payload.Target.SnapshotRef ||
@@ -218,16 +218,26 @@ func (v desktopAutonomousRunCommitValidator) ValidateAutonomousRun(ctx context.C
 		exact.APIVersion != autonomous.Target.APIVersion || exact.Kind != autonomous.Target.Kind ||
 		exact.Resource != autonomous.Target.APIResource || exact.Namespace != autonomous.Target.Namespace ||
 		exact.Name != autonomous.Target.Name || exact.UID != autonomous.Target.UID {
-		return run.ErrForbidden
+		return desktopAutonomousRunDenied("target_revalidation_denied")
 	}
 	if err := validateDesktopProcessingAuthorization(ctx, v.authorization, autonomous.ProcessorPrincipal, owner.OrganizationID,
 		authorization.TargetRef{
 			ClusterID: exact.ClusterID, Group: exact.APIGroup, Version: exact.APIVersion,
 			Resource: exact.Resource, Namespace: exact.Namespace, Name: exact.Name, UID: exact.UID,
 		}, autonomous.ProcessingAuthorization); err != nil {
-		return run.ErrForbidden
+		return desktopAutonomousRunDenied("processing_authorization_revalidation_denied")
 	}
 	return nil
+}
+
+type desktopAutonomousRunAuthorizationError struct { reasonCode string }
+
+func (e desktopAutonomousRunAuthorizationError) Error() string { return "app: autonomous Run commit denied" }
+func (e desktopAutonomousRunAuthorizationError) Unwrap() error { return run.ErrForbidden }
+func (e desktopAutonomousRunAuthorizationError) SafeReasonCode() string { return e.reasonCode }
+
+func desktopAutonomousRunDenied(reasonCode string) error {
+	return desktopAutonomousRunAuthorizationError{reasonCode: reasonCode}
 }
 
 func validateDesktopProcessingAuthorization(ctx context.Context, evaluator authorization.Evaluator,
