@@ -426,7 +426,7 @@ func securityBlockReason(err error) string {
 }
 
 func (e *Engine) block(ctx context.Context, heartbeat *leaseHeartbeat, c Claim, req Request, reason string, cause error) (Result, error) {
-	return e.blockStep(ctx, heartbeat, c, c.Step, req, reason)
+	return e.blockStep(ctx, heartbeat, c, c.Step, req, reason, cause)
 }
 
 func (e *Engine) blockStep(ctx context.Context, heartbeat *leaseHeartbeat, c Claim, current Step, req Request, reason string, causes ...error) (Result, error) {
