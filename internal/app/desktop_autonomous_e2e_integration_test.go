@@ -609,8 +609,9 @@ func (p *d3ApprovalProcessor) ProcessReceipt(ctx context.Context, processing tri
 
 func d3AppendPlanApproval(app *App, committed plan.Plan) (plan.ApprovalEvent, error) {
 	return app.AppendPlanApproval(PlanApprovalInput{
-		PlanID: committed.ID, Decision: plan.DecisionApprove,
-		Scope: append([]string(nil), committed.Payload.Approvals.RequiredScopes...),
+		PlanID:         committed.ID,
+		Decision:       plan.DecisionApprove,
+		Scope:          append([]string(nil), committed.Payload.Approvals.RequiredScopes...),
 		IdempotencyKey: "d3-autonomous-approval-" + committed.ID,
 	})
 }
