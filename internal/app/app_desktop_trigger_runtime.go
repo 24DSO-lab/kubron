@@ -178,7 +178,7 @@ type desktopAutonomousRunCommitValidator struct {
 	ingress       *trigger.Ingress
 	receipts      trigger.ReceiptReaderByID
 	revalidator   interface {
-		ValidateScheduledForExecution(context.Context, plan.OwnerScope, plan.Plan) error
+		ValidateForExecution(context.Context, plan.OwnerScope, plan.Plan) error
 	}
 }
 
@@ -205,7 +205,7 @@ func (v desktopAutonomousRunCommitValidator) ValidateAutonomousRun(ctx context.C
 	// Re-resolve the committed Plan's entire revision vector inside the same File fence.
 	// This includes processing and LocalPermissionGrant state, and deliberately omits
 	// only the local interactive creator identity for autonomous technical Plans.
-	if err := v.revalidator.ValidateScheduledForExecution(ctx, req.Plan.Owner, req.Plan); err != nil {
+	if err := v.revalidator.ValidateForExecution(ctx, req.Plan.Owner, req.Plan); err != nil {
 		return desktopAutonomousRunDenied("plan_revision_revalidation_denied")
 	}
 	processing, err := v.ingress.ProcessingContext(ctx, receipt)
