@@ -1610,4 +1610,6 @@
   "processorAuthorizationDelegationUnexpectedForOrgCluster": "{p0}: 组织拥有的集群意外包含 Team Delegation 来源信息",
   "processorAuthorizationDelegationNoLongerCoversTarget": "{p0}: 处理器授权 Delegation 不再覆盖精确的 Action 和 Target",
   "processorAuthorizationDelegationAuditOutcomeNotSuccessful": "{p0}: 处理器授权 Delegation 的 Critical Audit 结果未确认成功"
+,
+  "multipleTechnicalExecutionIdentityBindings": "{p0}: 存在多个技术执行身份绑定"
 }

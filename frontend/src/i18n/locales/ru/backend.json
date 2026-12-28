@@ -1610,4 +1610,6 @@
   "processorAuthorizationDelegationUnexpectedForOrgCluster": "{p0}: у кластера организации неожиданно присутствует происхождение Team Delegation",
   "processorAuthorizationDelegationNoLongerCoversTarget": "{p0}: Delegation авторизации процессора больше не покрывает точные Action и Target",
   "processorAuthorizationDelegationAuditOutcomeNotSuccessful": "{p0}: результат Critical Audit для Delegation авторизации процессора не подтверждён как успешный"
+,
+  "multipleTechnicalExecutionIdentityBindings": "{p0}: несколько привязок технической identity для выполнения"
 }

@@ -1610,4 +1610,6 @@
   "processorAuthorizationDelegationUnexpectedForOrgCluster": "{p0}: Organization-owned Cluster unexpectedly has Team Delegation provenance",
   "processorAuthorizationDelegationNoLongerCoversTarget": "{p0}: processor authorization Delegation no longer covers the exact Action and Target",
   "processorAuthorizationDelegationAuditOutcomeNotSuccessful": "{p0}: processor authorization Delegation Critical Audit outcome is not successful"
+,
+  "multipleTechnicalExecutionIdentityBindings": "{p0}: multiple technical execution identity bindings"
 }
