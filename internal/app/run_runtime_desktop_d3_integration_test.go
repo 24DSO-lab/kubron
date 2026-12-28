@@ -215,7 +215,7 @@ type d3KubeAPI struct {
 	unconfirmedDispatch atomic.Int32
 }
 
-func newD3KubeAPI(t *testing.T, confirmed func() bool) (*httptest.Server, *kubernetes.Clientset, *d3KubeAPI) {
+func newD3KubeAPI(t *testing.T, confirmed func() bool) (*httptest.Server, *kubernetes.Clientset, dynamic.Interface, *d3KubeAPI) {
 	t.Helper()
 	state := &d3KubeAPI{auditConfirmed: confirmed}
 	state.targetUID.Store("deployment-uid-d3")
