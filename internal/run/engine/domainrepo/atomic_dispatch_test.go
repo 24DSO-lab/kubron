@@ -14,9 +14,15 @@ import (
 	"github.com/24DSO-lab/kubron/internal/run/engine"
 )
 
-type stubBoundary struct{ err error }
+type stubBoundary struct {
+	err     error
+	command *run.DispatchBoundaryCommand
+}
 
-func (s stubBoundary) CommitDispatchBoundary(context.Context, run.DispatchBoundaryCommand) (run.DispatchBoundaryResult, error) {
+func (s stubBoundary) CommitDispatchBoundary(_ context.Context, command run.DispatchBoundaryCommand) (run.DispatchBoundaryResult, error) {
+	if s.command != nil {
+		*s.command = command
+	}
 	return run.DispatchBoundaryResult{}, s.err
 }
 func (s stubBoundary) ReadDispatchBoundary(context.Context, run.OwnerScope, run.CommandID) (run.DispatchBoundaryResult, bool, error) {
@@ -63,5 +69,24 @@ func TestCommitDispatchMapsBoundaryErrorsFailClosed(t *testing.T) {
 func TestCommitDispatchWithoutBoundaryIsBlocked(t *testing.T) {
 	if _, err := boundaryRepo(t, nil).CommitDispatch(context.Background(), engine.AtomicDispatchRequest{}); !errors.Is(err, engine.ErrBlocked) {
 		t.Fatalf("missing boundary must block: %v", err)
+	}
+}
+
+
+func TestCommitDispatchRequiresBudgetForAutonomousBoundary(t *testing.T) {
+	var captured run.DispatchBoundaryCommand
+	repo := boundaryRepo(t, stubBoundary{err: run.ErrDispatchDenied, command: &captured})
+	_, err := repo.CommitDispatch(context.Background(), engine.AtomicDispatchRequest{
+		Owner: plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: "org"},
+		RunID: "run", StepID: "step", AttemptID: "attempt", WorkerID: "worker",
+		FencingToken: 1, LeaseRevision: 1, ExpectedVersion: 1, CommandID: "command",
+		PlanID: "plan", PlanDigest: "digest", IntentAuditEventID: "audit",
+		Trust: engine.DispatchTrust{Autonomous: true},
+	})
+	if !errors.Is(err, engine.ErrBlocked) {
+		t.Fatalf("boundary denial must remain blocked: %v", err)
+	}
+	if !captured.Autonomous || !captured.RequireBudget {
+		t.Fatalf("Autonomous dispatch must carry both Autonomous and RequireBudget: %+v", captured)
 	}
 }
