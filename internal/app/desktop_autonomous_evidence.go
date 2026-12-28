@@ -284,7 +284,7 @@ func sameCurrentDesktopAutonomousPlanFacts(committed plan.Plan, current plan.Aut
 		!current.Owner.Equal(committed.Owner) ||
 		!reflect.DeepEqual(current.TrustedPlanFacts.Target, committed.Payload.Target) ||
 		!reflect.DeepEqual(current.Identities, committed.Payload.Identities) ||
-		!reflect.DeepEqual(current.Revisions, committed.Payload.Revisions) ||
+		!sameDesktopAutonomousRevisionVector(current.Revisions, committed.Payload.Revisions) ||
 		!reflect.DeepEqual(current.Policy, committed.Payload.Policy) ||
 		!reflect.DeepEqual(current.Approvals, committed.Payload.Approvals) ||
 		current.Provenance.Initiator != committed.Payload.Provenance.Initiator ||
@@ -305,6 +305,18 @@ func sameCurrentDesktopAutonomousPlanFacts(committed plan.Plan, current plan.Aut
 	currentProvenance.Receipt.FencingEpoch = committedEpoch
 	currentProvenance.Receipt.State = committed.Payload.Autonomous.Receipt.State
 	return reflect.DeepEqual(currentProvenance, *committed.Payload.Autonomous)
+}
+
+// sameDesktopAutonomousRevisionVector compares the durable security facts while treating
+// the shared fence as snapshot metadata. The fence is required and domain-bound, but its
+// revision advances on unrelated File-graph writes after Plan commit. Every item remains exact.
+func sameDesktopAutonomousRevisionVector(current, committed plan.RevisionVector) bool {
+	if current.Validate() != nil || committed.Validate() != nil ||
+		current.FenceDomain != committed.FenceDomain ||
+		current.FenceRevision == 0 || committed.FenceRevision == 0 {
+		return false
+	}
+	return reflect.DeepEqual(current.Items, committed.Items)
 }
 
 func desktopAutonomyTarget(target trigger.ExactTarget) autonomy.TargetRef {
