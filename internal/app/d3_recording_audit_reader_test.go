@@ -28,7 +28,6 @@ func (r *d3RecordingAudit) GetIntent(ctx context.Context, orgID, eventID string)
 
 var _ audit.CriticalIntentReader = (*d3RecordingAudit)(nil)
 
-
 // d3CapturingReceiptProcessor is test-only: it keeps the underlying typed failure
 // available to assertions without changing the production Worker redaction contract.
 type d3CapturingReceiptProcessor struct {
