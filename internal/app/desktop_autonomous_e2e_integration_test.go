@@ -413,7 +413,8 @@ func TestDesktopAutonomousCrashAfterDurableRunCreationReopensReceiptStoreWithout
 	f := newD3Fixture(t)
 	d3EnableAutonomousScalePolicy(t, f)
 	recorder := &d3RecordingAudit{CriticalRecorder: f.app.criticalAudit}
-	server, _, state := newD3KubeAPI(t, recorder.actionConfirmed.Load)
+	server, client, dynamicClient, state := newD3KubeAPI(t, recorder.actionConfirmed.Load)
+	manager, _, _ := d3ManagerAndRegistryForClient(t, f, client, dynamicClient, recorder.actionConfirmed.Load)
 	defer server.Close()
 	privateKey, ingress, source, _, _, _ := d3PrepareAutonomousTrigger(t, f, server.URL)
 	if _, err := ingress.Accept(context.Background(), d3SignedTriggerEnvelope(t, source, privateKey)); err != nil {
@@ -422,7 +423,7 @@ func TestDesktopAutonomousCrashAfterDurableRunCreationReopensReceiptStoreWithout
 
 	graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
 	f.app.criticalAudit = recorder
-	worker, err := f.app.composeDesktopTriggerWorker(graph, recorder)
+	worker, err := f.app.composeDesktopTriggerWorker(graph, recorder, manager)
 	if err != nil {
 		t.Fatalf("compose production Trigger worker before crash: %v", err)
 	}
