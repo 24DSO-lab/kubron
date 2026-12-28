@@ -64,7 +64,7 @@
     <!-- OAuth-клиент Google для GKE: настройка десктопа, в вебе его задаёт администратор сервера -->
     <GKEOAuthSettings v-if="capabilities.fileDialog" />
     <DesktopSSOSettings v-if="capabilities.fileDialog && canManageUsers" />
-    <DesktopAutonomousProvisioning v-if="capabilities.fileDialog && canManageCluster" @navigate="emit('navigate', $event)" />
+    <DesktopAutonomousProvisioning v-if="capabilities.fileDialog && canManageCluster" />
 
     <!-- App Settings -->
     <div class="settings-card">
@@ -330,7 +330,6 @@ import { useCapabilities } from '../../composables/useCapabilities'
 const props = defineProps<{
   clusterName: string
 }>()
-const emit = defineEmits<{ (e: 'navigate', view: string): void }>()
 
 const { t } = useI18n()
 const { capabilities } = useCapabilities()

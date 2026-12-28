@@ -45,7 +45,7 @@
         </table>
       </div>
       <div class="da-section da-source"><h3>{{ t('settings.desktopAutonomous.sourceTitle') }}</h3><p class="settings-hint">{{ t('settings.desktopAutonomous.sourceHint') }}</p>
-        <button class="settings-save-btn" type="button" @click="emit('navigate', 'identity-admin')">{{ t('settings.desktopAutonomous.openSourceIdentities') }}</button>
+        
       </div>
     </div>
   </section>
@@ -58,7 +58,6 @@ import { askConfirm } from '../../resources/confirm'
 import { errorText } from '../../composables/errorText'
 import { useClusters } from '../../composables/useClusters'
 import { useNotifications } from '../../composables/useNotifications'
-const emit = defineEmits<{ (e: 'navigate', view: string): void }>()
 interface ProcessorIdentity { id: string; displayName: string; state: string; revision: number }
 interface ProcessingGrant { id: string; principal: { id: string }; targets: { ClusterIDs?: string[]; clusterIds?: string[] }; state: string; revision: number; expiresAt: string }
 interface ProvisioningState { configuredProcessorPrincipalId: string; activeProcessorPrincipalId: string; restartRequired: boolean; workerRunning: boolean; workerReason: string; processorIdentities: ProcessorIdentity[]; processingGrants: ProcessingGrant[] }

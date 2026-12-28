@@ -37,8 +37,8 @@ type App struct {
 	triggerProcessorActiveID     string
 	triggerProcessorConfigLoaded bool
 	triggerProcessorReason       string
-	scheduleCancel     context.CancelFunc
-	scheduleDone       chan struct{}
+	scheduleCancel               context.CancelFunc
+	scheduleDone                 chan struct{}
 
 	// ── Принадлежат виду: корень и каждая веб-сессия имеют свои (NewSessionView создаёт их заново) ──────────────
 	k8sMgr *k8s.Manager // активный кластер, терминалы, логи вида; пул подключений общий

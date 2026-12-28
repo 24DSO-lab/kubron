@@ -190,7 +190,7 @@ func (a *App) ListTechnicalIdentities(owner identity.OwnerScope) ([]TechnicalIde
 	if err != nil {
 		return nil, err
 	}
-		var readErr error
+	var readErr error
 	if !a.sessionView {
 		readErr = (desktopIdentityAdminAuthorizer{app: a}).AuthorizeIdentityAdmin(ctx, actor, identity.AdminRead, owner)
 	} else {

@@ -272,14 +272,13 @@ func (a *App) RevokeDesktopLocalPermissionGrant(id string, expectedRevision uint
 var _ authorization.LocalPermissionAdminAuthorizer = desktopProcessorAuthorizationAdmin{}
 var _ authorization.AdminAuthorizer = desktopProcessorAuthorizationAdmin{}
 
-
 // DesktopAutonomousProvisioningView is a safe, read-only snapshot for the native Desktop settings screen.
 type DesktopAutonomousProvisioningView struct {
-	ConfiguredProcessorPrincipalID string                    `json:"configuredProcessorPrincipalId"`
-	ActiveProcessorPrincipalID     string                    `json:"activeProcessorPrincipalId"`
-	RestartRequired                bool                      `json:"restartRequired"`
-	WorkerRunning                  bool                      `json:"workerRunning"`
-	WorkerReason                   string                    `json:"workerReason"`
+	ConfiguredProcessorPrincipalID string                   `json:"configuredProcessorPrincipalId"`
+	ActiveProcessorPrincipalID     string                   `json:"activeProcessorPrincipalId"`
+	RestartRequired                bool                     `json:"restartRequired"`
+	WorkerRunning                  bool                     `json:"workerRunning"`
+	WorkerReason                   string                   `json:"workerReason"`
 	ProcessorIdentities            []TechnicalIdentityView  `json:"processorIdentities"`
 	ProcessingGrants               []AuthorizationGrantView `json:"processingGrants"`
 }
@@ -397,7 +396,6 @@ func (a *App) SetDesktopTriggerProcessorPrincipal(principalID string) error {
 	}
 	return nil
 }
-
 
 // ListDesktopLocalPermissionGrants returns audited LocalPermissionGrant metadata for one local source principal.
 func (a *App) ListDesktopLocalPermissionGrants(principalID string) ([]DesktopLocalPermissionGrantView, error) {
