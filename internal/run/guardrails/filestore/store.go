@@ -144,6 +144,8 @@ func (s *Store) Reserve(ctx context.Context, cmd guardrails.ReservationCommand) 
 		keys := make([]guardrails.ReservationKey, 0, len(cmd.Charges))
 		for _, charge := range cmd.Charges {
 			key := cmd.KeyBase
+			key.Action = cmd.Action
+			key.TargetDigest = targetDigest
 			key.Owner = charge.Rule.Owner
 			key.BudgetID = charge.Rule.ID
 			key.BudgetRevision = charge.Rule.Revision
