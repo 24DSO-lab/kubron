@@ -154,6 +154,15 @@ func (s *Store) RolloutStore() autonomy.RolloutStore {
 	return &Rollouts{store: s}
 }
 
+// AutonomousRolloutEvidence exposes only the read-only rollout facts needed by Plan composition.
+// Mutation and control authority remain behind the Autonomy service boundary.
+func (s *Store) AutonomousRolloutEvidence() autonomy.RolloutEvidenceReader {
+	if s == nil {
+		return nil
+	}
+	return &Rollouts{store: s}
+}
+
 // NewControlsService keeps the concrete File stores behind the Autonomy package boundary.
 // Callers supply only the session-bound access policy and Critical Audit recorder.
 func (s *Store) Service(access autonomy.ControlsAccess, recorder audit.CriticalRecorder,

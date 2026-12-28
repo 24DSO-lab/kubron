@@ -135,7 +135,7 @@ func (a *App) newDesktopAutonomousFactsResolver(graph *phase3file.Store, recorde
 			return ids
 		}(),
 		Credentials: graph.Credentials, Grants: a.planGrantEvaluator,
-		LocalPermissions: graph.Authorization, Autonomy: graph.Autonomy, Rollouts: graph.Controls.RolloutStore(), Outcomes: outcomes,
+		LocalPermissions: graph.Authorization, Autonomy: graph.Autonomy, Rollouts: graph.Controls.AutonomousRolloutEvidence(), Outcomes: outcomes,
 		Catalog: plan.CatalogAdapter{Catalog: a.planCatalog}, DeploymentID: desktopDeploymentID,
 		Clock: time.Now, FenceDomain: "local",
 	})

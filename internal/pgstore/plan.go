@@ -845,7 +845,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 			}
 			processor := identity.PrincipalRef{Kind: identity.PrincipalService, ID: item.Ref, OrgID: owner.OrganizationID}
 			if err := validateAutonomousProcessingAuthorizationTx(ctx, tx, p, processor, a.ProcessingAuthorization); err != nil {
-				return err
+				return fmt.Errorf("validate processor authorization revision %q: %w", item.Ref, err)
 			}
 		case "local-permission":
 			if p.Payload.Provenance.TriggerKind != plan.TriggerKindAutonomous || localPermissionValidator == nil {
@@ -853,7 +853,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 			}
 			if !localPermissionsValidated {
 				if err := localPermissionValidator(ctx, tx, owner, p); err != nil {
-					return err
+					return fmt.Errorf("validate LocalPermission revision vector: %w", err)
 				}
 				localPermissionsValidated = true
 			}
@@ -871,7 +871,7 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 
 		}
 		if err := localPermissionValidator(ctx, tx, owner, p); err != nil {
-			return err
+			return fmt.Errorf("validate LocalPermission revision vector: %w", err)
 		}
 	}
 	if len(seen) != len(expected) {
@@ -1585,7 +1585,7 @@ func (r *PlanRepository) validateAutonomousProvenanceTx(ctx context.Context, tx 
 	}
 	processorRef := identity.PrincipalRef{Kind: identity.PrincipalService, ID: processor.ID, OrgID: receipt.OrganizationID}
 	if err := validateAutonomousProcessingAuthorizationTx(ctx, tx, p, processorRef, p.Payload.Autonomous.ProcessingAuthorization); err != nil {
-		return err
+		return fmt.Errorf("validate Autonomous processor provenance: %w", err)
 	}
 	return nil
 }

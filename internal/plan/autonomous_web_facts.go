@@ -39,7 +39,7 @@ type AutonomousWebFactsDeps struct {
 	Grants           authorization.Evaluator
 	LocalPermissions authorization.LocalPermissionGrantBackend
 	Autonomy         WebPlanAutonomy
-	Rollouts         autonomy.RolloutStore
+	Rollouts         autonomy.RolloutEvidenceReader
 	Outcomes         authorization.OutcomeReader
 	Catalog          CatalogAdapter
 	DeploymentID     string
