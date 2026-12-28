@@ -73,7 +73,6 @@ func TestCommitDispatchWithoutBoundaryIsBlocked(t *testing.T) {
 	}
 }
 
-
 func TestCommitDispatchRequiresBudgetForAutonomousBoundary(t *testing.T) {
 	var captured run.DispatchBoundaryCommand
 	repo := boundaryRepo(t, stubBoundary{err: run.ErrDispatchDenied, command: &captured})
