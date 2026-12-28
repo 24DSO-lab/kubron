@@ -305,7 +305,9 @@ func desktopReceiptEvidenceMismatch(receipt trigger.Receipt, facts run.Autonomou
 	}
 	add("receipt.id", receiptID, receipt.ID)
 	add("receipt.digest", digest, facts.ReceiptDigest)
-	add("receipt.digest_error", nil, errorString(digestErr))
+	if digestErr != nil {
+		differences = append(differences, "receipt.digest_error: "+digestErr.Error())
+	}
 	add("owner", owner, facts.Owner)
 	add("receipt_id", receiptID, facts.ReceiptID)
 	add("fencing_epoch", receipt.FencingEpoch, facts.FencingEpoch)
@@ -318,13 +320,6 @@ func desktopReceiptEvidenceMismatch(receipt trigger.Receipt, facts run.Autonomou
 		differences = append(differences, "receipt handoff state or snapshot validation differs")
 	}
 	return strings.Join(differences, "; ")
-}
-
-func errorString(err error) string {
-	if err == nil {
-		return ""
-	}
-	return err.Error()
 }
 
 func desktopAutonomousPlanFactsDiff(committed plan.Plan, current plan.AutonomousPlanFacts) []string {
@@ -358,20 +353,14 @@ func desktopAutonomousPlanFactsDiff(committed plan.Plan, current plan.Autonomous
 	add("autonomous_budgets", committed.Payload.Autonomous.Budgets, current.Autonomous.Budgets)
 	add("autonomous_time_window", committed.Payload.Autonomous.TimeWindow, current.Autonomous.TimeWindow)
 	add("autonomous_rollout", committed.Payload.Autonomous.Rollout, current.Autonomous.Rollout)
+	currentProvenance := *current.Autonomous
+	committedProvenance := *committed.Payload.Autonomous
+	currentProvenance.Receipt.FencingEpoch = committedProvenance.Receipt.FencingEpoch
+	currentProvenance.Receipt.State = committedProvenance.Receipt.State
+	add("autonomous_provenance", committedProvenance, currentProvenance)
 	add("revisions", desktopRevisionItems(committed.Payload.Revisions), desktopRevisionItems(current.Revisions))
 	if committed.Payload.Revisions.FenceDomain != current.Revisions.FenceDomain {
 		add("revision_fence_domain", committed.Payload.Revisions.FenceDomain, current.Revisions.FenceDomain)
-	}
-	if committed.Payload.Autonomous.Receipt.Digest != current.Autonomous.Receipt.Digest {
-		add("receipt_digest", committed.Payload.Autonomous.Receipt.Digest, current.Autonomous.Receipt.Digest)
-	}
-	if committed.Payload.Autonomous.Receipt.FencingEpoch != current.Autonomous.Receipt.FencingEpoch {
-		differences = append(differences, fmt.Sprintf("receipt_fencing_epoch: committed=%d current=%d (monotonic advancement is allowed)",
-			committed.Payload.Autonomous.Receipt.FencingEpoch, current.Autonomous.Receipt.FencingEpoch))
-	}
-	if committed.Payload.Autonomous.Receipt.State != current.Autonomous.Receipt.State {
-		differences = append(differences, fmt.Sprintf("receipt_state: committed=%q current=%q (state transition is normalized during comparison)",
-			committed.Payload.Autonomous.Receipt.State, current.Autonomous.Receipt.State))
 	}
 	return differences
 }
