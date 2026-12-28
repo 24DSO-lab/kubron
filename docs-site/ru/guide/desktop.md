@@ -275,6 +275,8 @@ Wails App предоставляет следующие администрати
 
 Execution principal Trigger Source — отдельная identity. У неё независимо должны быть Action-specific Grant и credential binding, необходимые выбранному действию. Также ей нужен короткоживущий локальный LocalPermissionGrant `operate` для целевого кластера. Он создаётся методом `CreateDesktopLocalPermissionGrant(sourcePrincipalID, clusterID, expiresAt, mutationID)`. Этот локальный grant выдаётся Source execution principal, а не автоматически processor principal.
 
+Текущий approval-контракт автономного Scale требует одного подтверждения от reviewer, отличного от initiating processor principal. Processor не может подтверждать собственный Plan. Используйте существующий Plan approval workflow; пока approval не записан, receipt handoff остаётся незавершённым и Kubernetes dispatch не выполняется.
+
 **Эти полномочия не взаимозаменяемы:** processing Grant разрешает только обработку receipt; Source Action Grant разрешает конкретное Kubron Action; локальный `operate` — полномочие внутри Kubron. Ни одно из них не доказывает Kubernetes RBAC. Перед мутацией Scale отдельно обращается к Kubernetes Authorization API и выполняет типизированный preflight. Отказ, недоступность или неполный ответ Authorization API приводят к fail-closed.
 
 ### Настройка переменной окружения
