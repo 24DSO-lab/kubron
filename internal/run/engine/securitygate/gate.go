@@ -434,7 +434,7 @@ func (g *Gate) Revalidate(ctx context.Context, req engine.SecurityRequest) (deci
 		})
 		cancel()
 		if evErr != nil {
-			return engine.SecurityDecision{}, fmt.Errorf("%w: autonomous evidence unavailable", engine.ErrBlocked)
+			return engine.SecurityDecision{}, fmt.Errorf("%w: autonomous evidence unavailable: %v", engine.ErrBlocked, evErr)
 		}
 		if err := verifyAutonomousEvidence(g.c.Clock().UTC(), g.c.MaxEvidenceAge, p, run.ID, ev, rbacReview); err != nil {
 			return engine.SecurityDecision{}, err
