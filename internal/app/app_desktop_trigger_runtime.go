@@ -206,6 +206,10 @@ func (v desktopAutonomousRunCommitValidator) ValidateAutonomousRun(ctx context.C
 	// This includes processing and LocalPermissionGrant state, and deliberately omits
 	// only the local interactive creator identity for autonomous technical Plans.
 	if err := v.revalidator.ValidateForExecution(ctx, req.Plan.Owner, req.Plan); err != nil {
+		// Keep the public denial reason stable, but retain the concrete trusted-source
+		// failure in the Desktop diagnostic log. Without this, every revision-vector
+		// failure collapses to the same opaque "denied" reason during E2E diagnosis.
+		slog.Warn("Autonomous Plan revision revalidation denied", "error", err)
 		return desktopAutonomousRunDenied("plan_revision_revalidation_denied")
 	}
 	processing, err := v.ingress.ProcessingContext(ctx, receipt)
