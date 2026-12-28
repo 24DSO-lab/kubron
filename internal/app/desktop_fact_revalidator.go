@@ -753,14 +753,15 @@ func (r *DesktopFactRevalidator) validateForExecution(ctx context.Context, owner
 	if err != nil {
 		return err
 	}
-	if scheduled {
-		current, fenceErr := r.graph.Coord.Current(ctx)
-		if fenceErr != nil || current != p.Payload.Revisions.FenceRevision {
-			return stale("scheduled Plan revision fence changed")
+	if !scheduled {
+		if err := r.fenceValidator.ValidateRevisionVector(ctx, owner, p.Payload.Revisions); err != nil {
+			return err
 		}
-	} else if err := r.fenceValidator.ValidateRevisionVector(ctx, owner, p.Payload.Revisions); err != nil {
-		return err
 	}
+	// The shared fence is a snapshot-consistency token, not a durable Plan revision.
+	// It advances on unrelated File-graph writes (including the Plan commit itself).
+	// Execution therefore revalidates every security-relevant revision below against
+	// its owning repository instead of requiring the global fence to remain unchanged.
 
 	seen := make(map[string]bool, len(exp))
 	for _, item := range p.Payload.Revisions.Items {
