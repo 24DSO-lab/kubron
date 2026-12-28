@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"encoding/json"
 	"reflect"
 	"strings"
 	"time"
@@ -335,7 +336,9 @@ func desktopAutonomousPlanFactsDiff(committed plan.Plan, current plan.Autonomous
 	add("owner", committed.Owner, current.Owner)
 	add("target_binding", committed.Payload.Target, current.TrustedPlanFacts.Target)
 	add("identities", committed.Payload.Identities, current.Identities)
-	add("policy", committed.Payload.Policy, current.Policy)
+	if !sameDesktopPolicyDecision(committed.Payload.Policy, current.Policy) {
+		differences = append(differences, "policy decision differs after canonical nil/empty normalization")
+	}
 	add("approvals", committed.Payload.Approvals, current.Approvals)
 	add("provenance.initiator", committed.Payload.Provenance.Initiator, current.Provenance.Initiator)
 	add("provenance.trigger_kind", committed.Payload.Provenance.TriggerKind, current.Provenance.TriggerKind)
@@ -381,6 +384,60 @@ func desktopRevisionItems(vector plan.RevisionVector) []string {
 	return out
 }
 
+func sameDesktopPolicyDecision(current, committed plan.PolicyDecision) bool {
+	currentCanonical, currentErr := canonicalDesktopPolicyDecision(current)
+	committedCanonical, committedErr := canonicalDesktopPolicyDecision(committed)
+	return currentErr == nil && committedErr == nil && reflect.DeepEqual(currentCanonical, committedCanonical)
+}
+
+func canonicalDesktopPolicyDecision(decision plan.PolicyDecision) (plan.PolicyDecision, error) {
+	encoded, err := json.Marshal(decision)
+	if err != nil {
+		return plan.PolicyDecision{}, err
+	}
+	var canonical plan.PolicyDecision
+	if err := json.Unmarshal(encoded, &canonical); err != nil {
+		return plan.PolicyDecision{}, err
+	}
+	normalizeDesktopNilSlices(reflect.ValueOf(&canonical).Elem())
+	return canonical, nil
+}
+
+// normalizeDesktopNilSlices removes serialization-only nil-versus-empty slice differences
+// throughout the policy graph, including nested EffectiveConstraints and ActionDecisions.
+func normalizeDesktopNilSlices(value reflect.Value) {
+	if !value.IsValid() {
+		return
+	}
+	switch value.Kind() {
+	case reflect.Pointer:
+		if !value.IsNil() {
+			normalizeDesktopNilSlices(value.Elem())
+		}
+	case reflect.Interface:
+		if !value.IsNil() {
+			normalizeDesktopNilSlices(value.Elem())
+		}
+	case reflect.Struct:
+		for i := 0; i < value.NumField(); i++ {
+			if value.Field(i).CanSet() {
+				normalizeDesktopNilSlices(value.Field(i))
+			}
+		}
+	case reflect.Slice:
+		if value.IsNil() && value.CanSet() {
+			value.Set(reflect.MakeSlice(value.Type(), 0, 0))
+		}
+		for i := 0; i < value.Len(); i++ {
+			normalizeDesktopNilSlices(value.Index(i))
+		}
+	case reflect.Array:
+		for i := 0; i < value.Len(); i++ {
+			normalizeDesktopNilSlices(value.Index(i))
+		}
+	}
+}
+
 func sameCurrentDesktopAutonomousPlanFacts(committed plan.Plan, current plan.AutonomousPlanFacts) bool {
 	return desktopAutonomousPlanFactsMismatch(committed, current) == ""
 }
@@ -398,7 +455,7 @@ func desktopAutonomousPlanFactsMismatch(committed plan.Plan, current plan.Autono
 		return "execution identity changed"
 	case !sameDesktopAutonomousRevisionVector(current.Revisions, committed.Payload.Revisions):
 		return "security revision vector changed"
-	case !reflect.DeepEqual(current.Policy, committed.Payload.Policy):
+	case !sameDesktopPolicyDecision(current.Policy, committed.Payload.Policy):
 		return "policy decision changed"
 	case !reflect.DeepEqual(current.Approvals, committed.Payload.Approvals):
 		return "approval requirements changed"
