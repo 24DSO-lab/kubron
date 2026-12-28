@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/target"
+
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/identity"
@@ -117,8 +119,15 @@ func parseAuthorizationConstraints(value AuthorizationConstraintView) (authoriza
 }
 
 func (a *App) authorizationAdmin(ctx context.Context) (*authorization.Service, identity.ActorRef, string, error) {
-	if a == nil || ctx == nil || ctx.Err() != nil || !a.sessionView || a.auth == nil || a.criticalAudit == nil {
+	if a == nil || ctx == nil || ctx.Err() != nil || a.auth == nil || a.criticalAudit == nil {
 		return nil, identity.ActorRef{}, "", authorization.ErrUnavailable
+	}
+	if !a.sessionView {
+		svc, actor, err := a.desktopProcessorAuthorizationService(ctx)
+		if err != nil {
+			return nil, identity.ActorRef{}, "", err
+		}
+		return svc, actor, target.LocalOrgID, nil
 	}
 	pg, ok := a.postgresStore()
 	if !ok {
@@ -165,7 +174,15 @@ func (a *App) ListTechnicalIdentityGrants(ref identity.PrincipalRef) ([]Authoriz
 		return nil, err
 	}
 	owner, err := ref.Owner()
-	if err != nil || (webIdentityAdminAuthorizer{app: a}).authorizeOwner(ctx, actor, owner) != nil {
+	if err != nil {
+		return nil, authorization.ErrForbidden
+	}
+	if !a.sessionView {
+		if ref.OrgID != target.LocalOrgID || ref.TeamID != "" ||
+			desktopProcessorAuthorizationAdmin{app: a}.authorize(ctx, actor, ref) != nil {
+			return nil, authorization.ErrForbidden
+		}
+	} else if (webIdentityAdminAuthorizer{app: a}).authorizeOwner(ctx, actor, owner) != nil {
 		return nil, authorization.ErrForbidden
 	}
 	items, err := svc.ListGrants(ctx, ref)

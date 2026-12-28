@@ -7,6 +7,9 @@ import (
 	"context"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/store/phase3file"
+	"github.com/24DSO-lab/kubron/internal/target"
+
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/store"
@@ -66,8 +69,30 @@ func technicalIdentityBindingView(v identity.CredentialBinding) TechnicalIdentit
 }
 
 func (a *App) technicalIdentityAdmin(ctx context.Context) (*identity.Service, identity.ActorRef, error) {
-	if a == nil || ctx == nil || ctx.Err() != nil || !a.sessionView || a.auth == nil || a.criticalAudit == nil {
+	if a == nil || ctx == nil || ctx.Err() != nil || a.auth == nil || a.criticalAudit == nil {
 		return nil, identity.ActorRef{}, identity.ErrUnavailable
+	}
+	if !a.sessionView {
+		if err := a.authz(auth.PermClusterManage); err != nil {
+			return nil, identity.ActorRef{}, identity.ErrForbidden
+		}
+		graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store })
+		if !ok || graphStore.Phase3Graph() == nil {
+			return nil, identity.ActorRef{}, identity.ErrUnavailable
+		}
+		user, err := a.auth.Current()
+		if err != nil || user == nil || user.Disabled || user.MustChangePassword {
+			return nil, identity.ActorRef{}, identity.ErrForbidden
+		}
+		actor := identity.ActorRef{Kind: identity.ActorUser, ID: user.ID}
+		if actor.Validate() != nil {
+			return nil, identity.ActorRef{}, identity.ErrForbidden
+		}
+		svc, err := a.newDesktopIdentityService(graphStore.Phase3Graph(), a.criticalAudit)
+		if err != nil {
+			return nil, identity.ActorRef{}, identity.ErrUnavailable
+		}
+		return svc, actor, nil
 	}
 	pg, ok := a.postgresStore()
 	if !ok {
@@ -98,7 +123,13 @@ func (a *App) authorizeTechnicalIdentityRead(ctx context.Context, actor identity
 	if err != nil {
 		return identity.ErrNotFound
 	}
-	if err := (webIdentityAdminAuthorizer{app: a}).AuthorizeIdentityAdmin(ctx, actor, identity.AdminRead, owner); err != nil {
+	var readErr error
+	if !a.sessionView {
+		readErr = (desktopIdentityAdminAuthorizer{app: a}).AuthorizeIdentityAdmin(ctx, actor, identity.AdminRead, owner)
+	} else {
+		readErr = (webIdentityAdminAuthorizer{app: a}).AuthorizeIdentityAdmin(ctx, actor, identity.AdminRead, owner)
+	}
+	if readErr != nil {
 		return identity.ErrForbidden
 	}
 	return nil
@@ -153,7 +184,13 @@ func (a *App) ListTechnicalIdentities(owner identity.OwnerScope) ([]TechnicalIde
 	if err != nil {
 		return nil, err
 	}
-	if err := (webIdentityAdminAuthorizer{app: a}).AuthorizeIdentityAdmin(ctx, actor, identity.AdminRead, owner); err != nil {
+		var readErr error
+	if !a.sessionView {
+		readErr = (desktopIdentityAdminAuthorizer{app: a}).AuthorizeIdentityAdmin(ctx, actor, identity.AdminRead, owner)
+	} else {
+		readErr = (webIdentityAdminAuthorizer{app: a}).AuthorizeIdentityAdmin(ctx, actor, identity.AdminRead, owner)
+	}
+	if readErr != nil {
 		return nil, identity.ErrForbidden
 	}
 	items, err := svc.List(ctx, owner)
