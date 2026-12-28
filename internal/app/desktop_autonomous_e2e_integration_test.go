@@ -607,10 +607,29 @@ func d3WaitRunDenied(t *testing.T, f *d3Fixture, receipt trigger.Receipt) run.Ru
 	t.Helper()
 	graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
 	owner := run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: target.LocalOrgID}
+	// The denial matrix deliberately substitutes receipt.RunID in one case. Resolve the
+	// durable Run by its immutable Plan binding so the test observes the real Run rather
+	// than timing out while looking up the attacker-controlled receipt value.
+	runs, _, err := graph.Runs.ListRuns(context.Background(), owner, run.RunFilter{}, run.PageCursor{}, 100)
+	if err != nil {
+		t.Fatalf("list durable Runs for denied Plan %q: %v", receipt.PlanID, err)
+	}
+	var runID run.RunID
+	for _, candidate := range runs {
+		if candidate.PlanID() == receipt.PlanID {
+			if runID != "" {
+				t.Fatalf("Plan %q unexpectedly has multiple durable Runs", receipt.PlanID)
+			}
+			runID = candidate.ID()
+		}
+	}
+	if runID == "" {
+		t.Fatalf("no durable Run found for immutable Plan %q", receipt.PlanID)
+	}
 	var current run.Run
 	rrEventually(t, "Autonomous Run to be blocked by current SecurityGate evidence", func() bool {
 		var err error
-		current, err = graph.Runs.GetRun(context.Background(), owner, run.RunID(receipt.RunID))
+		current, err = graph.Runs.GetRun(context.Background(), owner, runID)
 		if err != nil {
 			return false
 		}

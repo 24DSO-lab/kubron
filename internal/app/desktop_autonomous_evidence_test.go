@@ -111,15 +111,22 @@ func TestSameCurrentDesktopAutonomousPlanFactsAcceptsOnlyMatchingCurrentProvenan
 		SnapshotRef: "snapshot-1", SnapshotDigest: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		TargetGroupID: "group-1", TargetGroupRevision: 1,
 	}
+	revisions := plan.RevisionVector{
+		FenceDomain: "local", FenceRevision: 1,
+		Items: []plan.Revision{{Domain: "target-group", Ref: "group-1", Value: 1}},
+	}
 	committed := plan.Plan{Owner: owner, Payload: plan.Payload{
-		Target: targetBinding, Provenance: provenance, Autonomous: autonomous,
+		Target: targetBinding, Provenance: provenance, Autonomous: autonomous, Revisions: revisions,
 	}}
 	currentAutonomous := *autonomous
 	currentAutonomous.Receipt.State = string(trigger.ReceiptCompleted)
 	currentAutonomous.Receipt.FencingEpoch = 2
 	current := plan.AutonomousPlanFacts{
-		TrustedPlanFacts: plan.TrustedPlanFacts{Owner: owner, Target: targetBinding, Provenance: provenance, Autonomous: &currentAutonomous},
-		Target:           exact,
+		TrustedPlanFacts: plan.TrustedPlanFacts{
+			Owner: owner, Target: targetBinding, Provenance: provenance,
+			Autonomous: &currentAutonomous, Revisions: revisions,
+		},
+		Target: exact,
 	}
 	if !sameCurrentDesktopAutonomousPlanFacts(committed, current) {
 		t.Fatal("matching current facts with completed receipt were rejected")

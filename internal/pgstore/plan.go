@@ -878,10 +878,10 @@ func validatePlanRevisionVector(ctx context.Context, tx pgx.Tx, owner plan.Owner
 		return fmt.Errorf("%w: revision vector incomplete: seen=%d expected=%d", plan.ErrUnavailable, len(seen), len(expected))
 	}
 	if err := validatePlanAuthorizationCoverage(ctx, tx, owner, p, principalBindings, validGrants, validDelegations, actionFactsResolver, actionValidator); err != nil {
-		return err
+		return fmt.Errorf("Plan authorization coverage: %w", err)
 	}
 	if err := validatePlanAutonomyCompleteness(ctx, tx, owner, p); err != nil {
-		return err
+		return fmt.Errorf("Plan Autonomy completeness: %w", err)
 	}
 	return nil
 }
