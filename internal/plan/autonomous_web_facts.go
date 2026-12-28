@@ -155,6 +155,38 @@ func (r *AutonomousWebFactsResolver) ResolveAutonomousPlanFacts(ctx context.Cont
 		return AutonomousPlanFacts{}, ErrForbidden
 	}
 
+	processingTarget := authorization.TargetRef{
+		ClusterID: tid.ClusterID, Group: tid.Group, Version: tid.Version, Resource: tid.Resource,
+		Namespace: tid.Namespace, Name: tid.Name, UID: tid.UID,
+	}
+	processingDecision, err := authorization.EvaluatePhase6ProcessingGrant(ctx, r.d.Grants,
+		identity.PrincipalRef{Kind: identity.PrincipalService, ID: req.Processor.ID, OrgID: req.Owner.OrganizationID},
+		req.Owner.OrganizationID, processingTarget)
+	if err != nil || processingDecision.PrincipalRevision != req.Processor.Revision ||
+		len(processingDecision.GrantIDs) == 0 || len(processingDecision.GrantIDs) != len(processingDecision.GrantRevisions) {
+		return AutonomousPlanFacts{}, ErrForbidden
+	}
+	processingAuthorization := ProcessingAuthorizationProvenance{
+		OperationID: authorization.ProcessingOperationID, ActionID: authorization.ProcessingActionID,
+		PrincipalRevision: processingDecision.PrincipalRevision,
+	}
+	for i, grantID := range processingDecision.GrantIDs {
+		processingAuthorization.Grants = append(processingAuthorization.Grants, AuthorizationRevision{
+			ID: grantID, Revision: processingDecision.GrantRevisions[i],
+		})
+	}
+	if processingDecision.DelegationID != "" || processingDecision.DelegationRevision != 0 {
+		if processingDecision.DelegationID == "" || processingDecision.DelegationRevision == 0 {
+			return AutonomousPlanFacts{}, ErrForbidden
+		}
+		processingAuthorization.Delegation = &AuthorizationRevision{
+			ID: processingDecision.DelegationID, Revision: processingDecision.DelegationRevision,
+		}
+	}
+	if processingAuthorization.Validate(req.Processor) != nil {
+		return AutonomousPlanFacts{}, ErrForbidden
+	}
+
 	actionFacts, err := r.d.Catalog.ActionFacts(operation, action)
 	if err != nil || actionFacts.Execution != actioncatalog.ExecutionMutating {
 		return AutonomousPlanFacts{}, ErrForbidden
@@ -328,6 +360,7 @@ func (r *AutonomousWebFactsResolver) ResolveAutonomousPlanFacts(ctx context.Cont
 		Target: autonomy.TargetRef{ClusterID: tid.ClusterID, APIGroup: tid.Group, APIVersion: tid.Version,
 			Kind: tid.Kind, APIResource: tid.Resource, Namespace: tid.Namespace, Name: tid.Name, UID: tid.UID},
 		Action: action, ActionInputDigest: inputs[0].InputDigest, Budgets: budgets, TimeWindow: timeWindow, Rollout: rollout,
+		ProcessingAuthorization: processingAuthorization.canonical(),
 	}
 	after, err := r.d.Fence(ctx, req.Owner.OrganizationID)
 	if err != nil || after == 0 {
@@ -344,7 +377,7 @@ func (r *AutonomousWebFactsResolver) ResolveAutonomousPlanFacts(ctx context.Cont
 		Provenance: Provenance{Initiator: ActorRef{Kind: req.Processor.Kind, ID: req.Processor.ID},
 			TriggerKind: TriggerKindAutonomous, TriggerRef: receipt.TriggerID, CreatedAt: now},
 		Revisions: RevisionVector{FenceDomain: r.d.FenceDomain, FenceRevision: before, Items: revisions}.canonical(),
-		Policy:    desktopAggregateActionDecisions(decision.ActionDecisions, policyRefs, profileRefs, bindingRefs),
+		Policy:    canonicalPolicyDecision(desktopAggregateActionDecisions(decision.ActionDecisions, policyRefs, profileRefs, bindingRefs)),
 		Approvals: approvals, Expiry: ExpiryConstraints{CommitExpiresAt: now.Add(5 * time.Minute)},
 		Autonomous: prov,
 	}
