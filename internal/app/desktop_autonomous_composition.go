@@ -84,7 +84,17 @@ func (r desktopAutonomousFactsResolver) ResolveAutonomousPlanFacts(ctx context.C
 
 func (a *App) newDesktopAutonomousTargetResolver(graph *phase3file.Store, recorder audit.CriticalRecorder, managers ...planidentity.PlanConnectionManager) (*desktopAutonomousTargetResolver, error) {
 	if a == nil || graph == nil || graph.Credentials == nil || graph.Identity == nil ||
-		a.broker == nil || a.k8sMgr == nil || a.store == nil || recorder == nil {
+		a.broker == nil || a.store == nil || recorder == nil {
+		return nil, trigger.ErrUnavailable
+	}
+	var connections planidentity.PlanConnectionManager
+	if len(managers) > 0 {
+		connections = managers[0]
+	}
+	if connections == nil {
+		connections = a.k8sMgr
+	}
+	if connections == nil {
 		return nil, trigger.ErrUnavailable
 	}
 	outcomes, ok := recorder.(authorization.OutcomeReader)
@@ -94,10 +104,6 @@ func (a *App) newDesktopAutonomousTargetResolver(graph *phase3file.Store, record
 	identities, err := a.newDesktopIdentityService(graph, recorder)
 	if err != nil {
 		return nil, err
-	}
-	var connections planidentity.PlanConnectionManager = a.k8sMgr
-	if len(managers) > 0 && managers[0] != nil {
-		connections = managers[0]
 	}
 	objects, err := newDesktopPlanBoundPrincipalTargetReader(desktopPlanBoundPrincipalTargetReaderDeps{
 		Identities:  identities,
