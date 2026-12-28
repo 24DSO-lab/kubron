@@ -124,7 +124,10 @@ func TestSharedFenceRevisionValidatorAllowsVerifiedProcessorPrincipalWithoutLoca
 	if err != nil {
 		t.Fatal(err)
 	}
-	validator := SharedFenceRevisionValidator{Coordinator: coord, RequireLocalUser: true}
+	validator := SharedFenceRevisionValidator{
+		Coordinator: coord, RequireLocalUser: true,
+		CatalogVersion: func() (string, error) { return "catalog-v1", nil },
+	}
 	err = coord.WithExclusive(context.Background(), func(ctx context.Context) error {
 		fence, err := coord.Current(ctx)
 		if err != nil {
