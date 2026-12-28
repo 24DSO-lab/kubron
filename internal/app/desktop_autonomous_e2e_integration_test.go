@@ -6,6 +6,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"errors"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
@@ -311,6 +312,44 @@ func d3AwaitAutonomousRun(t *testing.T, f *d3Fixture, receiptID string) (trigger
 		return err == nil && current.State() == run.RunSucceeded
 	})
 	return receipt, committed, current
+}
+
+func TestDesktopAutonomousProcessorFailureCauseDiagnostic(t *testing.T) {
+	f := newD3Fixture(t)
+	d3EnableAutonomousScalePolicy(t, f)
+	recorder := &d3RecordingAudit{CriticalRecorder: f.app.criticalAudit}
+	server, _, manager, _, _ := d3ManagerAndRegistry(t, f, recorder.actionConfirmed.Load)
+	defer server.Close()
+	privateKey, ingress, source, _, _, _ := d3PrepareAutonomousTrigger(t, f, server.URL)
+	if _, err := ingress.Accept(context.Background(), d3SignedTriggerEnvelope(t, source, privateKey)); err != nil {
+		t.Fatalf("accept signed Trigger: %v", err)
+	}
+
+	worker := d3RunWorkerForTrigger(t, f, recorder, manager)
+	if _, err := worker.ClaimPending(context.Background()); err != nil {
+		t.Fatalf("claim signed Trigger receipt: %v", err)
+	}
+	graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
+	receiptID := trigger.ReceiptID(target.LocalOrgID, source.ID, d3AutonomousEventID)
+	receipt, err := graph.Triggers.GetReceiptByID(context.Background(), target.LocalOrgID, receiptID)
+	if err != nil {
+		t.Fatalf("read claimed Trigger receipt: %v", err)
+	}
+	processing, err := worker.Ingress.ProcessingContext(context.Background(), receipt)
+	if err != nil {
+		t.Fatalf("rebuild verified ProcessingContext: %v", err)
+	}
+	handoff, err := worker.Processor.ProcessReceipt(context.Background(), processing)
+	if err != nil {
+		var failure *trigger.ProcessorFailure
+		if errors.As(err, &failure) && failure != nil {
+			t.Fatalf("Autonomous processor failed: stage=%s reason=%s cause=%v", failure.Stage, failure.Reason, failure.Cause)
+		}
+		t.Fatalf("Autonomous processor failed: %v", err)
+	}
+	if err := handoff.Validate(); err != nil {
+		t.Fatalf("Autonomous processor returned invalid handoff: %+v err=%v", handoff, err)
+	}
 }
 
 func TestDesktopAutonomousTriggerPlanRunScaleProductionE2E(t *testing.T) {
