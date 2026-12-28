@@ -72,6 +72,7 @@ export const screens: ScreenDefinition[] = [
     view: 'settings',
     component: defineAsyncComponent(() => import('../components/views/ClusterSettings.vue')),
     clusterScoped: true,
+    navigates: true,
     sidebar: { slot: 'bottom', label: 'nav.settings' },
   },
   {

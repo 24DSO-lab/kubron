@@ -170,8 +170,10 @@ func (a *App) startup(ctx context.Context) {
 	if a.auth != nil {
 		go a.auth.RunIdleWatcher(ctx, 10*time.Second)
 	}
-	if err := a.loadDesktopTriggerProcessorConfiguration(); err != nil {
-		slog.Warn("Desktop Autonomous processor configuration is unavailable; receipt processing remains disabled", "error", err)
+	if a.platform != nil && a.platform.Capabilities().FileDialog {
+		if err := a.loadDesktopTriggerProcessorConfiguration(); err != nil {
+			slog.Warn("Desktop Autonomous processor configuration is unavailable; receipt processing remains disabled", "error", err)
+		}
 	}
 	a.initReadiness(a.store)
 	a.initTarget()

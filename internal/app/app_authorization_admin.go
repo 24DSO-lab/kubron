@@ -179,7 +179,7 @@ func (a *App) ListTechnicalIdentityGrants(ref identity.PrincipalRef) ([]Authoriz
 	}
 	if !a.sessionView {
 		if ref.OrgID != target.LocalOrgID || ref.TeamID != "" ||
-			desktopProcessorAuthorizationAdmin{app: a}.authorize(ctx, actor, ref) != nil {
+			(desktopProcessorAuthorizationAdmin{app: a}).authorize(ctx, actor, ref) != nil {
 			return nil, authorization.ErrForbidden
 		}
 	} else if (webIdentityAdminAuthorizer{app: a}).authorizeOwner(ctx, actor, owner) != nil {
