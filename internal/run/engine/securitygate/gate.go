@@ -300,8 +300,8 @@ func New(c Config) (*Gate, error) {
 }
 
 func (g *Gate) Revalidate(ctx context.Context, req engine.SecurityRequest) (decision engine.SecurityDecision, retErr error) {
-	isAutonomous := req.Plan.Payload.Provenance.TriggerKind == plan.TriggerKindAutonomous || req.Plan.Payload.Autonomous != nil
-	if isAutonomous {
+	autonomousRequest := req.Plan.Payload.Provenance.TriggerKind == plan.TriggerKindAutonomous || req.Plan.Payload.Autonomous != nil
+	if autonomousRequest {
 		defer func() {
 			if retErr != nil {
 				slog.Warn("Autonomous security revalidation denied",
