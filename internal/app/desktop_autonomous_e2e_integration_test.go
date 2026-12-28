@@ -374,7 +374,7 @@ func TestDesktopAutonomousTriggerPlanRunScaleProductionE2E(t *testing.T) {
 		committed.Payload.Autonomous.Rollout == nil || committed.Payload.Autonomous.Rollout.Revision == 0 ||
 		committed.Payload.Autonomous.Rollout.Stage != string(autonomy.RolloutCanary) ||
 		committed.Payload.Autonomous.Rollout.Target.UID != "deployment-uid-d3" ||
-		committed.Payload.Approvals.Quorum != 0 ||
+		committed.Payload.Approvals.Quorum != 1 ||
 		len(committed.Payload.Autonomous.Budgets) != 2 || len(committed.Payload.Identities) != 1 {
 		t.Fatalf("durable Plan does not preserve independent identity, Budget and Rollout provenance: %+v", committed.Payload)
 	}
@@ -468,6 +468,7 @@ func TestDesktopAutonomousCrashAfterDurableRunCreationReopensReceiptStoreWithout
 		t.Fatalf("compose production Trigger worker before crash: %v", err)
 	}
 	worker.Lease = 5 * time.Second
+	worker.Processor = &d3ApprovalProcessor{inner: worker.Processor, app: f.app, commits: graph.Plans}
 	crashing := &d3CrashAfterHandoffProcessor{inner: worker.Processor}
 	worker.Processor = crashing
 	if processed, err := d3TickWithCause(worker); err == nil || processed != 0 {
@@ -579,6 +580,43 @@ func d3UpdateTriggerSource(t *testing.T, f *d3Fixture, source trigger.Source, mu
 	return updated
 }
 
+type d3ApprovalProcessor struct {
+	inner   trigger.ReceiptProcessor
+	app     *App
+	commits plan.CommitRepository
+}
+
+func (p *d3ApprovalProcessor) ProcessReceipt(ctx context.Context, processing trigger.ProcessingContext) (trigger.Handoff, error) {
+	handoff, err := p.inner.ProcessReceipt(ctx, processing)
+	if !errors.Is(err, run.ErrApprovalPending) {
+		return handoff, err
+	}
+	receipt := processing.Receipt()
+	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: receipt.OrganizationID}
+	sum := sha256.Sum256([]byte(owner.OrganizationID + "\x00" + owner.TeamID + "\x00" + receipt.ID))
+	commitKey := "acm-" + hex.EncodeToString(sum[:16])
+	committed, lookupErr := p.commits.GetCommitByIdempotency(ctx, owner, commitKey)
+	if lookupErr != nil {
+		return trigger.Handoff{}, lookupErr
+	}
+	if committed.Plan.Payload.Approvals.Quorum == 0 {
+		return trigger.Handoff{}, err
+	}
+	if _, approvalErr := d3AppendPlanApproval(p.app, committed.Plan); approvalErr != nil {
+		return trigger.Handoff{}, approvalErr
+	}
+	return p.inner.ProcessReceipt(ctx, processing)
+}
+
+func d3AppendPlanApproval(app *App, committed plan.Plan) (plan.ApprovalEvent, error) {
+	return app.AppendPlanApproval(PlanApprovalInput{
+		PlanID:         committed.ID,
+		Decision:       plan.DecisionApprove,
+		Scope:          append([]string(nil), committed.Payload.Approvals.RequiredScopes...),
+		IdempotencyKey: "d3-autonomous-approval-" + committed.ID,
+	})
+}
+
 func d3RunWorkerForTrigger(t *testing.T, f *d3Fixture, recorder *d3RecordingAudit, manager planidentity.PlanConnectionManager) *trigger.Worker {
 	t.Helper()
 	f.app.criticalAudit = recorder
@@ -587,6 +625,7 @@ func d3RunWorkerForTrigger(t *testing.T, f *d3Fixture, recorder *d3RecordingAudi
 	if err != nil {
 		t.Fatalf("compose production Trigger worker: %v", err)
 	}
+	worker.Processor = &d3ApprovalProcessor{inner: worker.Processor, app: f.app, commits: graph.Plans}
 	return worker
 }
 

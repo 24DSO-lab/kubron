@@ -622,11 +622,15 @@ func (f *d3Fixture) start(t *testing.T, state *d3KubeAPI, manager *d3PlanManager
 	t.Helper()
 	reviewer := &d3RecordingReviewer{auditConfirmed: auditRecorder.actionConfirmed.Load}
 	f.app.criticalAudit = auditRecorder
+	graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
 	f.app.startRunRuntime(desktopRunRuntimeTestOptions{
 		registry:             registry,
 		manager:              manager,
 		tuning:               RunRuntimeTuning{PollInterval: 20 * time.Millisecond},
 		wrapReviewer:         func(inner engineReviewer) engineReviewer { reviewer.inner = inner; return reviewer },
+		wrapTriggerProcessor: func(inner trigger.ReceiptProcessor) trigger.ReceiptProcessor {
+			return &d3ApprovalProcessor{inner: inner, app: f.app, commits: graph.Plans}
+		},
 	})
 	if f.app.runRuntime == nil {
 		t.Fatal("App.startRunRuntime did not start the production-composed Desktop runtime")

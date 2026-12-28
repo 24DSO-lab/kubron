@@ -115,8 +115,8 @@ func TestBuiltinCatalogSeparatesManualAndAutonomousScaleApprovalContracts(t *tes
 		!scale.Approvals.RequireApproverDistinctFromInitiator {
 		t.Fatalf("manual Scale must retain its separate-human approval floor: %+v", scale.Approvals)
 	}
-	if scale.AutonomousApprovals == nil || scale.AutonomousApprovals.Quorum != 0 ||
-		scale.AutonomousApprovals.RequireApproverDistinctFromInitiator ||
+	if scale.AutonomousApprovals == nil || scale.AutonomousApprovals.Quorum != 1 ||
+		!scale.AutonomousApprovals.RequireApproverDistinctFromInitiator ||
 		scale.AutonomousApprovals.RequireDistinctApprovers {
 		t.Fatalf("Scale Autonomous contract must be explicitly cataloged and independently bounded: %+v", scale.AutonomousApprovals)
 	}
@@ -268,7 +268,7 @@ func TestActionFactsForIDsCannotMutateTrustedAutonomousApprovalContract(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fresh.AutonomousApprovals == nil || fresh.AutonomousApprovals.Quorum != 0 {
+	if fresh.AutonomousApprovals == nil || fresh.AutonomousApprovals.Quorum != 1 {
 		t.Fatalf("caller mutated the trusted catalog's Autonomous approval floor: %+v", fresh.AutonomousApprovals)
 	}
 	if fresh.Approvals == nil || fresh.Approvals.Quorum != 1 {
