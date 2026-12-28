@@ -22,6 +22,7 @@ import (
 	autoscalingv1 "k8s.io/api/autoscaling/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
@@ -275,21 +276,26 @@ func newD3KubeAPI(t *testing.T, confirmed func() bool) (*httptest.Server, *kuber
 			http.NotFound(w, r)
 		}
 	}))
-	client := d3KubeClientForServer(t, server.URL)
-	return server, client, state
+	client, dynamicClient := d3KubeClientsForServer(t, server.URL)
+	return server, client, dynamicClient, state
 }
 
-func d3KubeClientForServer(t *testing.T, serverURL string) *kubernetes.Clientset {
+func d3KubeClientsForServer(t *testing.T, serverURL string) (*kubernetes.Clientset, dynamic.Interface) {
 	t.Helper()
 	// client-go sends built-in types as protobuf by default; this fake API decodes JSON only.
-	client, err := kubernetes.NewForConfig(&rest.Config{
+	config := &rest.Config{
 		Host:          serverURL,
 		ContentConfig: rest.ContentConfig{ContentType: "application/json"},
-	})
+	}
+	client, err := kubernetes.NewForConfig(config)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return client
+	dynamicClient, err := dynamic.NewForConfig(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client, dynamicClient
 }
 
 func d3Scale(state *d3KubeAPI) *autoscalingv1.Scale {
@@ -627,14 +633,14 @@ func (f *d3Fixture) start(t *testing.T, state *d3KubeAPI, manager *d3PlanManager
 
 func d3ManagerAndRegistry(t *testing.T, f *d3Fixture, confirmed func() bool) (*httptest.Server, *d3KubeAPI, *d3PlanManager, *production.Registry, *d3CountingScaleAdapter) {
 	t.Helper()
-	server, client, state := newD3KubeAPI(t, confirmed)
-	manager, registry, adapter := d3ManagerAndRegistryForClient(t, f, client, confirmed)
+	server, client, dynamicClient, state := newD3KubeAPI(t, confirmed)
+	manager, registry, adapter := d3ManagerAndRegistryForClient(t, f, client, dynamicClient, confirmed)
 	return server, state, manager, registry, adapter
 }
 
-func d3ManagerAndRegistryForClient(t *testing.T, f *d3Fixture, client *kubernetes.Clientset, confirmed func() bool) (*d3PlanManager, *production.Registry, *d3CountingScaleAdapter) {
+func d3ManagerAndRegistryForClient(t *testing.T, f *d3Fixture, client *kubernetes.Clientset, dynamicClient dynamic.Interface, confirmed func() bool) (*d3PlanManager, *production.Registry, *d3CountingScaleAdapter) {
 	t.Helper()
-	manager := &d3PlanManager{conn: &k8s.ClusterConnection{Name: d3ClusterID, Client: client}}
+	manager := &d3PlanManager{conn: &k8s.ClusterConnection{Name: d3ClusterID, Client: client, DynamicClient: dynamicClient}}
 	graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
 	provider, err := f.app.newDesktopPlanBoundClientProvider(graph, manager)
 	if err != nil {
