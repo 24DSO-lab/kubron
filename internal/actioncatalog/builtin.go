@@ -127,9 +127,9 @@ func NewBuiltinCatalog() (*Catalog, error) {
 			Quorum:                               1,
 			RequireApproverDistinctFromInitiator: true,
 		},
-		Retry:               RetryAfterReconciliation,
-		Idempotency:         &ContractRef{ID: "deployment.scale.idempotency", Version: 1},
-		Verification:        &ContractRef{ID: "deployment.scale.verify", Version: 1},
+		Retry:        RetryAfterReconciliation,
+		Idempotency:  &ContractRef{ID: "deployment.scale.idempotency", Version: 1},
+		Verification: &ContractRef{ID: "deployment.scale.verify", Version: 1},
 		Recovery: &RecoveryContract{
 			Class:          RecoveryManualReconciliation,
 			Reconciliation: ContractRef{ID: "deployment.scale.reconcile", Version: 1},
