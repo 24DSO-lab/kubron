@@ -984,7 +984,16 @@ func TestDesktopAutonomousStoppedRolloutDeniesNextRunBeforeRunnerInvocation(t *t
 	// Run and Rollout stop latch must survive restart and prevent a blind second invocation.
 	graph = d3ReopenApplication(t, f, recorder)
 	ingress = &trigger.Ingress{Registry: graph.Triggers, Inbox: graph.Triggers}
-	manager, registry, adapter = d3ManagerAndRegistryForClient(t, f, recorder.actionConfirmed.Load)
+	client, dynamicClient := d3KubeClientsForServer(t, server.URL)
+	manager, registry, adapter = d3ManagerAndRegistryForClient(t, f, client, dynamicClient, recorder.actionConfirmed.Load)
+	state.failReadback.Store(false)
+	source, err = graph.Triggers.GetSourceByKeyID(context.Background(), d3AutonomousKeyID)
+	if err != nil {
+		t.Fatalf("reload Trigger Source after Desktop restart: %v", err)
+	}
+	source = d3UpdateTriggerSource(t, f, source, func(next *trigger.Source) {
+		next.Mappings["deployment.changed@1"][0].InputTemplate = json.RawMessage(`{"expectedReplicas":3,"replicas":4}`)
+	})
 
 	scope := autonomy.RolloutScope{DeploymentID: desktopDeploymentID, OrganizationID: target.LocalOrgID, ClusterID: d3ClusterID}
 	stop, err := graph.Controls.StopState(context.Background(), scope, 1)

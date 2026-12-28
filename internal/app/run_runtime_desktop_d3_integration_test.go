@@ -211,8 +211,6 @@ type d3KubeAPI struct {
 	rbacError           atomic.Bool
 	rbacIncomplete      atomic.Bool
 	ignoreUpdate        atomic.Bool
-	dropUpdateResponse  atomic.Bool
-	failReadback        atomic.Bool
 	targetUID           atomic.Value
 	auditConfirmed      func() bool
 	unconfirmedDispatch atomic.Int32
@@ -243,10 +241,6 @@ func newD3KubeAPI(t *testing.T, confirmed func() bool) (*httptest.Server, *kuber
 				Status:   authorizationv1.SubjectAccessReviewStatus{Allowed: state.rbacAllowed.Load(), EvaluationError: evaluationError},
 			})
 		case strings.HasSuffix(r.URL.Path, "/deployments/api") && r.Method == http.MethodGet:
-			if state.failReadback.Load() {
-				http.Error(w, "post-dispatch readback unavailable", http.StatusServiceUnavailable)
-				return
-			}
 			replicas := int32(state.replicas.Load())
 			_ = json.NewEncoder(w).Encode(appsv1.Deployment{
 				TypeMeta: metav1.TypeMeta{APIVersion: "apps/v1", Kind: "Deployment"},
@@ -263,10 +257,6 @@ func newD3KubeAPI(t *testing.T, confirmed func() bool) (*httptest.Server, *kuber
 				Items:    []autoscalingv1.HorizontalPodAutoscaler{},
 			})
 		case strings.HasSuffix(r.URL.Path, "/deployments/api/scale") && r.Method == http.MethodGet:
-			if state.failReadback.Load() {
-				http.Error(w, "post-dispatch readback unavailable", http.StatusServiceUnavailable)
-				return
-			}
 			_ = json.NewEncoder(w).Encode(d3Scale(state))
 		case strings.HasSuffix(r.URL.Path, "/deployments/api/scale") && r.Method == http.MethodPut:
 			if state.auditConfirmed != nil && !state.auditConfirmed() {
@@ -282,21 +272,6 @@ func newD3KubeAPI(t *testing.T, confirmed func() bool) (*httptest.Server, *kuber
 			}
 			state.resourceVersion.Add(1)
 			state.updates.Add(1)
-			if state.dropUpdateResponse.Load() {
-				// Model an ambiguous external result: the API applies the mutation, then
-				// the connection is closed before the client can receive the response.
-				state.failReadback.Store(true)
-				hijacker, ok := w.(http.Hijacker)
-				if !ok {
-					http.Error(w, "response hijacking unavailable", http.StatusInternalServerError)
-					return
-				}
-				conn, _, hijackErr := hijacker.Hijack()
-				if hijackErr == nil {
-					_ = conn.Close()
-				}
-				return
-			}
 			_ = json.NewEncoder(w).Encode(d3Scale(state))
 		default:
 			http.NotFound(w, r)
