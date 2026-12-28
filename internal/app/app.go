@@ -32,6 +32,11 @@ type App struct {
 	triggerLifecycleMu *sync.Mutex
 	triggerRuntime     *desktopTriggerRuntime // local Trigger receipt processor; owned by the process, not by a window
 	triggerStopping    bool
+	// Saved Processor selection and the immutable identity snapshot selected at process startup.
+	triggerProcessorConfiguredID string
+	triggerProcessorActiveID     string
+	triggerProcessorConfigLoaded bool
+	triggerProcessorReason       string
 	scheduleCancel     context.CancelFunc
 	scheduleDone       chan struct{}
 
@@ -164,6 +169,9 @@ func (a *App) startup(ctx context.Context) {
 	}
 	if a.auth != nil {
 		go a.auth.RunIdleWatcher(ctx, 10*time.Second)
+	}
+	if err := a.loadDesktopTriggerProcessorConfiguration(); err != nil {
+		slog.Warn("Desktop Autonomous processor configuration is unavailable; receipt processing remains disabled", "error", err)
 	}
 	a.initReadiness(a.store)
 	a.initTarget()

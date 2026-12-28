@@ -5,6 +5,8 @@ package app
 
 import (
 	"context"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/auth"
@@ -269,3 +271,129 @@ func (a *App) RevokeDesktopLocalPermissionGrant(id string, expectedRevision uint
 
 var _ authorization.LocalPermissionAdminAuthorizer = desktopProcessorAuthorizationAdmin{}
 var _ authorization.AdminAuthorizer = desktopProcessorAuthorizationAdmin{}
+
+
+// DesktopAutonomousProvisioningView is a safe, read-only snapshot for the native Desktop settings screen.
+type DesktopAutonomousProvisioningView struct {
+	ConfiguredProcessorPrincipalID string                    `json:"configuredProcessorPrincipalId"`
+	ActiveProcessorPrincipalID     string                    `json:"activeProcessorPrincipalId"`
+	RestartRequired                bool                      `json:"restartRequired"`
+	WorkerRunning                  bool                      `json:"workerRunning"`
+	WorkerReason                   string                    `json:"workerReason"`
+	ProcessorIdentities            []TechnicalIdentityView  `json:"processorIdentities"`
+	ProcessingGrants               []AuthorizationGrantView `json:"processingGrants"`
+}
+
+func (a *App) GetDesktopAutonomousProvisioning() (DesktopAutonomousProvisioningView, error) {
+	if err := a.authz(auth.PermClusterManage); err != nil {
+		return DesktopAutonomousProvisioningView{}, authorization.ErrForbidden
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	svc, _, err := a.desktopProcessorAuthorizationService(ctx)
+	if err != nil {
+		return DesktopAutonomousProvisioningView{}, err
+	}
+	graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store })
+	if !ok || graphStore.Phase3Graph() == nil {
+		return DesktopAutonomousProvisioningView{}, identity.ErrUnavailable
+	}
+	ids, err := a.newDesktopIdentityService(graphStore.Phase3Graph(), a.criticalAudit)
+	if err != nil {
+		return DesktopAutonomousProvisioningView{}, err
+	}
+	items, err := ids.List(ctx, identity.OwnerScope{Kind: identity.OwnerOrganization, OrgID: target.LocalOrgID})
+	if err != nil {
+		return DesktopAutonomousProvisioningView{}, err
+	}
+	out := DesktopAutonomousProvisioningView{ProcessorIdentities: make([]TechnicalIdentityView, 0), ProcessingGrants: make([]AuthorizationGrantView, 0)}
+	for _, item := range items {
+		if item.Ref.Kind != identity.PrincipalService || item.Ref.OrgID != target.LocalOrgID || item.Ref.TeamID != "" ||
+			item.Owner != (identity.OwnerScope{Kind: identity.OwnerOrganization, OrgID: target.LocalOrgID}) ||
+			item.DisplayName != desktopTriggerProcessorDisplayName {
+			continue
+		}
+		out.ProcessorIdentities = append(out.ProcessorIdentities, technicalIdentityView(item))
+		grants, listErr := svc.ListGrants(ctx, item.Ref)
+		if listErr != nil {
+			return DesktopAutonomousProvisioningView{}, listErr
+		}
+		for _, grant := range grants {
+			for _, action := range grant.Actions {
+				if action.OperationID == authorization.ProcessingOperationID && action.ActionID == authorization.ProcessingActionID {
+					out.ProcessingGrants = append(out.ProcessingGrants, authorizationGrantView(grant))
+					break
+				}
+			}
+		}
+	}
+	lifecycleMu := a.triggerLifecycleLock()
+	lifecycleMu.Lock()
+	out.ConfiguredProcessorPrincipalID = a.triggerProcessorConfiguredID
+	out.ActiveProcessorPrincipalID = a.triggerProcessorActiveID
+	out.RestartRequired = out.ConfiguredProcessorPrincipalID != out.ActiveProcessorPrincipalID
+	if runtime := a.triggerRuntime; runtime != nil {
+		select {
+		case <-runtime.done:
+		default:
+			out.WorkerRunning = true
+		}
+	}
+	out.WorkerReason = a.triggerProcessorReason
+	lifecycleMu.Unlock()
+	if out.WorkerReason == "" && !out.WorkerRunning {
+		switch {
+		case out.ActiveProcessorPrincipalID == "":
+			out.WorkerReason = "processor_not_configured"
+		case out.RestartRequired:
+			out.WorkerReason = "restart_required"
+		default:
+			out.WorkerReason = "worker_not_started"
+		}
+	}
+	return out, nil
+}
+
+// SetDesktopTriggerProcessorPrincipal saves only a currently active local Organization ServicePrincipal.
+// The active process identity is immutable; changing the selection requires a full restart.
+func (a *App) SetDesktopTriggerProcessorPrincipal(principalID string) error {
+	if err := a.authz(auth.PermClusterManage); err != nil {
+		return authorization.ErrForbidden
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if principalID != "" {
+		graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store })
+		if !ok || graphStore.Phase3Graph() == nil {
+			return identity.ErrUnavailable
+		}
+		ids, _, err := a.desktopProcessorIdentityService(ctx, graphStore.Phase3Graph())
+		if err != nil {
+			return err
+		}
+		ref := identity.PrincipalRef{Kind: identity.PrincipalService, ID: principalID, OrgID: target.LocalOrgID}
+		principal, err := ids.Resolve(ctx, ref)
+		if err != nil || principal.Ref != ref || principal.Owner != (identity.OwnerScope{Kind: identity.OwnerOrganization, OrgID: target.LocalOrgID}) ||
+			principal.State != identity.IdentityActive || principal.DisplayName != desktopTriggerProcessorDisplayName || principal.Revision == 0 {
+			return identity.ErrForbidden
+		}
+	}
+	if err := writeDesktopTriggerProcessorConfiguration(principalID); err != nil {
+		return err
+	}
+	lifecycleMu := a.triggerLifecycleLock()
+	lifecycleMu.Lock()
+	previous := a.triggerProcessorConfiguredID
+	a.triggerProcessorConfiguredID = principalID
+	a.triggerProcessorConfigLoaded = true
+	env := strings.TrimSpace(os.Getenv(desktopTriggerProcessorPrincipalEnv))
+	changed := previous != principalID && a.triggerProcessorActiveID != principalID && env == ""
+	lifecycleMu.Unlock()
+	if changed {
+		a.stopDesktopTriggerRuntime()
+		lifecycleMu.Lock()
+		a.triggerProcessorReason = "restart_required"
+		lifecycleMu.Unlock()
+	}
+	return nil
+}

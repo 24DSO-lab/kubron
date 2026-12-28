@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -44,7 +45,7 @@ func (a *App) composeDesktopTriggerWorker(graph *phase3file.Store, recorder audi
 		recorder == nil || a.auth == nil || a.planCatalog == nil || a.planGrantEvaluator == nil {
 		return nil, trigger.ErrUnavailable
 	}
-	processorID, err := desktopTriggerProcessorPrincipalID()
+	processorID, err := a.desktopTriggerProcessorPrincipalID()
 	if err != nil {
 		return nil, err
 	}
@@ -303,22 +304,31 @@ func (a *App) startDesktopTriggerRuntimeLocked(graph *phase3file.Store, recorder
 
 func (a *App) startDesktopTriggerRuntimeLockedWithProcessorWrapper(graph *phase3file.Store, recorder audit.CriticalRecorder,
 	wrap func(trigger.ReceiptProcessor) trigger.ReceiptProcessor, managers ...planidentity.PlanConnectionManager) {
-	if a.triggerStopping || a.triggerRuntime != nil || a.runRuntime == nil || a.webPlan {
+	if a.triggerStopping || a.triggerRuntime != nil || a.webPlan {
+		return
+	}
+	if a.runRuntime == nil {
+		a.triggerProcessorReason = "run_engine_unavailable"
 		return
 	}
 	worker, err := a.composeDesktopTriggerWorker(graph, recorder, managers...)
 	if err != nil {
-		slog.Warn("Desktop Trigger processing is disabled; trusted processor composition is unavailable", "error", err)
+		a.triggerProcessorReason = desktopTriggerWorkerReason(err)
+		slog.Warn("Desktop Trigger processing is disabled; trusted processor composition is unavailable", "reason", a.triggerProcessorReason, "error", err)
 		return
 	}
 	if wrap != nil {
 		worker.Processor = wrap(worker.Processor)
 		if err := worker.Validate(); err != nil {
+			a.triggerProcessorReason = "worker_composition_invalid"
 			slog.Warn("Desktop Trigger processor wrapper is invalid; Autonomous processing remains disabled", "error", err)
 			return
 		}
 	}
 	a.startDesktopTriggerWorkerLocked(worker.Tick, worker.WorkerID)
+	if a.triggerRuntime != nil {
+		a.triggerProcessorReason = ""
+	}
 }
 
 func (a *App) startDesktopTriggerTick(tick func(context.Context) (int, error), workerID string) {
@@ -339,6 +349,7 @@ func (a *App) startDesktopTriggerWorkerLocked(tick func(context.Context) (int, e
 	ctx, cancel := context.WithCancel(context.Background())
 	runtime := &desktopTriggerRuntime{cancel: cancel, done: make(chan struct{})}
 	a.triggerRuntime = runtime
+	a.triggerProcessorReason = ""
 	go func() {
 		defer close(runtime.done)
 		defer func() {
@@ -388,4 +399,15 @@ func (a *App) stopDesktopTriggerRuntime() {
 		a.triggerRuntime = nil
 	}
 	lifecycleMu.Unlock()
+}
+
+func desktopTriggerWorkerReason(err error) string {
+	switch {
+	case errors.Is(err, trigger.ErrUnauthenticated):
+		return "processor_identity_invalid"
+	case errors.Is(err, trigger.ErrUnavailable):
+		return "processor_dependencies_unavailable"
+	default:
+		return "worker_composition_invalid"
+	}
 }
