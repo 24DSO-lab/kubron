@@ -6,6 +6,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"time"
 
@@ -170,19 +171,19 @@ func desktopReceiptHandoffMatches(receipt trigger.Receipt, committed plan.Plan, 
 
 func (s *desktopAutonomousEvidenceSource) ResolveAutonomousEvidence(ctx context.Context,
 	req securitygate.AutonomousEvidenceRequest) (securitygate.AutonomousEvidence, error) {
-	deny := func() (securitygate.AutonomousEvidence, error) {
-		return securitygate.AutonomousEvidence{}, run.ErrForbidden
+	deny := func(reason string) (securitygate.AutonomousEvidence, error) {
+		return securitygate.AutonomousEvidence{}, fmt.Errorf("%w: autonomous evidence: %s", run.ErrForbidden, reason)
 	}
 	if s == nil || s.receipts == nil || s.ingress == nil || s.targets == nil || s.facts == nil ||
 		s.preconditions == nil || s.rollouts == nil || s.clock == nil || ctx == nil || ctx.Err() != nil ||
 		req.Owner.Validate() != nil || req.Plan.Validate() != nil || req.Plan.Payload.Autonomous == nil ||
 		req.RunID == "" || req.StepID == "" || req.Action.Validate() != nil ||
 		req.Action != req.Plan.Payload.Autonomous.Action || req.ClusterID != req.Plan.Payload.Autonomous.Target.ClusterID {
-		return deny()
+		return deny("invalid evidence request or unavailable dependency")
 	}
 	a := *req.Plan.Payload.Autonomous
 	if a.Receipt.ID == "" || a.Source.OrganizationID != req.Owner.OrganizationID {
-		return deny()
+		return deny("receipt provenance is incomplete")
 	}
 	now := s.clock().UTC().Round(0)
 	var err error
@@ -196,18 +197,18 @@ func (s *desktopAutonomousEvidenceSource) ResolveAutonomousEvidence(ctx context.
 		)
 		if err != nil {
 			if errors.Is(err, run.ErrForbidden) {
-				return deny()
+				return deny("receipt snapshot or processing facts mismatch")
 			}
 			return securitygate.AutonomousEvidence{}, err
 		}
 		if processingFacts.Processor != a.ProcessorPrincipal || !processingFacts.ProcessorAuthorized ||
 			processingFacts.ReceiptDigest != a.Receipt.Digest ||
 			processingFacts.FencingEpoch != a.Receipt.FencingEpoch {
-			return deny()
+			return deny("processor principal, authorization, receipt digest or fencing epoch mismatch")
 		}
 		processing, err = s.ingress.EvidenceContext(ctx, receipt)
 		if err != nil {
-			return deny()
+			return deny("could not resolve verified processing context")
 		}
 		observedReceipt := processing.Receipt()
 		if observedReceipt.SameProcessingSnapshot(receipt) {
@@ -218,26 +219,26 @@ func (s *desktopAutonomousEvidenceSource) ResolveAutonomousEvidence(ctx context.
 		// paired read. Re-read both authorities against that completed snapshot.
 		if receipt.State != trigger.ReceiptProcessing || observedReceipt.State != trigger.ReceiptCompleted ||
 			!observedReceipt.SameAcceptedSnapshot(receipt) || observedReceipt.FencingEpoch != receipt.FencingEpoch {
-			return deny()
+			return deny("processing context does not match a consistent receipt snapshot")
 		}
 	}
 	if !consistentEvidence {
-		return deny()
+		return deny("receipt evidence did not stabilize")
 	}
 	exact, err := s.targets.ResolveFresh(ctx, processing)
 	if err != nil || exact.Validate() != nil || exact.SnapshotRef != req.Plan.Payload.Target.SnapshotRef ||
 		desktopAutonomyTarget(exact) != a.Target {
-		return deny()
+		return deny("target identity, snapshot or ownership mismatch")
 	}
 	currentFacts, err := s.facts.ResolveAutonomousPlanFacts(ctx, plan.AutonomousFactsRequest{
 		Owner: req.Owner, Processing: processing, Processor: a.ProcessorPrincipal, Target: exact,
 	})
 	if err != nil || !sameCurrentDesktopAutonomousPlanFacts(req.Plan, currentFacts) {
-		return deny()
+		return deny("current plan security facts differ from committed plan")
 	}
 	preconditionsAt, err := s.preconditions.VerifyAutonomousActionPreconditions(ctx, req.Plan, req.RunID, req.StepID, req.Action)
 	if err != nil {
-		return deny()
+		return deny("action preflight failed")
 	}
 	var rollout *securitygate.RolloutEvidence
 	if a.Rollout != nil {
@@ -246,7 +247,7 @@ func (s *desktopAutonomousEvidenceSource) ResolveAutonomousEvidence(ctx context.
 		}
 		state, stateErr := s.rollouts.StopState(ctx, scope, a.Rollout.Revision)
 		if stateErr != nil || state.Scope != scope || state.RolloutRevision != a.Rollout.Revision {
-			return deny()
+			return deny("rollout state unavailable or revision mismatch")
 		}
 		rollout = &securitygate.RolloutEvidence{RolloutProvenance: *a.Rollout, Stopped: state.Stopped}
 	}
@@ -260,7 +261,7 @@ func (s *desktopAutonomousEvidenceSource) ResolveAutonomousEvidence(ctx context.
 	}
 	identity, ok := desktopAutonomousIdentityForCluster(req.Plan, a.Target.ClusterID)
 	if !ok || identity.Kind == plan.IdentityBindingLocalUser {
-		return deny()
+		return deny("execution identity binding is missing or local-user based")
 	}
 	return securitygate.AutonomousEvidence{
 		CheckedAt: now, DeploymentID: a.DeploymentID, ClusterOwned: true,
