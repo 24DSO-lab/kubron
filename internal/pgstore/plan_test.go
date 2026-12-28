@@ -2378,7 +2378,7 @@ func TestPostgresTeamPlanCanUseOrganizationOwnedClusterWithOrganizationGrant(t *
 // Plans used by the revision-vector tests: the Action Inputs name the same object as the Snapshot.
 // Phase 5 mutating Actions are covered by the Catalog-backed validator tests, not by this helper.
 func legacyDiagnosticPlanActionValidator(_ plan.OperationPayload, in plan.ActionInput,
-	resolved target.ResolvedTarget, _ plan.ApprovalRequirements) error {
+	resolved target.ResolvedTarget, _ plan.ApprovalRequirements, _ bool) error {
 	input := map[string]any{}
 	if err := json.Unmarshal(in.CanonicalInputs, &input); err != nil ||
 		input["kind"] != resolved.Identity.Kind || input["namespace"] != resolved.Identity.Namespace ||

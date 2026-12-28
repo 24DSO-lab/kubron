@@ -1292,7 +1292,8 @@ func validatePlanAuthorizationCoverage(ctx context.Context, tx pgx.Tx, owner pla
 		// Target Identity is the committed Snapshot's resolved target (UID-bound), never the Action
 		// Inputs. The validator re-checks Phase 5 eligibility, strict Catalog inputs (incl. cross-field
 		// rules and digest), target constraints and the Approval floor; it never calls an Adapter.
-		if err := actionValidator(p.Payload.Operation, actionInput, resolved, p.Payload.Approvals); err != nil {
+		if err := actionValidator(p.Payload.Operation, actionInput, resolved, p.Payload.Approvals,
+			p.Payload.Provenance.TriggerKind == plan.TriggerKindAutonomous); err != nil {
 			return fmt.Errorf("authorization coverage Action validation: %w", err)
 		}
 		if principal.Kind == identity.PrincipalService && teamID != "" {
