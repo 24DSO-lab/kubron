@@ -34,7 +34,7 @@ type desktopRunRuntimeTestOptions struct {
 	tuning                RunRuntimeTuning
 	wrapReviewer          func(engineReviewer) engineReviewer
 	disableTriggerRuntime bool
-	wrapTriggerProcessor func(trigger.ReceiptProcessor) trigger.ReceiptProcessor
+	wrapTriggerProcessor  func(trigger.ReceiptProcessor) trigger.ReceiptProcessor
 }
 
 func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
