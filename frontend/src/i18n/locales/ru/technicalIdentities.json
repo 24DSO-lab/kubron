@@ -65,5 +65,12 @@
   "permission": "Разрешение",
   "noLocalOperate": "Локальных operate grants нет.",
   "confirmRevokeLocalOperate": "Отозвать это локальное разрешение operate?",
-  "actionScale": "Масштабирование Kubernetes Deployment (kubernetes.deployment.scale@1)"
+  "actionScale": "Масштабирование Kubernetes Deployment (kubernetes.deployment.scale@1)",
+  "credentialSetup": {
+    "title": "Настройка credentials",
+    "hint": "Настройте или обновите credential для каждой привязки Source principal. Секреты передаются напрямую локальному credential broker и не отображаются как сохранённые значения.",
+    "setup": "Настроить credential",
+    "rotate": "Обновить credential",
+    "complete": "Credential Source настроен, привязка активирована."
+  }
 }

@@ -65,5 +65,12 @@
   "permission": "权限",
   "noLocalOperate": "没有本地 operate grants。",
   "confirmRevokeLocalOperate": "确定撤销此本地 operate grant？",
-  "actionScale": "Kubernetes Deployment 扩缩容 (kubernetes.deployment.scale@1)"
+  "actionScale": "Kubernetes Deployment 扩缩容 (kubernetes.deployment.scale@1)",
+  "credentialSetup": {
+    "title": "凭据设置",
+    "hint": "为每个 Source principal 关联配置或轮换凭据。秘密信息直接发送到本地 credential broker，不会显示为已保存的值。",
+    "setup": "设置凭据",
+    "rotate": "轮换凭据",
+    "complete": "Source 凭据已配置，关联已激活。"
+  }
 }
