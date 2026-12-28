@@ -211,8 +211,13 @@ func (s *Store) SetAutonomousRunValidator(validator interface {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.autonomousRunValidator != nil {
+	if s.closed {
 		return run.ErrUnavailable
+	}
+	// Worker composition may be retried after a lease is reclaimed. Preserve the
+	// first trusted validator rather than replacing the authority for durable Runs.
+	if s.autonomousRunValidator != nil {
+		return nil
 	}
 	s.autonomousRunValidator = validator
 	return nil
