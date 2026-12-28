@@ -183,7 +183,17 @@ func TestDesktopStaleFactsNeverReachActionDispatch(t *testing.T) {
 			rt, runID := f.runtimeOnRealFacts(adapter)
 			mutate(f)
 			rrStart(t, rt)
-			time.Sleep(600 * time.Millisecond)
+			rrEventually(t, "the stale-fact Run to reach a terminal state or an unexpected dispatch", func() bool {
+				if adapter.dispatches.Load() != 0 {
+					return true
+				}
+				switch rrRunState(t, f.pa.graph.Runs, rrLocalOwner, runID) {
+				case run.RunBlocked, run.RunFailed, run.RunUnknown, run.RunCancelled, run.RunExpired, run.RunInterrupted:
+					return true
+				default:
+					return false
+				}
+			})
 			rrStop(t, rt)
 			if n := adapter.dispatches.Load(); n != 0 {
 				t.Fatalf("the Action was dispatched %d time(s) on a stale fact", n)
