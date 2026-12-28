@@ -37,23 +37,23 @@ type desktopAutonomousRolloutReader interface {
 }
 
 type desktopAutonomousActionPreconditions struct {
-	preflight engine.ActionPreflight
-	clock     func() time.Time
+	runner engine.Runner
+	clock  func() time.Time
 }
 
-func newDesktopAutonomousActionPreconditions(preflight engine.ActionPreflight, clock func() time.Time) (*desktopAutonomousActionPreconditions, error) {
-	if preflight == nil {
+func newDesktopAutonomousActionPreconditions(runner engine.Runner, clock func() time.Time) (*desktopAutonomousActionPreconditions, error) {
+	if runner == nil {
 		return nil, trigger.ErrUnavailable
 	}
 	if clock == nil {
 		clock = time.Now
 	}
-	return &desktopAutonomousActionPreconditions{preflight: preflight, clock: clock}, nil
+	return &desktopAutonomousActionPreconditions{runner: runner, clock: clock}, nil
 }
 
 func (v *desktopAutonomousActionPreconditions) VerifyAutonomousActionPreconditions(ctx context.Context, p plan.Plan,
 	runID, stepID string, action plan.ActionRef) (time.Time, error) {
-	if v == nil || v.preflight == nil || v.clock == nil || ctx == nil || ctx.Err() != nil ||
+	if v == nil || v.runner == nil || v.clock == nil || ctx == nil || ctx.Err() != nil ||
 		p.Validate() != nil || p.Payload.Autonomous == nil || p.ID == "" || p.Digest == "" ||
 		runID == "" || stepID == "" || action.Validate() != nil || action != p.Payload.Autonomous.Action ||
 		len(p.Payload.Operation.Actions) != 1 || p.Payload.Operation.Actions[0].Action != action {
@@ -72,12 +72,14 @@ func (v *desktopAutonomousActionPreconditions) VerifyAutonomousActionPreconditio
 		CanonicalInputs: append([]byte(nil), input.CanonicalInputs...), InputDigest: input.InputDigest,
 		Target: p.Payload.Target, Identity: identity,
 	}
-	observed, err := v.preflight.PreflightDeploymentScale(ctx, call)
+	observed, err := v.runner.ObservePreconditions(ctx, call)
 	if err != nil {
 		return time.Time{}, trigger.ErrUnavailable
 	}
 	now := v.clock().UTC()
-	if engine.ValidateDeploymentScalePreflight(call, observed, now) != nil {
+	if observed.ObservedAt.IsZero() || observed.ObservedAt.After(now.Add(time.Second)) ||
+		now.Sub(observed.ObservedAt) > 15*time.Second || observed.TargetRevision == "" ||
+		observed.SnapshotDigest != call.Target.SnapshotDigest {
 		return time.Time{}, run.ErrForbidden
 	}
 	return observed.ObservedAt.UTC(), nil
@@ -546,9 +548,10 @@ func (r desktopAutonomousEvidenceReaderAdapter) VerifyProcessing(ctx context.Con
 }
 
 // newDesktopAutonomousEvidence composes only the existing File-backed authorities and the
-// production registry's typed Scale preflight. Missing configuration leaves Autonomous denied.
+// production registry's Plan-bound Scale observer. The Engine owns the single typed preflight;
+// evidence independently re-observes the target without consuming that one-shot preflight API.
 func (a *App) newDesktopAutonomousEvidence(graph *phase3file.Store, recorder audit.CriticalRecorder,
-	preflight engine.ActionPreflight) (securitygate.AutonomousEvidenceSource, error) {
+	runner engine.Runner) (securitygate.AutonomousEvidenceSource, error) {
 	if a == nil || graph == nil || graph.Triggers == nil || graph.Controls == nil ||
 		graph.Identity == nil || recorder == nil || a.store == nil || a.broker == nil ||
 		a.k8sMgr == nil || a.planCatalog == nil || a.planGrantEvaluator == nil {
@@ -579,7 +582,7 @@ func (a *App) newDesktopAutonomousEvidence(graph *phase3file.Store, recorder aud
 	if err != nil {
 		return nil, err
 	}
-	preconditions, err := newDesktopAutonomousActionPreconditions(preflight, time.Now)
+	preconditions, err := newDesktopAutonomousActionPreconditions(runner, time.Now)
 	if err != nil {
 		return nil, err
 	}
