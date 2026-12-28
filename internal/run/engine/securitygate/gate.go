@@ -376,7 +376,10 @@ func (g *Gate) Revalidate(ctx context.Context, req engine.SecurityRequest) (deci
 	if err != nil {
 		return engine.SecurityDecision{}, fmt.Errorf("%w: approval evaluation", engine.ErrBlocked)
 	}
-	if isScale {
+	// Distinct human approval is an Assisted-mode precondition for mutating Scale.
+	// Autonomous Runs use their own explicit policy decision and evidence chain; their
+	// committed Plan intentionally has no Assisted approval quorum.
+	if isScale && !isAutonomous {
 		if p.Payload.Approvals.Quorum < 1 || !p.Payload.Approvals.RequireApproverDistinctFromInitiator ||
 			summary.State != plan.ApprovalApproved {
 			return engine.SecurityDecision{}, fmt.Errorf("%w: scale Action requires distinct human approval", engine.ErrBlocked)
