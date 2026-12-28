@@ -449,7 +449,6 @@ func (a *App) ListDesktopLocalPermissionGrants(principalID string) ([]DesktopLoc
 	return out, nil
 }
 
-
 // CreateDesktopSourceScaleGrant issues the single currently enabled Source Action grant through the existing
 // audited authorization service. The UI cannot choose arbitrary Actions or broaden the target scope.
 func (a *App) CreateDesktopSourceScaleGrant(principalID, clusterID, expiresAt, mutationID string) (AuthorizationGrantView, error) {
@@ -483,8 +482,8 @@ func (a *App) CreateDesktopSourceScaleGrant(principalID, clusterID, expiresAt, m
 	}
 	grant, err := svc.CreateGrant(ctx, authorization.CreateGrantRequest{
 		Actor: actor, Principal: ref,
-		Actions: []authorization.OperationAction{{OperationID: "kubernetes.deployment.scale", ActionID: "kubernetes.deployment.scale"}},
-		Targets: authorization.TargetScope{OrgID: target.LocalOrgID, ClusterIDs: []string{clusterID}},
+		Actions:   []authorization.OperationAction{{OperationID: "kubernetes.deployment.scale", ActionID: "kubernetes.deployment.scale"}},
+		Targets:   authorization.TargetScope{OrgID: target.LocalOrgID, ClusterIDs: []string{clusterID}},
 		ExpiresAt: expiry, MutationID: mutationID,
 	})
 	if err != nil {
