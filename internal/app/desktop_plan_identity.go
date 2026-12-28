@@ -24,6 +24,26 @@ import (
 	"github.com/24DSO-lab/kubron/internal/target"
 )
 
+
+type desktopCredentialProvisioningAuthorizer struct{ app *App }
+
+func (a desktopCredentialProvisioningAuthorizer) AuthorizeProvisioning(ctx context.Context, by credential.ProvisioningContext, principal identity.PrincipalRef) error {
+	if ctx == nil || ctx.Err() != nil || a.app == nil || a.app.auth == nil ||
+		by.SessionID == "" || by.EventID == "" || by.Actor.Kind != identity.ActorUser ||
+		principal.Kind != identity.PrincipalService || principal.OrgID != target.LocalOrgID || principal.TeamID != "" ||
+		principal.ID == a.app.triggerProcessorActiveID {
+		return credential.ErrProvisioningDenied
+	}
+	if err := a.app.authz(auth.PermClusterManage); err != nil {
+		return credential.ErrProvisioningDenied
+	}
+	user, err := a.app.auth.Current()
+	if err != nil || user == nil || user.ID != by.Actor.ID || user.Disabled || user.MustChangePassword {
+		return credential.ErrProvisioningDenied
+	}
+	return nil
+}
+
 // desktopIdentityAdminAuthorizer keeps identity administration behind the existing Desktop RBAC.
 // The runtime uses identity.Service for trusted reads; background execution does not gain mutation
 // authority from a UI-provided actor.
@@ -211,6 +231,17 @@ func (a *App) newDesktopPlanIdentityServices(graph *phase3file.Store, recorder a
 	}
 	if err := configurer.ConfigurePrincipalIdentity(ids, recorder); err != nil {
 		return nil, nil, err
+	}
+	if _, supportsProvisioning := a.broker.(credential.ProvisioningBroker); supportsProvisioning {
+		provisioningConfigurer, ok := a.broker.(interface {
+			ConfigureProvisioningAuthorizer(credential.ProvisioningAuthorizer) error
+		})
+		if !ok {
+			return nil, nil, plan.ErrUnavailable
+		}
+		if err := provisioningConfigurer.ConfigureProvisioningAuthorizer(desktopCredentialProvisioningAuthorizer{app: a}); err != nil {
+			return nil, nil, err
+		}
 	}
 	credentials, ok := a.broker.(planidentity.PrincipalCredentialLister)
 	if !ok {
