@@ -9,7 +9,7 @@
 - Ветка: `feat/desktop-autonomous-parity`
 - Целевая ветка: `refactor`
 - Проверенный implementation HEAD: `cf3a4a2e9df6b8da47df7f14166a9208b657c0ad`.
-- HEAD ветки на момент этой синхронизации: `3536c6038304e47625f32c7b631e04537d6b5969` (последующие коммиты — только обновления этого отчёта).
+- Кодовый HEAD, на котором повторно завершился полный CI: `3536c6038304e47625f32c7b631e04537d6b5969`. После него в ветку добавлялись только report-only коммиты; последний опубликованный до текущей ревизии отчёта — `1e41d0fc8c7062fa8700bffe819edd968897e975`.
 - PR: открыт, Draft; merge не выполнялся.
 - GitHub показывает 551 commit в истории PR. PR содержит 99 файлов реализации/документации, перечисленных ниже, плюс этот итоговый отчёт — всего 100 изменённых файлов после его добавления. Ссылки на [commits](https://github.com/24DSO-lab/kubron/pull/458/commits) и [Files changed](https://github.com/24DSO-lab/kubron/pull/458/files).
 
@@ -29,7 +29,8 @@
 | [cf3a4a2](https://github.com/24DSO-lab/kubron/commit/cf3a4a2e9df6b8da47df7f14166a9208b657c0ad) | Устранение фиксированного Sleep при проверке stale-fact dispatch denial; финальный implementation HEAD |
 | [3697d2d](https://github.com/24DSO-lab/kubron/commit/3697d2db8c97d5b00aa5baa053eda098bb0a0c64) | Первоначальная публикация этого итогового отчёта (report-only commit) |
 | [d08000b](https://github.com/24DSO-lab/kubron/commit/d08000bc79338faba151993c169f4d1e39c49bba) | Уточнение инвентаря файлов отчёта (report-only commit) |
-| [3536c60](https://github.com/24DSO-lab/kubron/commit/3536c6038304e47625f32c7b631e04537d6b5969) | Финальная корректировка инвентаря файлов отчёта (report-only commit; HEAD до текущей синхронизации) |
+| [3536c60](https://github.com/24DSO-lab/kubron/commit/3536c6038304e47625f32c7b631e04537d6b5969) | Финальная корректировка инвентаря файлов отчёта (report-only commit) |
+| [1e41d0f](https://github.com/24DSO-lab/kubron/commit/1e41d0fc8c7062fa8700bffe819edd968897e975) | Синхронизация описания PR, HEAD и инструкции по Wails bindings (report-only commit) |
 
 Все перечисленные коммиты содержат обязательный trailer:
 
@@ -170,18 +171,18 @@
 
 ## 6. CI и автоматизированная проверка
 
-Полный набор implementation-проверок завершился успешно на `cf3a4a2e9df6b8da47df7f14166a9208b657c0ad` (ссылки ниже сохранены как историческое подтверждение). После report-only обновлений ветка достигла `3536c6038304e47625f32c7b631e04537d6b5969`; для этого HEAD запущен актуальный набор workflow:
+Полный набор implementation-проверок завершился успешно на `cf3a4a2e9df6b8da47df7f14166a9208b657c0ad` (ссылки ниже сохранены как историческое подтверждение). После report-only обновлений ветка достигла кодового HEAD `3536c6038304e47625f32c7b631e04537d6b5969`; актуальный набор workflow для него завершился следующим образом:
 
 | Workflow | Проверенный HEAD | Результат на момент синхронизации | Ссылка |
 |---|---|---:|---|
-| CI | `3536c6038304e47625f32c7b631e04537d6b5969` | in progress | https://github.com/24DSO-lab/kubron/actions/runs/52324514398 |
+| CI | `3536c6038304e47625f32c7b631e04537d6b5969` | success (20 jobs success, DCO skipped by workflow condition) | https://github.com/24DSO-lab/kubron/actions/runs/52324514398 |
 | E2E (Firefox, CSP) | `3536c6038304e47625f32c7b631e04537d6b5969` | success | https://github.com/24DSO-lab/kubron/actions/runs/52324514393 |
-| CodeQL | `3536c6038304e47625f32c7b631e04537d6b5969` | in progress | https://github.com/24DSO-lab/kubron/actions/runs/52324514346 |
-| Credential integration (Keycloak) | `3536c6038304e47625f32c7b631e04537d6b5969` | in progress | https://github.com/24DSO-lab/kubron/actions/runs/52324514545 |
+| CodeQL | `3536c6038304e47625f32c7b631e04537d6b5969` | success | https://github.com/24DSO-lab/kubron/actions/runs/52324514346 |
+| Credential integration (Keycloak) | `3536c6038304e47625f32c7b631e04537d6b5969` | success | https://github.com/24DSO-lab/kubron/actions/runs/52324514545 |
 | Deploy docs to Cloudflare Pages | `3536c6038304e47625f32c7b631e04537d6b5969` | success | https://github.com/24DSO-lab/kubron/actions/runs/52324514447 |
 | Mirror to GitLab | `3536c6038304e47625f32c7b631e04537d6b5969` | success | https://github.com/24DSO-lab/kubron/actions/runs/52324505869 |
 
-Не помечать текущие in-progress workflow как успешные. Исторический полный зелёный набор на implementation HEAD:
+Все шесть актуальных workflow выше завершились success на кодовом HEAD `3536c6038304e47625f32c7b631e04537d6b5969` (DCO job в CI пропущен по условию workflow). Этот HEAD содержит тот же implementation code, что и `cf3a4a2`; изменения между ними — только отчёт. Исторический полный зелёный набор на implementation HEAD:
 
 | Workflow | Результат | Ссылка |
 |---|---:|---|
@@ -379,7 +380,7 @@ await window.go.main.App.RevokeDesktopTriggerProcessorPrincipal(
 
 **ГОТОВО К РУЧНОЙ ПРИЁМКЕ.**
 
-Основание: implementation HEAD `cf3a4a2e9df6b8da47df7f14166a9208b657c0ad` прошёл полный CI; report-only HEAD перед этой синхронизацией — `3536c6038304e47625f32c7b631e04537d6b5969`, для него актуальные CI-ссылки и статусы приведены в разделе 6. Архитектурные ограничения и отрицательные сценарии покрыты проверяемыми тестами; ограничения тестовой симуляции явно раскрыты.
+Основание: implementation HEAD `cf3a4a2e9df6b8da47df7f14166a9208b657c0ad` и кодовый HEAD `3536c6038304e47625f32c7b631e04537d6b5969` прошли полный CI; между ними изменялся только отчёт. Актуальные ссылки и результаты CI приведены в разделе 6. Архитектурные ограничения и отрицательные сценарии покрыты проверяемыми тестами; ограничения тестовой симуляции явно раскрыты.
 
 Это не означает production acceptance: ручные проверки реальных identities/grants, Kubernetes RBAC, packaged Desktop, session behavior и реального process termination остаются обязательными.
 
