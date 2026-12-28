@@ -107,7 +107,12 @@ async function restart() {
 async function openURL(url: string) {
   try { await callApp('OpenBrowserURL', url) } catch (e) { error.value = errorText(e) }
 }
-onBeforeUnmount(() => { clearTimers(); challenge.value = null; session.value = null })
+onBeforeUnmount(() => {
+  if (session.value && challenge.value) {
+    void callApp('CancelDesktopPrincipalCredentialProvisioning', session.value, challenge.value.id)
+  }
+  clearTimers(); challenge.value = null; session.value = null
+})
 </script>
 <style scoped>
 .credential-provisioning{margin-top:22px;padding-top:18px;border-top:1px dashed var(--border)}.credential-provisioning h3{margin:0 0 6px;font-size:14px}.credential-binding-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--border)}.credential-binding-row>div{display:flex;flex-direction:column;gap:4px}.credential-binding-row small{color:var(--text-muted)}@media(max-width:600px){.credential-binding-row{align-items:flex-start;flex-direction:column}}

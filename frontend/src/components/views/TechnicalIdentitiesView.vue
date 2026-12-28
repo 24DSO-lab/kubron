@@ -244,7 +244,7 @@ const localPermissionBusy = ref(false)
 const grantCluster = ref('')
 const localPermissionCluster = ref('')
 const grantExpiry = ref(defaultGrantExpiry())
-const localPermissionExpiry = ref(defaultGrantExpiry())
+const localPermissionExpiry = ref(defaultLocalPermissionExpiry())
 const loading = ref(true)
 const bindingsLoading = ref(false)
 const loadError = ref('')
@@ -307,6 +307,11 @@ function identityRef(item: TechnicalIdentity): TechnicalIdentityRef {
 function clusterName(id: string) { return clusters.value.find(c => c.id === id)?.displayName ?? id }
 function defaultGrantExpiry() {
   const d = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset())
+  return d.toISOString().slice(0, 16)
+}
+function defaultLocalPermissionExpiry() {
+  const d = new Date(Date.now() + 60 * 60 * 1000)
   d.setMinutes(d.getMinutes() - d.getTimezoneOffset())
   return d.toISOString().slice(0, 16)
 }

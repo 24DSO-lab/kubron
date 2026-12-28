@@ -23,7 +23,7 @@
             <option value="">{{ t('settings.desktopAutonomous.none') }}</option>
             <option v-for="identity in identities" :key="identity.id" :value="identity.id">{{ identity.displayName }} · {{ identity.state }} · r{{ identity.revision }}</option>
           </select>
-          <button class="settings-save-btn" type="button" :disabled="busy || !processorID" @click="saveProcessor">{{ t('settings.desktopAutonomous.saveProcessor') }}</button>
+          <button class="settings-save-btn" type="button" :disabled="busy" @click="saveProcessor">{{ t('settings.desktopAutonomous.saveProcessor') }}</button>
         </div>
         <table v-if="identities.length" class="da-table"><thead><tr><th>ID</th><th>{{ t('settings.desktopAutonomous.state') }}</th><th>{{ t('settings.desktopAutonomous.revision') }}</th><th></th></tr></thead>
           <tbody><tr v-for="identity in identities" :key="identity.id"><td><code>{{ identity.id }}</code></td><td>{{ identity.state }}</td><td>{{ identity.revision }}</td>
