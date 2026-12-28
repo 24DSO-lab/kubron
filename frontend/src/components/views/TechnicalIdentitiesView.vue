@@ -103,6 +103,53 @@
         </tbody>
       </table>
       <p v-else-if="!bindingsLoading" class="muted">{{ t('technicalIdentities.noBindings') }}</p>
+
+      <section class="identity-grants">
+        <h3>{{ t('technicalIdentities.sourceGrantsTitle') }}</h3>
+        <p class="identity-sub">{{ t('technicalIdentities.sourceGrantsHint') }}</p>
+        <div class="identity-assign">
+          <select v-model="grantCluster" class="form-input" :aria-label="t('technicalIdentities.cluster')">
+            <option value="">{{ t('technicalIdentities.chooseCluster') }}</option>
+            <option v-for="cluster in eligibleClusters" :key="cluster.id" :value="cluster.id">{{ cluster.displayName }}</option>
+          </select>
+          <input v-model="grantExpiry" class="form-input" type="datetime-local" />
+          <button class="btn" type="button" :disabled="!grantCluster || grantBusy" @click="createSourceGrant">
+            {{ t('technicalIdentities.createScaleGrant') }}
+          </button>
+        </div>
+        <table v-if="grants.length" class="identity-table">
+          <thead><tr><th>{{ t('technicalIdentities.action') }}</th><th>{{ t('technicalIdentities.cluster') }}</th><th>{{ t('technicalIdentities.columns.state') }}</th><th>{{ t('technicalIdentities.columns.revision') }}</th><th>{{ t('technicalIdentities.expires') }}</th><th></th></tr></thead>
+          <tbody><tr v-for="grant in grants" :key="grant.id">
+            <td>kubernetes.deployment.scale@1</td><td>{{ clusterName(grant.targets?.ClusterIDs?.[0] || grant.targets?.clusterIds?.[0] || '') }}</td>
+            <td>{{ grantState(grant) }}</td><td>{{ grant.revision }}</td><td>{{ grant.expiresAt }}</td>
+            <td><button class="btn btn-sm btn-danger" type="button" :disabled="grantBusy || grant.state === 'revoked'" @click="revokeSourceGrant(grant)">{{ t('technicalIdentities.revokeGrant') }}</button></td>
+          </tr></tbody>
+        </table>
+        <p v-else-if="!grantsLoading" class="muted">{{ t('technicalIdentities.noGrants') }}</p>
+      </section>
+
+      <section class="identity-grants">
+        <h3>{{ t('technicalIdentities.localOperateTitle') }}</h3>
+        <p class="identity-sub">{{ t('technicalIdentities.localOperateHint') }}</p>
+        <div class="identity-assign">
+          <select v-model="localPermissionCluster" class="form-input" :aria-label="t('technicalIdentities.cluster')">
+            <option value="">{{ t('technicalIdentities.chooseCluster') }}</option>
+            <option v-for="cluster in eligibleClusters" :key="cluster.id" :value="cluster.id">{{ cluster.displayName }}</option>
+          </select>
+          <input v-model="localPermissionExpiry" class="form-input" type="datetime-local" />
+          <button class="btn" type="button" :disabled="!localPermissionCluster || localPermissionBusy" @click="createLocalOperate">
+            {{ t('technicalIdentities.createLocalOperate') }}
+          </button>
+        </div>
+        <table v-if="localPermissions.length" class="identity-table">
+          <thead><tr><th>{{ t('technicalIdentities.cluster') }}</th><th>{{ t('technicalIdentities.permission') }}</th><th>{{ t('technicalIdentities.columns.state') }}</th><th>{{ t('technicalIdentities.columns.revision') }}</th><th>{{ t('technicalIdentities.expires') }}</th><th></th></tr></thead>
+          <tbody><tr v-for="grant in localPermissions" :key="grant.id">
+            <td>{{ clusterName(grant.clusterId) }}</td><td>{{ grant.permission }}</td><td>{{ grantState(grant) }}</td><td>{{ grant.revision }}</td><td>{{ grant.expiresAt }}</td>
+            <td><button class="btn btn-sm btn-danger" type="button" :disabled="localPermissionBusy || grant.state === 'revoked'" @click="revokeLocalOperate(grant)">{{ t('technicalIdentities.revokeGrant') }}</button></td>
+          </tr></tbody>
+        </table>
+        <p v-else-if="!localPermissionsLoading" class="muted">{{ t('technicalIdentities.noLocalOperate') }}</p>
+      </section>
     </section>
 
     <div v-if="dialog" class="dlg-overlay" @click.self="closeDialog">
@@ -160,6 +207,22 @@ interface Binding {
   state: 'pending' | 'active' | 'revoked'
   revision: number
 }
+interface SourceGrant {
+  id: string
+  actions: Array<{ OperationID?: string; ActionID?: string; operationId?: string; actionId?: string }>
+  targets: { ClusterIDs?: string[]; clusterIds?: string[] }
+  state: string
+  revision: number
+  expiresAt: string
+}
+interface LocalPermissionGrant {
+  id: string
+  clusterId: string
+  permission: string
+  state: string
+  revision: number
+  expiresAt: string
+}
 
 const { t } = useI18n()
 const notifications = useNotifications()
@@ -169,6 +232,16 @@ const selectedOwnerKey = ref('')
 const identities = ref<TechnicalIdentity[]>([])
 const selected = ref<TechnicalIdentity | null>(null)
 const bindings = ref<Binding[]>([])
+const grants = ref<SourceGrant[]>([])
+const localPermissions = ref<LocalPermissionGrant[]>([])
+const grantsLoading = ref(false)
+const localPermissionsLoading = ref(false)
+const grantBusy = ref(false)
+const localPermissionBusy = ref(false)
+const grantCluster = ref('')
+const localPermissionCluster = ref('')
+const grantExpiry = ref(defaultGrantExpiry())
+const localPermissionExpiry = ref(defaultGrantExpiry())
 const loading = ref(true)
 const bindingsLoading = ref(false)
 const loadError = ref('')
@@ -229,6 +302,14 @@ function identityRef(item: TechnicalIdentity): TechnicalIdentityRef {
   return { Kind: item.kind, ID: item.id, OrgID: item.orgId, TeamID: item.teamId ?? '' }
 }
 function clusterName(id: string) { return clusters.value.find(c => c.id === id)?.displayName ?? id }
+function defaultGrantExpiry() {
+  const d = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset())
+  return d.toISOString().slice(0, 16)
+}
+function grantState(item: { state: string; expiresAt: string }) {
+  return item.state === 'active' && Date.parse(item.expiresAt) <= Date.now() ? 'expired' : item.state
+}
 
 async function reload() {
   loading.value = true
@@ -268,7 +349,93 @@ async function loadIdentities() {
 async function selectIdentity(item: TechnicalIdentity) {
   selected.value = item
   clusterToAssign.value = ''
-  await loadBindings()
+  grantCluster.value = ''
+  localPermissionCluster.value = ''
+  await Promise.all([loadBindings(), loadSourceGrants(), loadLocalPermissions()])
+}
+
+async function loadSourceGrants() {
+  if (!selected.value) { grants.value = []; return }
+  grantsLoading.value = true
+  try {
+    grants.value = (await callApp('ListTechnicalIdentityGrants', identityRef(selected.value)) ?? []) as SourceGrant[]
+  } catch (e) {
+    loadError.value = errorText(e)
+  } finally {
+    grantsLoading.value = false
+  }
+}
+
+async function loadLocalPermissions() {
+  if (!selected.value || selected.value.kind !== 'service' || selected.value.orgId !== 'local' || selected.value.teamId) {
+    localPermissions.value = []
+    return
+  }
+  localPermissionsLoading.value = true
+  try {
+    localPermissions.value = (await callApp('ListDesktopLocalPermissionGrants', selected.value.id) ?? []) as LocalPermissionGrant[]
+  } catch (e) {
+    loadError.value = errorText(e)
+  } finally {
+    localPermissionsLoading.value = false
+  }
+}
+
+async function createSourceGrant() {
+  if (!selected.value || !grantCluster.value) return
+  grantBusy.value = true
+  try {
+    await callApp('CreateTechnicalIdentityGrant', identityRef(selected.value),
+      [{ OperationID: 'kubernetes.deployment.scale', ActionID: 'kubernetes.deployment.scale' }],
+      { OrgID: selected.value.orgId, ClusterIDs: [grantCluster.value] },
+      { AllowedEnvironments: [], DenyDestructive: false, NotBefore: '' },
+      new Date(grantExpiry.value).toISOString(), crypto.randomUUID())
+    await loadSourceGrants()
+  } catch (e) {
+    notifications.notifyError(errorText(e))
+  } finally {
+    grantBusy.value = false
+  }
+}
+
+async function revokeSourceGrant(grant: SourceGrant) {
+  if (!(await askConfirm(t('technicalIdentities.confirmRevokeGrant')))) return
+  grantBusy.value = true
+  try {
+    await callApp('RevokeTechnicalIdentityGrant', grant.id, grant.revision, crypto.randomUUID())
+    await loadSourceGrants()
+  } catch (e) {
+    notifications.notifyError(errorText(e))
+  } finally {
+    grantBusy.value = false
+  }
+}
+
+async function createLocalOperate() {
+  if (!selected.value || !localPermissionCluster.value) return
+  localPermissionBusy.value = true
+  try {
+    await callApp('CreateDesktopLocalPermissionGrant', selected.value.id, localPermissionCluster.value,
+      new Date(localPermissionExpiry.value).toISOString(), crypto.randomUUID())
+    await loadLocalPermissions()
+  } catch (e) {
+    notifications.notifyError(errorText(e))
+  } finally {
+    localPermissionBusy.value = false
+  }
+}
+
+async function revokeLocalOperate(grant: LocalPermissionGrant) {
+  if (!(await askConfirm(t('technicalIdentities.confirmRevokeLocalOperate')))) return
+  localPermissionBusy.value = true
+  try {
+    await callApp('RevokeDesktopLocalPermissionGrant', grant.id, grant.revision, crypto.randomUUID())
+    await loadLocalPermissions()
+  } catch (e) {
+    notifications.notifyError(errorText(e))
+  } finally {
+    localPermissionBusy.value = false
+  }
 }
 
 async function loadBindings() {
@@ -403,6 +570,8 @@ onMounted(reload)
 .identity-table tr.selected { background: var(--surface-subtle); }
 .identity-name { padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
 .identity-bindings { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--border); }
+.identity-grants { margin-top: 24px; padding-top: 18px; border-top: 1px dashed var(--border); }
+.identity-grants h3 { margin: 0 0 6px; font-size: 14px; }
 .identity-assign { display: flex; gap: 10px; margin: 16px 0; max-width: 640px; }
 .identity-assign select { flex: 1; }
 .col-actions { white-space: nowrap; }

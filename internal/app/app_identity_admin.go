@@ -144,6 +144,12 @@ type TechnicalIdentityOwnerView struct {
 
 // ListTechnicalIdentityOwnerScopes returns only the owner scopes the current session may administer.
 func (a *App) ListTechnicalIdentityOwnerScopes() ([]TechnicalIdentityOwnerView, error) {
+	if a != nil && !a.sessionView {
+		if err := a.authz(auth.PermClusterManage); err != nil {
+			return nil, identity.ErrForbidden
+		}
+		return []TechnicalIdentityOwnerView{{Kind: string(identity.OwnerOrganization), OrgID: target.LocalOrgID}}, nil
+	}
 	if err := a.authzAny(auth.PermClusterManage, auth.PermUsersManage); err != nil {
 		return nil, err
 	}

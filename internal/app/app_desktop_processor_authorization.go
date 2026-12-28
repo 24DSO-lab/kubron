@@ -397,3 +397,38 @@ func (a *App) SetDesktopTriggerProcessorPrincipal(principalID string) error {
 	}
 	return nil
 }
+
+
+// ListDesktopLocalPermissionGrants returns audited LocalPermissionGrant metadata for one local source principal.
+func (a *App) ListDesktopLocalPermissionGrants(principalID string) ([]DesktopLocalPermissionGrantView, error) {
+	if err := a.authz(auth.PermClusterManage); err != nil {
+		return nil, authorization.ErrForbidden
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	svc, _, err := a.desktopProcessorAuthorizationService(ctx)
+	if err != nil {
+		return nil, err
+	}
+	graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store })
+	if !ok || graphStore.Phase3Graph() == nil || graphStore.Phase3Graph().Authorization == nil {
+		return nil, authorization.ErrUnavailable
+	}
+	principal := identity.PrincipalRef{Kind: identity.PrincipalService, ID: principalID, OrgID: target.LocalOrgID}
+	if principal.Validate() != nil {
+		return nil, authorization.ErrInvalid
+	}
+	if _, err := a.newDesktopIdentityService(graphStore.Phase3Graph(), a.criticalAudit); err != nil {
+		return nil, err
+	}
+	items, err := graphStore.Phase3Graph().Authorization.ListLocalPermissionGrants(ctx, principal)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]DesktopLocalPermissionGrantView, 0, len(items))
+	for _, item := range items {
+		out = append(out, desktopLocalPermissionGrantView(item))
+	}
+	_ = svc
+	return out, nil
+}
