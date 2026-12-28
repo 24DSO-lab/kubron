@@ -59,6 +59,32 @@ func (r desktopPrincipalCredentialReader) ListPrincipalForCluster(ctx context.Co
 	return out, nil
 }
 
+type desktopAutonomousPlanCreator struct {
+	coord *revisioncoord.Coordinator
+	inner interface {
+		CreateAutonomousPlan(context.Context, plan.AutonomousPlanCommand) (plan.Plan, error)
+	}
+}
+
+// CreateAutonomousPlan holds the local revision fence from trusted fact resolution
+// through the durable Draft and Plan commit. This prevents unrelated Run/Step writes
+// from invalidating the exact revision vector between resolution and commit.
+func (c desktopAutonomousPlanCreator) CreateAutonomousPlan(ctx context.Context, command plan.AutonomousPlanCommand) (plan.Plan, error) {
+	if c.coord == nil || c.inner == nil || ctx == nil || ctx.Err() != nil {
+		return plan.Plan{}, plan.ErrUnavailable
+	}
+	if c.coord.Held(ctx) {
+		return c.inner.CreateAutonomousPlan(ctx, command)
+	}
+	var committed plan.Plan
+	err := c.coord.WithExclusive(ctx, func(locked context.Context) error {
+		var createErr error
+		committed, createErr = c.inner.CreateAutonomousPlan(locked, command)
+		return createErr
+	})
+	return committed, err
+}
+
 type desktopAutonomousFactsResolver struct {
 	coord *revisioncoord.Coordinator
 	inner plan.AutonomousFactsResolver
