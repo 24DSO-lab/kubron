@@ -54,8 +54,9 @@ const (
 // The Worker deliberately does not render Cause, because adapter and credential errors can be sensitive.
 type ProcessorFailure struct {
 	Stage  ProcessorStage
-	Reason ProcessorFailureReason
-	Cause  error
+	Reason    ProcessorFailureReason
+	CauseType string
+	Cause     error
 }
 
 func (e *ProcessorFailure) Error() string {
