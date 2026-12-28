@@ -448,3 +448,47 @@ func (a *App) ListDesktopLocalPermissionGrants(principalID string) ([]DesktopLoc
 	}
 	return out, nil
 }
+
+
+// CreateDesktopSourceScaleGrant issues the single currently enabled Source Action grant through the existing
+// audited authorization service. The UI cannot choose arbitrary Actions or broaden the target scope.
+func (a *App) CreateDesktopSourceScaleGrant(principalID, clusterID, expiresAt, mutationID string) (AuthorizationGrantView, error) {
+	if err := a.authz(auth.PermClusterManage); err != nil {
+		return AuthorizationGrantView{}, authorization.ErrForbidden
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	svc, actor, ownerID, err := a.authorizationAdmin(ctx)
+	if err != nil || ownerID != target.LocalOrgID {
+		return AuthorizationGrantView{}, authorization.ErrForbidden
+	}
+	ref := identity.PrincipalRef{Kind: identity.PrincipalService, ID: principalID, OrgID: target.LocalOrgID}
+	graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store })
+	if !ok || graphStore.Phase3Graph() == nil {
+		return AuthorizationGrantView{}, authorization.ErrUnavailable
+	}
+	ids, err := a.newDesktopIdentityService(graphStore.Phase3Graph(), a.criticalAudit)
+	if err != nil {
+		return AuthorizationGrantView{}, err
+	}
+	principal, err := ids.Resolve(ctx, ref)
+	if err != nil || principal.State != identity.IdentityActive ||
+		principal.Owner != (identity.OwnerScope{Kind: identity.OwnerOrganization, OrgID: target.LocalOrgID}) ||
+		principal.DisplayName == desktopTriggerProcessorDisplayName {
+		return AuthorizationGrantView{}, authorization.ErrForbidden
+	}
+	expiry, err := time.Parse(time.RFC3339, expiresAt)
+	if err != nil {
+		return AuthorizationGrantView{}, authorization.ErrInvalid
+	}
+	grant, err := svc.CreateGrant(ctx, authorization.CreateGrantRequest{
+		Actor: actor, Principal: ref,
+		Actions: []authorization.OperationAction{{OperationID: "kubernetes.deployment.scale", ActionID: "kubernetes.deployment.scale"}},
+		Targets: authorization.TargetScope{OrgID: target.LocalOrgID, ClusterIDs: []string{clusterID}},
+		ExpiresAt: expiry, MutationID: mutationID,
+	})
+	if err != nil {
+		return AuthorizationGrantView{}, err
+	}
+	return authorizationGrantView(grant), nil
+}

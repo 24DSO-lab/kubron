@@ -394,10 +394,7 @@ async function createSourceGrant() {
   if (!selected.value || !grantCluster.value) return
   grantBusy.value = true
   try {
-    await callApp('CreateTechnicalIdentityGrant', identityRef(selected.value),
-      [{ OperationID: 'kubernetes.deployment.scale', ActionID: 'kubernetes.deployment.scale' }],
-      { OrgID: selected.value.orgId, ClusterIDs: [grantCluster.value] },
-      { AllowedEnvironments: [], DenyDestructive: false, NotBefore: '' },
+    await callApp('CreateDesktopSourceScaleGrant', selected.value.id, grantCluster.value,
       new Date(grantExpiry.value).toISOString(), crypto.randomUUID())
     await loadSourceGrants()
   } catch (e) {

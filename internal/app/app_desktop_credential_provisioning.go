@@ -14,20 +14,29 @@ import (
 	"github.com/24DSO-lab/kubron/internal/target"
 )
 
-// DesktopPrincipalProvisioningSession contains only non-secret challenge provenance.
-// The credential token is always stored by the Broker and is never returned to the frontend.
+// DesktopPrincipalProvisioningSession contains non-secret challenge provenance and exact identity/binding revisions.
+// Credential tokens are persisted by the local Broker and are never returned to the frontend.
 type DesktopPrincipalProvisioningSession struct {
-	SessionID string                `json:"sessionId"`
-	EventID   string                `json:"eventId"`
-	Principal identity.PrincipalRef `json:"principal"`
-	ClusterID string                `json:"clusterId"`
-	BindingID string                `json:"bindingId"`
+	SessionID         string `json:"sessionId"`
+	EventID           string `json:"eventId"`
+	PrincipalID       string `json:"principalId"`
+	PrincipalRevision uint64 `json:"principalRevision"`
+	ClusterID         string `json:"clusterId"`
+	BindingID         string `json:"bindingId"`
+	BindingRevision   uint64 `json:"bindingRevision"`
 }
 
 type DesktopPrincipalProvisioningResult struct {
 	Session   DesktopPrincipalProvisioningSession `json:"session"`
 	Challenge *credential.Challenge               `json:"challenge,omitempty"`
 	Complete  bool                                `json:"complete"`
+}
+
+func desktopProvisioningSession(sessionID, eventID, principalID string, principalRevision uint64, clusterID, bindingID string, bindingRevision uint64) DesktopPrincipalProvisioningSession {
+	return DesktopPrincipalProvisioningSession{
+		SessionID: sessionID, EventID: eventID, PrincipalID: principalID, PrincipalRevision: principalRevision,
+		ClusterID: clusterID, BindingID: bindingID, BindingRevision: bindingRevision,
+	}
 }
 
 func (a *App) desktopPrincipalProvisioningDeps(ctx context.Context, session DesktopPrincipalProvisioningSession) (credential.Subject, credential.ProvisioningContext, error) {
@@ -43,12 +52,11 @@ func (a *App) desktopPrincipalProvisioningDeps(ctx context.Context, session Desk
 	}
 	actor := identity.ActorRef{Kind: identity.ActorUser, ID: user.ID}
 	if actor.Validate() != nil || !identity.ValidID(session.SessionID) || !identity.ValidID(session.EventID) ||
-		session.Principal.Validate() != nil || session.Principal.Kind != identity.PrincipalService ||
-		session.Principal.OrgID != target.LocalOrgID || session.Principal.TeamID != "" ||
-		session.Principal.ID == a.triggerProcessorActiveID || !identity.ValidID(session.ClusterID) ||
-		!identity.ValidID(session.BindingID) {
+		!identity.ValidID(session.PrincipalID) || session.PrincipalRevision == 0 || !identity.ValidID(session.ClusterID) ||
+		!identity.ValidID(session.BindingID) || session.BindingRevision == 0 || session.PrincipalID == a.triggerProcessorActiveID {
 		return credential.Subject{}, credential.ProvisioningContext{}, credential.ErrProvisioningDenied
 	}
+	ref := identity.PrincipalRef{Kind: identity.PrincipalService, ID: session.PrincipalID, OrgID: target.LocalOrgID}
 	graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store })
 	if !ok || graphStore.Phase3Graph() == nil {
 		return credential.Subject{}, credential.ProvisioningContext{}, credential.ErrNotConfigured
@@ -57,19 +65,20 @@ func (a *App) desktopPrincipalProvisioningDeps(ctx context.Context, session Desk
 	if err != nil {
 		return credential.Subject{}, credential.ProvisioningContext{}, credential.ErrNotConfigured
 	}
-	principal, err := ids.Resolve(ctx, session.Principal)
-	if err != nil || principal.State != identity.IdentityActive ||
+	principal, err := ids.Resolve(ctx, ref)
+	if err != nil || principal.State != identity.IdentityActive || principal.Revision != session.PrincipalRevision ||
 		principal.Owner != (identity.OwnerScope{Kind: identity.OwnerOrganization, OrgID: target.LocalOrgID}) ||
 		principal.DisplayName == desktopTriggerProcessorDisplayName {
 		return credential.Subject{}, credential.ProvisioningContext{}, credential.ErrProvisioningDenied
 	}
-	bindings, err := ids.ListBindings(ctx, session.Principal)
+	bindings, err := ids.ListBindings(ctx, ref)
 	if err != nil {
 		return credential.Subject{}, credential.ProvisioningContext{}, credential.ErrBindingUnusable
 	}
 	bindingOK := false
 	for _, binding := range bindings {
 		if binding.ID == session.BindingID && binding.ClusterID == session.ClusterID &&
+			binding.Revision == session.BindingRevision &&
 			(binding.State == identity.BindingPending || binding.State == identity.BindingActive) {
 			bindingOK = true
 			break
@@ -82,15 +91,19 @@ func (a *App) desktopPrincipalProvisioningDeps(ctx context.Context, session Desk
 	if err != nil || meta == nil || meta.ID != session.ClusterID || meta.TeamID != "" {
 		return credential.Subject{}, credential.ProvisioningContext{}, credential.ErrBindingUnusable
 	}
-	subject := credential.Subject{ClusterID: session.ClusterID, Scope: credential.ScopePrincipal, Principal: session.Principal, BindingID: session.BindingID}
+	subject := credential.Subject{ClusterID: session.ClusterID, Scope: credential.ScopePrincipal, Principal: ref, BindingID: session.BindingID}
 	by := credential.ProvisioningContext{Actor: actor, SessionID: session.SessionID, EventID: session.EventID}
 	return subject, by, nil
 }
 
-func (a *App) BeginDesktopPrincipalCredentialProvisioning(principal identity.PrincipalRef, clusterID string) (DesktopPrincipalProvisioningResult, error) {
+func (a *App) BeginDesktopPrincipalCredentialProvisioning(principalID, clusterID string) (DesktopPrincipalProvisioningResult, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if principal.Kind != identity.PrincipalService || principal.OrgID != target.LocalOrgID || principal.TeamID != "" {
+	if err := a.authz(auth.PermClusterManage); err != nil {
+		return DesktopPrincipalProvisioningResult{}, credential.ErrProvisioningDenied
+	}
+	ref := identity.PrincipalRef{Kind: identity.PrincipalService, ID: principalID, OrgID: target.LocalOrgID}
+	if ref.Validate() != nil {
 		return DesktopPrincipalProvisioningResult{}, credential.ErrProvisioningDenied
 	}
 	graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store })
@@ -101,18 +114,25 @@ func (a *App) BeginDesktopPrincipalCredentialProvisioning(principal identity.Pri
 	if err != nil {
 		return DesktopPrincipalProvisioningResult{}, credential.ErrNotConfigured
 	}
-	bindings, err := ids.ListBindings(ctx, principal)
+	principal, err := ids.Resolve(ctx, ref)
+	if err != nil || principal.State != identity.IdentityActive ||
+		principal.Owner != (identity.OwnerScope{Kind: identity.OwnerOrganization, OrgID: target.LocalOrgID}) ||
+		principal.DisplayName == desktopTriggerProcessorDisplayName {
+		return DesktopPrincipalProvisioningResult{}, credential.ErrProvisioningDenied
+	}
+	bindings, err := ids.ListBindings(ctx, ref)
 	if err != nil {
 		return DesktopPrincipalProvisioningResult{}, credential.ErrBindingUnusable
 	}
 	var bindingID string
+	var bindingRevision uint64
 	for _, binding := range bindings {
 		if binding.ClusterID == clusterID && (binding.State == identity.BindingPending || binding.State == identity.BindingActive) {
-			bindingID = binding.ID
+			bindingID, bindingRevision = binding.ID, binding.Revision
 			break
 		}
 	}
-	if bindingID == "" {
+	if bindingID == "" || bindingRevision == 0 {
 		return DesktopPrincipalProvisioningResult{}, credential.ErrBindingUnusable
 	}
 	sessionID, err := desktopTriggerID("desktop-session-")
@@ -123,7 +143,7 @@ func (a *App) BeginDesktopPrincipalCredentialProvisioning(principal identity.Pri
 	if err != nil {
 		return DesktopPrincipalProvisioningResult{}, err
 	}
-	session := DesktopPrincipalProvisioningSession{SessionID: sessionID, EventID: eventID, Principal: principal, ClusterID: clusterID, BindingID: bindingID}
+	session := desktopProvisioningSession(sessionID, eventID, principalID, principal.Revision, clusterID, bindingID, bindingRevision)
 	subject, by, err := a.desktopPrincipalProvisioningDeps(ctx, session)
 	if err != nil {
 		return DesktopPrincipalProvisioningResult{}, err
@@ -151,9 +171,10 @@ func (a *App) BeginDesktopPrincipalCredentialProvisioning(principal identity.Pri
 	return DesktopPrincipalProvisioningResult{Session: session, Challenge: result.Challenge, Complete: result.Challenge == nil}, nil
 }
 
-func (a *App) AnswerDesktopPrincipalCredentialProvisioning(session DesktopPrincipalProvisioningSession, challengeID string, answer credential.Answer) (DesktopPrincipalProvisioningResult, error) {
+func (a *App) AnswerDesktopPrincipalCredentialProvisioning(sessionID, eventID, principalID string, principalRevision uint64, clusterID, bindingID string, bindingRevision uint64, challengeID string, answer credential.Answer) (DesktopPrincipalProvisioningResult, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	session := desktopProvisioningSession(sessionID, eventID, principalID, principalRevision, clusterID, bindingID, bindingRevision)
 	subject, by, err := a.desktopPrincipalProvisioningDeps(ctx, session)
 	if err != nil {
 		return DesktopPrincipalProvisioningResult{}, err
@@ -169,9 +190,10 @@ func (a *App) AnswerDesktopPrincipalCredentialProvisioning(session DesktopPrinci
 	return DesktopPrincipalProvisioningResult{Session: session, Challenge: result.Challenge, Complete: result.Challenge == nil}, nil
 }
 
-func (a *App) PollDesktopPrincipalCredentialProvisioning(session DesktopPrincipalProvisioningSession, challengeID string) (DesktopPrincipalProvisioningResult, error) {
+func (a *App) PollDesktopPrincipalCredentialProvisioning(sessionID, eventID, principalID string, principalRevision uint64, clusterID, bindingID string, bindingRevision uint64, challengeID string) (DesktopPrincipalProvisioningResult, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	session := desktopProvisioningSession(sessionID, eventID, principalID, principalRevision, clusterID, bindingID, bindingRevision)
 	subject, by, err := a.desktopPrincipalProvisioningDeps(ctx, session)
 	if err != nil {
 		return DesktopPrincipalProvisioningResult{}, err
@@ -189,9 +211,10 @@ func (a *App) PollDesktopPrincipalCredentialProvisioning(session DesktopPrincipa
 	return DesktopPrincipalProvisioningResult{Session: session, Challenge: result.Challenge, Complete: result.Challenge == nil}, nil
 }
 
-func (a *App) CancelDesktopPrincipalCredentialProvisioning(session DesktopPrincipalProvisioningSession, challengeID string) error {
+func (a *App) CancelDesktopPrincipalCredentialProvisioning(sessionID, eventID, principalID string, principalRevision uint64, clusterID, bindingID string, bindingRevision uint64, challengeID string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	session := desktopProvisioningSession(sessionID, eventID, principalID, principalRevision, clusterID, bindingID, bindingRevision)
 	subject, by, err := a.desktopPrincipalProvisioningDeps(ctx, session)
 	if err != nil {
 		return err

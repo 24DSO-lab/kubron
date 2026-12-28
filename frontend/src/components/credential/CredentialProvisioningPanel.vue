@@ -24,7 +24,7 @@ import type { Challenge, ChallengeValues } from '../../types/credential'
 
 interface PrincipalRef { Kind: string; ID: string; OrgID: string; TeamID: string }
 interface Binding { id: string; clusterId: string; state: 'pending' | 'active' | 'revoked'; revision: number }
-interface Session { sessionId: string; eventId: string; principal: PrincipalRef; clusterId: string; bindingId: string }
+interface Session { sessionId: string; eventId: string; principalId: string; principalRevision: number; clusterId: string; bindingId: string; bindingRevision: number }
 interface ProvisioningResult { session: Session; challenge?: Challenge; complete: boolean }
 const props = defineProps<{ principal: PrincipalRef; bindings: Binding[] }>()
 const emit = defineEmits<{ (e: 'changed'): void }>()
@@ -74,7 +74,7 @@ async function handleResult(result: ProvisioningResult) {
 async function begin(item: Binding) {
   binding.value = item; busy.value = true; error.value = ''; attempt.value = 0
   try {
-    const result = await callApp('BeginDesktopPrincipalCredentialProvisioning', props.principal, item.clusterId) as unknown as ProvisioningResult
+    const result = await callApp('BeginDesktopPrincipalCredentialProvisioning', props.principal.ID, item.clusterId) as unknown as ProvisioningResult
     await handleResult(result)
   } catch (e) { error.value = errorText(e) } finally { busy.value = false }
 }
@@ -82,7 +82,7 @@ async function answer(values: ChallengeValues) {
   if (!session.value || !challenge.value) return
   busy.value = true; error.value = ''
   try {
-    const result = await callApp('AnswerDesktopPrincipalCredentialProvisioning', session.value, challenge.value.id, values) as unknown as ProvisioningResult
+    const result = await callApp('AnswerDesktopPrincipalCredentialProvisioning', session.value.sessionId, session.value.eventId, session.value.principalId, session.value.principalRevision, session.value.clusterId, session.value.bindingId, session.value.bindingRevision, challenge.value.id, values) as unknown as ProvisioningResult
     attempt.value++
     await handleResult(result)
   } catch (e) { attempt.value++; error.value = errorText(e) } finally { busy.value = false }
@@ -91,14 +91,14 @@ async function poll() {
   if (!session.value || !challenge.value || busy.value || expired.value) return
   busy.value = true
   try {
-    const result = await callApp('PollDesktopPrincipalCredentialProvisioning', session.value, challenge.value.id) as unknown as ProvisioningResult
+    const result = await callApp('PollDesktopPrincipalCredentialProvisioning', session.value.sessionId, session.value.eventId, session.value.principalId, session.value.principalRevision, session.value.clusterId, session.value.bindingId, session.value.bindingRevision, challenge.value.id) as unknown as ProvisioningResult
     await handleResult(result)
   } catch (e) { error.value = errorText(e) } finally { busy.value = false }
 }
 async function cancel() {
   if (session.value && challenge.value) {
     busy.value = true
-    try { await callApp('CancelDesktopPrincipalCredentialProvisioning', session.value, challenge.value.id) }
+    try { await callApp('CancelDesktopPrincipalCredentialProvisioning', session.value.sessionId, session.value.eventId, session.value.principalId, session.value.principalRevision, session.value.clusterId, session.value.bindingId, session.value.bindingRevision, challenge.value.id) }
     catch (e) { error.value = errorText(e) }
     finally { busy.value = false }
   }
@@ -114,7 +114,7 @@ async function openURL(url: string) {
 }
 onBeforeUnmount(() => {
   if (session.value && challenge.value) {
-    void callApp('CancelDesktopPrincipalCredentialProvisioning', session.value, challenge.value.id)
+    void callApp('CancelDesktopPrincipalCredentialProvisioning', session.value.sessionId, session.value.eventId, session.value.principalId, session.value.principalRevision, session.value.clusterId, session.value.bindingId, session.value.bindingRevision, challenge.value.id).catch(() => undefined)
   }
   clearTimers(); challenge.value = null; session.value = null
 })
