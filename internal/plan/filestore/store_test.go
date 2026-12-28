@@ -26,6 +26,31 @@ func (testRevisionValidator) ValidateRevisionVector(context.Context, plan.OwnerS
 	return nil
 }
 
+type testAutonomousCommitValidator struct{ name string }
+
+func (testAutonomousCommitValidator) ValidateAutonomousPlan(context.Context, plan.AutonomousCommitRequest) error {
+	return nil
+}
+
+func TestAutonomousCommitValidatorCompositionIsIdempotentAndPreservesFirst(t *testing.T) {
+	coord := revisioncoord.New()
+	s, err := Open(t.TempDir(), coord, testRevisionValidator{}, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := testAutonomousCommitValidator{name: "first"}
+	second := testAutonomousCommitValidator{name: "second"}
+	if err := s.SetAutonomousCommitValidator(first); err != nil {
+		t.Fatalf("install first trusted validator: %v", err)
+	}
+	if err := s.SetAutonomousCommitValidator(second); err != nil {
+		t.Fatalf("repeat production composition: %v", err)
+	}
+	if got, ok := s.autonomousCommitValidator.(testAutonomousCommitValidator); !ok || got != first {
+		t.Fatalf("recomposition replaced the original trusted validator: got=%+v", s.autonomousCommitValidator)
+	}
+}
+
 func TestOpenRecoversBeforeExposingRepository(t *testing.T) {
 	root := t.TempDir()
 	coord := revisioncoord.New()
