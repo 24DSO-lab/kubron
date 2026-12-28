@@ -174,7 +174,7 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 			boundary, boundaryErr := runfile.NewDispatchBoundaryRepository(graph.Runs, graph.Budgets, boundaryTrust)
 			if boundaryErr == nil && budgetErr == nil {
 				deps.Boundary = boundary
-				deps.Trust = desktopDispatchTrustResolver{deploymentID: desktopDeploymentID, identities: identities, controls: graph.Controls, autonomousEvidence: autonomousEvidence}
+				deps.Trust = desktopDispatchTrustResolver{deploymentID: desktopDeploymentID, identities: identities, coord: graph.Coord, controls: graph.Controls, autonomousEvidence: autonomousEvidence}
 				deps.Budget = budget
 				deps.AutonomousEvidence = autonomousEvidence
 			} else {

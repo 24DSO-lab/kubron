@@ -25,10 +25,46 @@ const desktopDeploymentID = "desktop-local"
 type desktopDispatchTrustResolver struct {
 	deploymentID string
 	identities   *planidentity.Resolver
-	controls     interface {
-		EvaluateKillSwitchControls(context.Context, autonomy.DispatchFacts, *autonomy.ControlsProof) (autonomy.ControlsProof, error)
-	}
+	coord    desktopDispatchFence
+	controls desktopDispatchControls
 	autonomousEvidence securitygate.AutonomousEvidenceSource
+}
+
+type desktopDispatchFence interface {
+	Held(context.Context) bool
+	WithExclusive(context.Context, func(context.Context) error) error
+}
+
+type desktopDispatchControls interface {
+	EvaluateKillSwitchControls(context.Context, autonomy.DispatchFacts, *autonomy.ControlsProof) (autonomy.ControlsProof, error)
+	EvaluateDispatchControls(context.Context, autonomy.DispatchFacts, *autonomy.ControlsProof) (autonomy.ControlsProof, error)
+}
+
+// desktopDispatchControlsProof obtains the complete proof required by the selected dispatch
+// mode. Autonomous dispatch includes the Rollout revision; manual dispatch checks Kill Switches
+// only. The Autonomous preflight runs under the shared revision fence, and the atomic boundary
+// re-evaluates the same proof while it already holds that fence.
+func desktopDispatchControlsProof(ctx context.Context, coord desktopDispatchFence, controls desktopDispatchControls,
+	facts autonomy.DispatchFacts, autonomous bool) (autonomy.ControlsProof, error) {
+	if ctx == nil || ctx.Err() != nil || controls == nil {
+		return autonomy.ControlsProof{}, autonomy.ErrControlsUnproven
+	}
+	if !autonomous {
+		return controls.EvaluateKillSwitchControls(ctx, facts, nil)
+	}
+	if coord == nil {
+		return autonomy.ControlsProof{}, autonomy.ErrControlsUnproven
+	}
+	if coord.Held(ctx) {
+		return controls.EvaluateDispatchControls(ctx, facts, nil)
+	}
+	var proof autonomy.ControlsProof
+	err := coord.WithExclusive(ctx, func(locked context.Context) error {
+		var evalErr error
+		proof, evalErr = controls.EvaluateDispatchControls(locked, facts, nil)
+		return evalErr
+	})
+	return proof, err
 }
 
 var _ engine.DispatchTrustResolver = desktopDispatchTrustResolver{}
@@ -67,7 +103,7 @@ func (r desktopDispatchTrustResolver) ResolveDispatchTrust(ctx context.Context, 
 		if r.controls == nil {
 			return engine.DispatchTrust{}, autonomy.ErrControlsUnproven
 		}
-		proof, err := r.controls.EvaluateKillSwitchControls(ctx, facts, nil)
+		proof, err := desktopDispatchControlsProof(ctx, r.coord, r.controls, facts, true)
 		if err != nil {
 			return engine.DispatchTrust{}, err
 		}
@@ -113,7 +149,7 @@ func (r desktopDispatchTrustResolver) ResolveDispatchTrust(ctx context.Context, 
 	if r.controls == nil {
 		return engine.DispatchTrust{}, autonomy.ErrControlsUnproven
 	}
-	proof, err := r.controls.EvaluateKillSwitchControls(ctx, facts, nil)
+	proof, err := desktopDispatchControlsProof(ctx, r.coord, r.controls, facts, false)
 	if err != nil {
 		return engine.DispatchTrust{}, err
 	}
@@ -219,7 +255,11 @@ func (r desktopDispatchBoundaryTrust) ValidateDispatch(ctx context.Context, cmd 
 	}
 	var proof autonomy.ControlsProof
 	if cmd.ExpectedControls != nil {
-		proof, err = r.graph.Controls.EvaluateKillSwitchControls(ctx, cmd.Facts, cmd.ExpectedControls)
+		if cmd.Autonomous {
+			proof, err = r.graph.Controls.EvaluateDispatchControls(ctx, cmd.Facts, cmd.ExpectedControls)
+		} else {
+			proof, err = r.graph.Controls.EvaluateKillSwitchControls(ctx, cmd.Facts, cmd.ExpectedControls)
+		}
 		if err != nil {
 			return runDomain.DispatchEvidence{}, errors.Join(runDomain.ErrDispatchDenied, err)
 		}

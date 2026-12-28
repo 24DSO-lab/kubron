@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
+	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/plan"
@@ -24,6 +25,57 @@ func TestDesktopDispatchDeniedPreservesDiagnosticCause(t *testing.T) {
 	err := desktopDispatchDenied("Autonomous evidence revalidation failed", cause)
 	if !errors.Is(err, run.ErrDispatchDenied) || !errors.Is(err, cause) {
 		t.Fatalf("dispatch denial must preserve the safe diagnostic cause: %v", err)
+	}
+}
+
+type desktopDispatchFenceProbe struct {
+	held  bool
+	locks int
+}
+
+func (p *desktopDispatchFenceProbe) Held(context.Context) bool { return p.held }
+func (p *desktopDispatchFenceProbe) WithExclusive(ctx context.Context, fn func(context.Context) error) error {
+	p.locks++
+	p.held = true
+	defer func() { p.held = false }()
+	return fn(ctx)
+}
+
+type desktopDispatchControlsProbe struct {
+	killCalls     int
+	dispatchCalls int
+}
+
+func (p *desktopDispatchControlsProbe) EvaluateKillSwitchControls(context.Context, autonomy.DispatchFacts,
+	*autonomy.ControlsProof) (autonomy.ControlsProof, error) {
+	p.killCalls++
+	return autonomy.ControlsProof{Switches: []autonomy.ObservedRevision{{Key: "local", Revision: 0}}}, nil
+}
+
+func (p *desktopDispatchControlsProbe) EvaluateDispatchControls(context.Context, autonomy.DispatchFacts,
+	*autonomy.ControlsProof) (autonomy.ControlsProof, error) {
+	p.dispatchCalls++
+	return autonomy.ControlsProof{
+		Switches: []autonomy.ObservedRevision{{Key: "local", Revision: 0}}, RolloutRevision: 7,
+	}, nil
+}
+
+func TestDesktopAutonomousDispatchProofIncludesRolloutRevision(t *testing.T) {
+	fence := &desktopDispatchFenceProbe{}
+	controls := &desktopDispatchControlsProbe{}
+	proof, err := desktopDispatchControlsProof(context.Background(), fence, controls, autonomy.DispatchFacts{}, true)
+	if err != nil || proof.RolloutRevision != 7 || controls.dispatchCalls != 1 ||
+		controls.killCalls != 0 || fence.locks != 1 {
+		t.Fatalf("Autonomous proof must include a fenced Rollout revision: proof=%+v err=%v controls=%+v fence=%+v",
+			proof, err, controls, fence)
+	}
+}
+
+func TestDesktopManualDispatchProofUsesKillSwitchesOnly(t *testing.T) {
+	controls := &desktopDispatchControlsProbe{}
+	proof, err := desktopDispatchControlsProof(context.Background(), nil, controls, autonomy.DispatchFacts{}, false)
+	if err != nil || proof.RolloutRevision != 0 || controls.killCalls != 1 || controls.dispatchCalls != 0 {
+		t.Fatalf("manual proof must remain Kill-Switch-only: proof=%+v err=%v controls=%+v", proof, err, controls)
 	}
 }
 
