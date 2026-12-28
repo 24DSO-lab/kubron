@@ -185,7 +185,7 @@ func (r *PlanRepository) validateAutonomousLocalPermissionsTx(ctx context.Contex
 			continue
 		}
 		if _, duplicate := localVector[item.Ref]; duplicate {
-			return plan.ErrConflict
+			return fmt.Errorf("%w: duplicate LocalPermission revision %q", plan.ErrConflict, item.Ref)
 		}
 		localVector[item.Ref] = item.Value
 	}
@@ -194,7 +194,7 @@ func (r *PlanRepository) validateAutonomousLocalPermissionsTx(ctx context.Contex
 		binding := &p.Payload.Identities[i]
 		if binding.Kind == plan.IdentityBindingTechnical {
 			if principalBinding != nil {
-				return plan.ErrConflict
+				return fmt.Errorf("%w: multiple technical execution identity bindings", plan.ErrConflict)
 			}
 			principalBinding = binding
 		}
@@ -217,7 +217,7 @@ func (r *PlanRepository) validateAutonomousLocalPermissionsTx(ctx context.Contex
 		if len(localVector) < len(required) {
 			return plan.ErrForbidden
 		}
-		return plan.ErrConflict
+		return fmt.Errorf("%w: LocalPermission revision count %d does not match required permission count %d", plan.ErrConflict, len(localVector), len(required))
 	}
 	if len(required) == 0 {
 		return nil
@@ -227,7 +227,7 @@ func (r *PlanRepository) validateAutonomousLocalPermissionsTx(ctx context.Contex
 	}
 	principal, err := resolvePlanPrincipalRef(ctx, tx, principalBinding.PrincipalRef, owner, principalBinding.PrincipalRevision)
 	if err != nil || principal.Kind != identity.PrincipalService || principal.TeamID != "" {
-		return plan.ErrConflict
+		return fmt.Errorf("%w: LocalPermission execution principal binding is not an Organization ServicePrincipal", plan.ErrConflict)
 	}
 	var now time.Time
 	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
@@ -252,7 +252,7 @@ func (r *PlanRepository) validateAutonomousLocalPermissionsTx(ctx context.Contex
 			&permission, &clusterID, &teamID, &expiresAt, &auditEventID, &principalState,
 			&currentPrincipalRevision, &clusterOrgID, &clusterTeamID)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return plan.ErrConflict
+			return fmt.Errorf("%w: LocalPermission grant %q is missing", plan.ErrConflict, id)
 		}
 		if err != nil {
 			return plan.ErrUnavailable
@@ -262,14 +262,14 @@ func (r *PlanRepository) validateAutonomousLocalPermissionsTx(ctx context.Contex
 			principalRevision != principalBinding.PrincipalRevision || principalState != string(identity.IdentityActive) || currentPrincipalRevision != principalRevision ||
 			permission != string(auth.PermOperate) || clusterID != principalBinding.ClusterID || teamID != clusterTeamID || clusterOrgID != owner.OrganizationID ||
 			!expiresAt.After(now) || !required[permission+"/"+clusterID] {
-			return plan.ErrConflict
+			return fmt.Errorf("%w: LocalPermission grant %q no longer matches principal, revision, cluster, permission, scope, or expiry", plan.ErrConflict, id)
 		}
 		succeeded, auditErr := criticalOutcomeSucceededAtRevision(ctx, tx, owner.OrganizationID, auditEventID, revision)
 		if auditErr != nil {
 			return plan.ErrUnavailable
 		}
 		if !succeeded {
-			return plan.ErrConflict
+			return fmt.Errorf("%w: LocalPermission grant %q Critical Audit outcome is not successful", plan.ErrConflict, id)
 		}
 	}
 	return nil
@@ -1559,10 +1559,10 @@ func bindPlanToProcessing(p plan.Plan, processing trigger.ProcessingContext, pro
 // principal revision against the authoritative identity row locked by that check.
 func (r *PlanRepository) validateAutonomousProvenanceTx(ctx context.Context, tx pgx.Tx, p plan.Plan, processing trigger.ProcessingContext, processor plan.PrincipalProvenance, replay bool) error {
 	if err := bindPlanToProcessing(p, processing, processor, replay); err != nil {
-		return err
+		return fmt.Errorf("bind committed Plan to Trigger processing context: %w", err)
 	}
 	if err := r.s.TriggerBackend().ValidateProcessingContextTx(ctx, tx, processing); err != nil {
-		return processingError(err)
+		return fmt.Errorf("validate live Trigger processing context: %w", processingError(err))
 	}
 	receipt := processing.Receipt()
 	var revision int64
@@ -1575,7 +1575,7 @@ func (r *PlanRepository) validateAutonomousProvenanceTx(ctx context.Context, tx 
 		return plan.ErrUnavailable
 	}
 	if revision <= 0 || uint64(revision) != p.Payload.Autonomous.SourcePrincipal.Revision {
-		return plan.ErrConflict
+		return fmt.Errorf("%w: Source principal revision changed (stored=%d plan=%d)", plan.ErrConflict, revision, p.Payload.Autonomous.SourcePrincipal.Revision)
 	}
 
 	// Processor identity and its exact Grant/Delegation proof are revalidated together by the
@@ -1619,14 +1619,14 @@ func validateAutonomousProcessingAuthorizationTx(ctx context.Context, tx pgx.Tx,
 	if processorRevision <= 0 || uint64(processorRevision) != proof.PrincipalRevision ||
 		processorState != string(identity.IdentityActive) || processorOwnerKind != string(identity.OwnerOrganization) ||
 		processorOwnerTeam != "" || !identity.ValidID(processorAuditID) {
-		return plan.ErrConflict
+		return fmt.Errorf("%w: processor identity revision, state, owner, or audit binding changed", plan.ErrConflict)
 	}
 	processorAuditOK, processorAuditErr := criticalOutcomeSucceeded(ctx, tx, processor.OrgID, processorAuditID)
 	if processorAuditErr != nil {
 		return plan.ErrUnavailable
 	}
 	if !processorAuditOK {
-		return plan.ErrConflict
+		return fmt.Errorf("%w: processor identity Critical Audit outcome is not successful", plan.ErrConflict)
 	}
 
 	var snapshotDoc []byte
@@ -1635,7 +1635,7 @@ func validateAutonomousProcessingAuthorizationTx(ctx context.Context, tx pgx.Tx,
 	}
 	var snapshot target.TargetSnapshot
 	if !strictJSON(snapshotDoc, &snapshot) || snapshot.Validate() != nil || len(snapshot.Targets) != 1 {
-		return plan.ErrConflict
+		return fmt.Errorf("%w: committed TargetSnapshot is invalid or ambiguous", plan.ErrConflict)
 	}
 	resolved := snapshot.Targets[0].Identity
 	wantTarget := authorization.TargetRef{
@@ -1645,11 +1645,11 @@ func validateAutonomousProcessingAuthorizationTx(ctx context.Context, tx pgx.Tx,
 	if resolved.ClusterID != wantTarget.ClusterID || resolved.Group != wantTarget.Group ||
 		resolved.Version != wantTarget.Version || resolved.Resource != wantTarget.Resource ||
 		resolved.Namespace != wantTarget.Namespace || resolved.Name != wantTarget.Name || resolved.UID != wantTarget.UID {
-		return plan.ErrConflict
+		return fmt.Errorf("%w: processor authorization TargetSnapshot identity differs from committed Target", plan.ErrConflict)
 	}
 	expectedOwner, err := snapshotClusterOwner(snapshot, wantTarget.ClusterID)
 	if err != nil {
-		return plan.ErrConflict
+		return fmt.Errorf("%w: processor authorization TargetSnapshot has no unique cluster owner", plan.ErrConflict)
 	}
 	var clusterOrg string
 	var teamOwner sql.NullString
@@ -1666,7 +1666,7 @@ func validateAutonomousProcessingAuthorizationTx(ctx context.Context, tx pgx.Tx,
 		currentOwner.Kind, currentOwner.TeamID = target.OwnerTeam, teamID
 	}
 	if currentOwner.Validate() != nil || currentOwner != expectedOwner || clusterOrg != p.Owner.OrganizationID {
-		return plan.ErrConflict
+		return fmt.Errorf("%w: processor authorization Cluster owner differs from TargetSnapshot", plan.ErrConflict)
 	}
 	var now time.Time
 	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
@@ -1690,19 +1690,19 @@ func validateAutonomousProcessingAuthorizationTx(ctx context.Context, tx pgx.Tx,
 			!containsAuthorizationAction(grant.Actions, proof.OperationID, proof.ActionID) ||
 			!planTargetScopeCovers(grant.Targets, processor.OrgID, teamID, wantTarget) ||
 			!planAuthorizationConstraintsAllow(grant.Constraints, environment, false, now) {
-			return plan.ErrConflict
+			return fmt.Errorf("%w: processor authorization Grant %q no longer covers the exact Action and Target", plan.ErrConflict, ref.ID)
 		}
 		succeeded, auditErr := criticalOutcomeSucceeded(ctx, tx, processor.OrgID, grant.LastAuditEventID)
 		if auditErr != nil {
 			return plan.ErrUnavailable
 		}
 		if !succeeded {
-			return plan.ErrConflict
+			return fmt.Errorf("%w: processor authorization Grant Critical Audit outcome is not successful", plan.ErrConflict)
 		}
 	}
 	if teamID == "" {
 		if proof.Delegation != nil {
-			return plan.ErrConflict
+			return fmt.Errorf("%w: Organization-owned Cluster unexpectedly has Team Delegation provenance", plan.ErrConflict)
 		}
 		return nil
 	}
@@ -1727,14 +1727,14 @@ func validateAutonomousProcessingAuthorizationTx(ctx context.Context, tx pgx.Tx,
 		!containsAuthorizationAction(delegation.Actions, proof.OperationID, proof.ActionID) ||
 		!planTargetScopeCovers(delegation.Targets, processor.OrgID, teamID, wantTarget) ||
 		!planAuthorizationConstraintsAllow(delegation.Constraints, environment, false, now) {
-		return plan.ErrConflict
+		return fmt.Errorf("%w: processor authorization Delegation no longer covers the exact Action and Target", plan.ErrConflict)
 	}
 	succeeded, auditErr := criticalOutcomeSucceeded(ctx, tx, processor.OrgID, delegation.LastAuditEventID)
 	if auditErr != nil {
 		return plan.ErrUnavailable
 	}
 	if !succeeded {
-		return plan.ErrConflict
+		return fmt.Errorf("%w: processor authorization Delegation Critical Audit outcome is not successful", plan.ErrConflict)
 	}
 	return nil
 }
