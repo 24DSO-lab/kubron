@@ -128,6 +128,11 @@ func (a *App) startRunRuntime(testOptions ...desktopRunRuntimeTestOptions) {
 			slog.Warn("run engine: Desktop Scale allowlist unavailable; execution remains fail-closed", "error", err)
 		}
 	}
+	// Tests may supply a fully instrumented Registry/Preflight. Use that same
+	// trusted Registry when composing Autonomous Evidence, not only at Engine startup.
+	if len(testOptions) == 1 && testOptions[0].registry != nil {
+		desktopRegistry = testOptions[0].registry
+	}
 	deps := DesktopRunRuntimeDeps{
 		productionRegistry: desktopRegistry,
 		Graph:              graph, TriggerStore: graph.Triggers, CurrentUser: a.auth.Current, UserStore: a.auth,
