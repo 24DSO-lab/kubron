@@ -454,7 +454,7 @@ func TestDesktopAutonomousCrashAfterDurableRunCreationReopensReceiptStoreWithout
 	d3EnableAutonomousScalePolicy(t, f)
 	recorder := &d3RecordingAudit{CriticalRecorder: f.app.criticalAudit}
 	server, client, dynamicClient, state := newD3KubeAPI(t, recorder.actionConfirmed.Load)
-	manager, _, _ := d3ManagerAndRegistryForClient(t, f, client, dynamicClient, recorder.actionConfirmed.Load)
+	manager, _, adapter := d3ManagerAndRegistryForClient(t, f, client, dynamicClient, recorder.actionConfirmed.Load)
 	defer server.Close()
 	privateKey, ingress, source, _, _, _ := d3PrepareAutonomousTrigger(t, f, server.URL)
 	if _, err := ingress.Accept(context.Background(), d3SignedTriggerEnvelope(t, source, privateKey)); err != nil {
