@@ -53,7 +53,7 @@ const (
 // ProcessorFailure preserves an internal cause for errors.Is while exposing only a safe stage and reason.
 // The Worker deliberately does not render Cause, because adapter and credential errors can be sensitive.
 type ProcessorFailure struct {
-	Stage  ProcessorStage
+	Stage     ProcessorStage
 	Reason    ProcessorFailureReason
 	CauseType string
 	Cause     error
