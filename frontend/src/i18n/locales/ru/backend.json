@@ -1585,8 +1585,7 @@
   "processingGrantRevalidationFailed": "{p0}: повторная проверка processing Grant не пройдена: {p1}",
   "malformedProcessingAuthorizationProvenance": "{p0}: некорректное происхождение авторизации обработки",
   "processingGrantEvaluatorDenied": "{p0}: оценщик Processing Grant отклонил решение ({p1})",
-  "processingGrantDecisionDiffersFromProvenance": "{p0}: решение Processing Grant отличается от зафиксированного происхождения (grants={p1}, revisions={p2}, expected={p3})"
-,
+  "processingGrantDecisionDiffersFromProvenance": "{p0}: решение Processing Grant отличается от зафиксированного происхождения (grants={p1}, revisions={p2}, expected={p3})",
   "localPermissionDuplicateRevision": "{p0}: повторная ревизия LocalPermission {p1}",
   "localPermissionRevisionCountMismatch": "{p0}: число ревизий LocalPermission ({p1}) не совпадает с числом требуемых разрешений ({p2})",
   "localPermissionPrincipalBindingInvalid": "{p0}: привязка LocalPermission относится не к сервисному principal организации",
@@ -1609,7 +1608,21 @@
   "processorAuthorizationGrantAuditOutcomeNotSuccessful": "{p0}: результат Critical Audit для Grant авторизации процессора не подтверждён как успешный",
   "processorAuthorizationDelegationUnexpectedForOrgCluster": "{p0}: у кластера организации неожиданно присутствует происхождение Team Delegation",
   "processorAuthorizationDelegationNoLongerCoversTarget": "{p0}: Delegation авторизации процессора больше не покрывает точные Action и Target",
-  "processorAuthorizationDelegationAuditOutcomeNotSuccessful": "{p0}: результат Critical Audit для Delegation авторизации процессора не подтверждён как успешный"
-,
-  "multipleTechnicalExecutionIdentityBindings": "{p0}: несколько привязок технической identity для выполнения"
+  "processorAuthorizationDelegationAuditOutcomeNotSuccessful": "{p0}: результат Critical Audit для Delegation авторизации процессора не подтверждён как успешный",
+  "multipleTechnicalExecutionIdentityBindings": "{p0}: несколько привязок технической identity для выполнения",
+  "planCommitRequestRevisionVectorMismatch": "{p0}: вектор ревизий запроса не совпадает",
+  "planCommitIdempotencyRequestDigestMismatch": "{p0}: дайджест идемпотентного запроса не совпадает",
+  "autonomousProvenanceReplayValidation": "проверка provenance при повторе Autonomous: {p0}",
+  "planCommitOrganizationRevisionFenceChanged": "{p0}: изменилась ревизия ограждения организации",
+  "autonomousProvenanceValidation": "проверка provenance Autonomous: {p0}",
+  "planCommitRevisionVectorValidation": "проверка вектора ревизий Plan: {p0}",
+  "planCommitTargetSnapshotValidation": "проверка Target Snapshot Plan: {p0}",
+  "planCommitCriticalAuditOutcomeAlreadyExists": "{p0}: результат Critical Audit уже существует до фиксации Plan",
+  "planCommitCommittedPlanUniquenessConflict": "{p0}: конфликт уникальности зафиксированного Plan",
+  "autonomousPlanFreshTargetBindingMismatch": "{p0}: актуальная привязка Target не совпадает",
+  "autonomousPlanProcessingAuthorizationProvenanceMismatch": "{p0}: provenance авторизации обработки не совпадает",
+  "autonomousPlanIncompleteProcessingDelegationProvenance": "{p0}: неполная provenance делегирования обработки",
+  "autonomousPlanNotBoundToProcessingReceipt": "{p0}: зафиксированный Plan не связан с квитанцией обработки",
+  "autonomousPlanReplayNotBoundToProcessingReceipt": "{p0}: повтор Plan по idempotency не связан с квитанцией обработки",
+  "autonomousPlanReplayReceiptMismatch": "{p0}: квитанция повтора Autonomous Plan не совпадает"
 }

@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/authorization"
@@ -181,7 +182,7 @@ func (s *AutonomousService) CreateAutonomousPlan(ctx context.Context, c Autonomo
 	}
 	binding, err := c.Processing.TargetBinding()
 	if err != nil || exactTarget.Validate() != nil || exactTarget.SnapshotRef != binding.SnapshotRef {
-		return Plan{}, ErrConflict
+		return Plan{}, fmt.Errorf("%w: fresh target binding mismatch", ErrConflict)
 	}
 	facts, err := s.facts.ResolveAutonomousPlanFacts(ctx, AutonomousFactsRequest{
 		Owner: owner, Processing: c.Processing, Processor: c.Processor, Target: exactTarget,
@@ -212,7 +213,7 @@ func (s *AutonomousService) CreateAutonomousPlan(ctx context.Context, c Autonomo
 	}
 	if facts.Autonomous == nil || processingDecision.PrincipalRevision != c.Processor.Revision ||
 		len(processingDecision.GrantIDs) == 0 || len(processingDecision.GrantIDs) != len(processingDecision.GrantRevisions) {
-		return Plan{}, ErrConflict
+		return Plan{}, fmt.Errorf("%w: processing authorization provenance mismatch", ErrConflict)
 	}
 	// Preserve the exact existing Grant/Delegation revisions used by the Evaluator. PostgreSQL
 	// rechecks these records, their expiry and Critical Audit inside the Plan commit transaction.
@@ -228,7 +229,7 @@ func (s *AutonomousService) CreateAutonomousPlan(ctx context.Context, c Autonomo
 	}
 	if processingDecision.DelegationID != "" || processingDecision.DelegationRevision != 0 {
 		if processingDecision.DelegationID == "" || processingDecision.DelegationRevision == 0 {
-			return Plan{}, ErrConflict
+			return Plan{}, fmt.Errorf("%w: incomplete processing delegation provenance", ErrConflict)
 		}
 		processingAuthorization.Delegation = &AuthorizationRevision{
 			ID: processingDecision.DelegationID, Revision: processingDecision.DelegationRevision,
@@ -287,7 +288,7 @@ func (s *AutonomousService) CreateAutonomousPlan(ctx context.Context, c Autonomo
 	// commitDraft answers a concurrent earlier commit of the same key without consulting the
 	// repository; whatever it returns must still be bound to this context.
 	if !boundToReceipt(p, c) {
-		return Plan{}, ErrConflict
+		return Plan{}, fmt.Errorf("%w: committed Plan is not bound to the processing receipt", ErrConflict)
 	}
 	return p, nil
 }
@@ -298,7 +299,7 @@ func (s *AutonomousService) CreateAutonomousPlan(ctx context.Context, c Autonomo
 // the ones of the original commit, so a changed request can never match.
 func (s *AutonomousService) replay(ctx context.Context, prior CommitReceipt, commitKey string, c AutonomousPlanCommand) (Plan, error) {
 	if !boundToReceipt(prior.Plan, c) {
-		return Plan{}, ErrConflict
+		return Plan{}, fmt.Errorf("%w: idempotent Plan replay is not bound to the processing receipt", ErrConflict)
 	}
 	receipt, err := s.auto.CommitAutonomousPlan(ctx, AutonomousCommitRequest{
 		CommitRequest: CommitRequest{Owner: c.Owner, IdempotencyKey: commitKey, RequestDigest: prior.RequestDigest,
@@ -308,7 +309,7 @@ func (s *AutonomousService) replay(ctx context.Context, prior CommitReceipt, com
 		return Plan{}, normalize(err)
 	}
 	if !receipt.Replayed || receipt.Plan.ID != prior.Plan.ID || receipt.Plan.Digest != prior.Plan.Digest || !boundToReceipt(receipt.Plan, c) {
-		return Plan{}, ErrConflict
+		return Plan{}, fmt.Errorf("%w: autonomous Plan replay receipt mismatch", ErrConflict)
 	}
 	if err := s.base.confirmAudit(ctx, receipt.AuditEventID, receipt.Plan); err != nil {
 		return Plan{}, err

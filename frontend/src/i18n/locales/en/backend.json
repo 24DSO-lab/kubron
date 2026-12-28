@@ -1585,8 +1585,7 @@
   "processingGrantRevalidationFailed": "{p0}: processing Grant revalidation failed: {p1}",
   "malformedProcessingAuthorizationProvenance": "{p0}: malformed processing authorization provenance",
   "processingGrantEvaluatorDenied": "{p0}: Processing Grant evaluator denied ({p1})",
-  "processingGrantDecisionDiffersFromProvenance": "{p0}: Processing Grant decision differs from committed provenance (grants={p1} revisions={p2} expected={p3})"
-,
+  "processingGrantDecisionDiffersFromProvenance": "{p0}: Processing Grant decision differs from committed provenance (grants={p1} revisions={p2} expected={p3})",
   "localPermissionDuplicateRevision": "{p0}: duplicate LocalPermission revision {p1}",
   "localPermissionRevisionCountMismatch": "{p0}: LocalPermission revision count {p1} does not match required permission count {p2}",
   "localPermissionPrincipalBindingInvalid": "{p0}: LocalPermission execution principal binding is not an Organization ServicePrincipal",
@@ -1609,7 +1608,21 @@
   "processorAuthorizationGrantAuditOutcomeNotSuccessful": "{p0}: processor authorization Grant Critical Audit outcome is not successful",
   "processorAuthorizationDelegationUnexpectedForOrgCluster": "{p0}: Organization-owned Cluster unexpectedly has Team Delegation provenance",
   "processorAuthorizationDelegationNoLongerCoversTarget": "{p0}: processor authorization Delegation no longer covers the exact Action and Target",
-  "processorAuthorizationDelegationAuditOutcomeNotSuccessful": "{p0}: processor authorization Delegation Critical Audit outcome is not successful"
-,
-  "multipleTechnicalExecutionIdentityBindings": "{p0}: multiple technical execution identity bindings"
+  "processorAuthorizationDelegationAuditOutcomeNotSuccessful": "{p0}: processor authorization Delegation Critical Audit outcome is not successful",
+  "multipleTechnicalExecutionIdentityBindings": "{p0}: multiple technical execution identity bindings",
+  "planCommitRequestRevisionVectorMismatch": "{p0}: request revision vector mismatch",
+  "planCommitIdempotencyRequestDigestMismatch": "{p0}: idempotency request digest mismatch",
+  "autonomousProvenanceReplayValidation": "autonomous provenance replay validation: {p0}",
+  "planCommitOrganizationRevisionFenceChanged": "{p0}: organization revision fence changed",
+  "autonomousProvenanceValidation": "autonomous provenance validation: {p0}",
+  "planCommitRevisionVectorValidation": "Plan revision vector validation: {p0}",
+  "planCommitTargetSnapshotValidation": "Plan target snapshot validation: {p0}",
+  "planCommitCriticalAuditOutcomeAlreadyExists": "{p0}: Critical Audit outcome already exists before Plan commit",
+  "planCommitCommittedPlanUniquenessConflict": "{p0}: committed Plan uniqueness conflict",
+  "autonomousPlanFreshTargetBindingMismatch": "{p0}: fresh target binding mismatch",
+  "autonomousPlanProcessingAuthorizationProvenanceMismatch": "{p0}: processing authorization provenance mismatch",
+  "autonomousPlanIncompleteProcessingDelegationProvenance": "{p0}: incomplete processing delegation provenance",
+  "autonomousPlanNotBoundToProcessingReceipt": "{p0}: committed Plan is not bound to the processing receipt",
+  "autonomousPlanReplayNotBoundToProcessingReceipt": "{p0}: idempotent Plan replay is not bound to the processing receipt",
+  "autonomousPlanReplayReceiptMismatch": "{p0}: autonomous Plan replay receipt mismatch"
 }
