@@ -163,8 +163,13 @@ func desktopAttemptReservationKeys(p plan.Plan, runID, stepID, attemptID string)
 	if target.Validate() != nil {
 		return nil, guardrails.ErrInvalid
 	}
+	targetDigest, err := target.Digest()
+	if err != nil {
+		return nil, guardrails.ErrInvalid
+	}
 	base := guardrails.ReservationKey{OrganizationID: owner.OrganizationID, Owner: owner, RunOwner: owner,
-		PlanID: p.ID, PlanDigest: p.Digest, RunID: runID, StepID: stepID, AttemptID: attemptID}
+		PlanID: p.ID, PlanDigest: p.Digest, RunID: runID, StepID: stepID, AttemptID: attemptID,
+		Action: action, TargetDigest: targetDigest}
 	var keys []guardrails.ReservationKey
 	for _, rule := range effective.BudgetRules {
 		if rule.Dimension != autonomy.BudgetActionAttempts {
