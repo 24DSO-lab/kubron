@@ -160,7 +160,10 @@ func (v desktopAutonomousPlanCommitValidator) ValidateAutonomousPlan(ctx context
 		return fmt.Errorf("%w: committed Plan receipt provenance mismatch", plan.ErrForbidden)
 	}
 	if err := validateDesktopProcessingAuthorization(ctx, v.authorization, req.Processor, owner.OrganizationID,
-		authorization.TargetRef{ClusterID: exact.ClusterID}, autonomous.ProcessingAuthorization); err != nil {
+		authorization.TargetRef{
+			ClusterID: exact.ClusterID, Group: exact.APIGroup, Version: exact.APIVersion,
+			Resource: exact.Resource, Namespace: exact.Namespace, Name: exact.Name, UID: exact.UID,
+		}, autonomous.ProcessingAuthorization); err != nil {
 		return fmt.Errorf("%w: processing Grant revalidation failed: %v", plan.ErrForbidden, err)
 	}
 	return nil
@@ -217,7 +220,10 @@ func (v desktopAutonomousRunCommitValidator) ValidateAutonomousRun(ctx context.C
 		return run.ErrForbidden
 	}
 	if err := validateDesktopProcessingAuthorization(ctx, v.authorization, autonomous.ProcessorPrincipal, owner.OrganizationID,
-		authorization.TargetRef{ClusterID: exact.ClusterID}, autonomous.ProcessingAuthorization); err != nil {
+		authorization.TargetRef{
+			ClusterID: exact.ClusterID, Group: exact.APIGroup, Version: exact.APIVersion,
+			Resource: exact.Resource, Namespace: exact.Namespace, Name: exact.Name, UID: exact.UID,
+		}, autonomous.ProcessingAuthorization); err != nil {
 		return run.ErrForbidden
 	}
 	return nil
