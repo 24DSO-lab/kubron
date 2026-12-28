@@ -591,9 +591,6 @@ func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 	if err != nil || persistedPlan.ID != committed.ID || persistedPlan.Digest != committed.Digest {
 		t.Fatalf("Autonomous Plan was not durably persisted: %+v %v", persistedPlan, err)
 	}
-	if _, err := d3AppendPlanApproval(a, committed); err != nil {
-		t.Fatalf("append explicit reviewer approval through Desktop Plan service: %v", err)
-	}
 	if err := f.pa.graph.Runs.SetAutonomousRunValidator(desktopAutonomousRunCommitValidator{
 		verifier: processorVerifier, targets: resolve, authorization: evaluator,
 		ingress: ingress, receipts: f.pa.graph.Triggers, revalidator: desktopTestScheduledRevalidator{},
@@ -643,8 +640,7 @@ func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	approvalProcessor := &d3ApprovalProcessor{inner: productionProcessor, app: a, commits: f.pa.graph.Plans}
-	crashingProcessor := &desktopCrashAfterProductionHandoff{inner: approvalProcessor, first: true}
+	crashingProcessor := &desktopCrashAfterProductionHandoff{inner: productionProcessor, first: true}
 	crashWorker := trigger.Worker{Ingress: ingress, Pending: f.pa.graph.Triggers, Processor: crashingProcessor,
 		WorkerID: "desktop-crash-first", Lease: 100 * time.Millisecond, BatchSize: 10}
 	if _, err := crashWorker.Tick(context.Background()); !errors.Is(err, trigger.ErrUnavailable) {
@@ -758,8 +754,7 @@ func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	approvalProcessor = &d3ApprovalProcessor{inner: productionProcessor, app: a, commits: f.pa.graph.Plans}
-	recoveryProcessor := &desktopCaptureHandoffError{inner: approvalProcessor}
+	recoveryProcessor := &desktopCaptureHandoffError{inner: productionProcessor}
 	recoveryWorker := trigger.Worker{Ingress: ingress, Pending: f.pa.graph.Triggers, Processor: recoveryProcessor,
 		WorkerID: "desktop-crash-recovery", Lease: 30 * time.Second, BatchSize: 10}
 	if processed, err := recoveryWorker.Tick(context.Background()); err != nil || processed != 1 {
@@ -804,9 +799,6 @@ func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("second real Plan Draft → Commit: %v", err)
-	}
-	if _, err := d3AppendPlanApproval(a, secondPlan); err != nil {
-		t.Fatalf("approve second Plan before testing Run commit revocation: %v", err)
 	}
 	secondDigest, err := trigger.ReceiptDigest(secondReceipt)
 	if err != nil {
@@ -953,9 +945,6 @@ func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("Plan before Run Grant expiry: %v", err)
-	}
-	if _, err := d3AppendPlanApproval(a, expiryPlan); err != nil {
-		t.Fatalf("approve Plan before testing Run Grant expiry: %v", err)
 	}
 	expiryDigest, err := trigger.ReceiptDigest(expiryReceipt)
 	if err != nil {
