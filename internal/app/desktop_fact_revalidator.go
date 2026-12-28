@@ -376,8 +376,14 @@ func (r *DesktopFactRevalidator) validateAutonomyPolicy(ctx context.Context, f s
 	if err != nil {
 		return stale("autonomy policy unavailable")
 	}
-	if head.ID != f.PolicyID || head.Revision != f.Revision || head.Lifecycle != autonomy.Active {
-		return stale("autonomy policy changed or inactive")
+	if head.ID != f.PolicyID {
+		return stale("autonomy policy identity mismatch: expected %q, got %q", f.PolicyID, head.ID)
+	}
+	if head.Revision != f.Revision {
+		return stale("autonomy policy revision mismatch: expected %d, current %d", f.Revision, head.Revision)
+	}
+	if head.Lifecycle != autonomy.Active {
+		return stale("autonomy policy lifecycle is %q, expected %q", head.Lifecycle, autonomy.Active)
 	}
 	return nil
 }
