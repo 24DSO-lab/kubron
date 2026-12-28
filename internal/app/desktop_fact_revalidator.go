@@ -546,6 +546,7 @@ func expectedDesktopRevisions(p plan.Plan, catalogVersion string, scheduled bool
 	userID, rbac := "", ""
 	clusters := map[string]struct{}{}
 	technical := false
+	autonomous := p.Payload.Provenance.TriggerKind == plan.TriggerKindAutonomous
 	for _, ident := range p.Payload.Identities {
 		if ident.Validate() != nil {
 			return nil, "", "", stale("invalid identity binding on Desktop")
@@ -563,7 +564,7 @@ func expectedDesktopRevisions(p plan.Plan, catalogVersion string, scheduled bool
 				return nil, "", "", stale("mixed or multiple local-user identities")
 			}
 			userID = ident.LocalUserID
-			if err := add("credential", ident.ClusterID, ident.CredentialVersion); err != nil {
+			if err := add("credential-user", ident.ClusterID, ident.CredentialVersion); err != nil {
 				return nil, "", "", err
 			}
 		case "", plan.IdentityBindingTechnical:
@@ -571,20 +572,34 @@ func expectedDesktopRevisions(p plan.Plan, catalogVersion string, scheduled bool
 				return nil, "", "", stale("mixed local-user and technical identities")
 			}
 			technical = true
-			if err := add("technical-principal", ident.PrincipalRef, ident.PrincipalRevision); err != nil {
-				return nil, "", "", err
-			}
-			if err := add("technical-binding", ident.CredentialBindingRef, ident.CredentialBindingRevision); err != nil {
-				return nil, "", "", err
-			}
-			if err := add("technical-credential", ident.ClusterID, ident.CredentialVersion); err != nil {
-				return nil, "", "", err
+			if autonomous {
+				// Autonomous facts use the shared Web resolver's canonical identity and
+				// credential domains. The credential revision is keyed by the exact
+				// credential binding, not by the target cluster.
+				if err := add("identity", ident.PrincipalRef, ident.PrincipalRevision); err != nil {
+					return nil, "", "", err
+				}
+				if err := add("credential-binding", ident.CredentialBindingRef, ident.CredentialBindingRevision); err != nil {
+					return nil, "", "", err
+				}
+				if err := add("credential", ident.CredentialBindingRef, ident.CredentialVersion); err != nil {
+					return nil, "", "", err
+				}
+			} else {
+				if err := add("technical-principal", ident.PrincipalRef, ident.PrincipalRevision); err != nil {
+					return nil, "", "", err
+				}
+				if err := add("technical-binding", ident.CredentialBindingRef, ident.CredentialBindingRevision); err != nil {
+					return nil, "", "", err
+				}
+				if err := add("technical-credential", ident.ClusterID, ident.CredentialVersion); err != nil {
+					return nil, "", "", err
+				}
 			}
 		default:
 			return nil, "", "", stale("unsupported identity kind on Desktop")
 		}
 	}
-	autonomous := p.Payload.Provenance.TriggerKind == plan.TriggerKindAutonomous
 	if autonomous {
 		a := p.Payload.Autonomous
 		if a == nil || a.ProcessorPrincipal.Kind != string(identity.PrincipalService) ||
@@ -789,7 +804,7 @@ func (r *DesktopFactRevalidator) validateForExecution(ctx context.Context, owner
 			ferr = r.ValidateFact(ctx, securitygate.CatalogFact{CatalogVersion: item.Ref})
 		case "target-group":
 			ferr = r.ValidateFact(ctx, securitygate.ClusterFact{ClusterID: item.Ref, Revision: item.Value})
-		case "credential":
+		case "credential-user":
 			ferr = r.ValidateFact(ctx, securitygate.ClusterCredentialsFact{ClusterID: item.Ref, LocalUserID: userID, CredentialVersion: item.Value})
 		case "local-user":
 			ferr = r.ValidateFact(ctx, securitygate.LocalUserFact{UserID: item.Ref})
@@ -801,7 +816,9 @@ func (r *DesktopFactRevalidator) validateForExecution(ctx context.Context, owner
 			ferr = r.ValidateFact(ctx, securitygate.AutonomyProfileFact{ProfileID: item.Ref, Revision: item.Value})
 		case "autonomy-binding":
 			ferr = r.ValidateFact(ctx, securitygate.AutonomyBindingFact{BindingID: item.Ref, Revision: item.Value})
-		case "technical-principal", "technical-binding", "technical-credential", "grant", "authorization-grant", "delegation", "authorization-delegation":
+		case "identity", "credential-binding", "credential",
+			"technical-principal", "technical-binding", "technical-credential",
+			"grant", "authorization-grant", "delegation", "authorization-delegation":
 			// Re-resolved by the shared D1 Plan-bound reviewer after this complete vector check.
 		case "processor-principal":
 			ferr = r.validateAutonomousProcessor(ctx, p, item.Ref, item.Value)
