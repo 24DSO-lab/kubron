@@ -21,6 +21,36 @@ import (
 	"github.com/24DSO-lab/kubron/internal/store/fileprocesslock"
 )
 
+type testAutonomousRunValidator struct{ name string }
+
+func (testAutonomousRunValidator) ValidateAutonomousRun(context.Context, run.CreateRunRequest) error {
+	return nil
+}
+
+func TestAutonomousRunValidatorCompositionIsIdempotentAndPreservesFirst(t *testing.T) {
+	root := t.TempDir()
+	coord, err := revisioncoord.OpenFile(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(filepath.Join(root, "runs"), coord, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	first := testAutonomousRunValidator{name: "first"}
+	second := testAutonomousRunValidator{name: "second"}
+	if err := s.SetAutonomousRunValidator(first); err != nil {
+		t.Fatalf("install first trusted validator: %v", err)
+	}
+	if err := s.SetAutonomousRunValidator(second); err != nil {
+		t.Fatalf("repeat production composition: %v", err)
+	}
+	if got, ok := s.autonomousRunValidator.(testAutonomousRunValidator); !ok || got != first {
+		t.Fatalf("recomposition replaced the original trusted validator: got=%+v", s.autonomousRunValidator)
+	}
+}
+
 func TestOpenRecoversAndRejectsCorruptState(t *testing.T) {
 	root := t.TempDir()
 	coord, err := revisioncoord.OpenFile(root)
