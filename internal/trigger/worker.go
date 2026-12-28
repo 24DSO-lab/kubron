@@ -62,11 +62,16 @@ func (e *ProcessorFailure) Error() string {
 	if e == nil {
 		return "trigger: receipt processor failed"
 	}
+	stage := "trigger: receipt processor failed"
 	switch e.Stage {
 	case ProcessorStageVerifyProcessing, ProcessorStageCreatePlan, ProcessorStageCreateRun:
-		return "trigger: receipt processor failed at " + string(e.Stage)
+		stage += " at " + string(e.Stage)
+	}
+	switch e.Reason {
+	case ProcessorFailureConflict, ProcessorFailureUnavailable, ProcessorFailureForbidden, ProcessorFailureInvalid:
+		return stage + " (" + string(e.Reason) + ")"
 	default:
-		return "trigger: receipt processor failed"
+		return stage + " (" + string(ProcessorFailureUnknown) + ")"
 	}
 }
 
