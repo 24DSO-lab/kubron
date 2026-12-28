@@ -297,7 +297,7 @@ func (s *Service) commitDraft(ctx context.Context, actor ActorRef, owner OwnerSc
 		// never retry CommitPlan blindly and never return a success-shaped Plan.
 		committed, reconcileErr := s.commits.GetCommitByIdempotency(context.WithoutCancel(ctx), owner, idempotencyKey)
 		if reconcileErr != nil {
-			return Plan{}, fmt.Errorf("%w: Plan commit receipt is invalid", audit.ErrOutcomeUnknown)
+			return Plan{}, fmt.Errorf("%w: Plan commit receipt reconciliation failed", audit.ErrOutcomeUnknown)
 		}
 		if committed.RequestDigest != requestDigest {
 			return Plan{}, ErrConflict
@@ -750,7 +750,7 @@ func normalize(err error) error {
 	case err == nil:
 		return nil
 	case errors.Is(err, audit.ErrOutcomeUnknown):
-		return fmt.Errorf("%w: committed Plan audit confirmation failed", audit.ErrOutcomeUnknown)
+		return audit.ErrOutcomeUnknown
 	case errors.Is(err, ErrInvalid), errors.Is(err, ErrNotFound), errors.Is(err, ErrConflict), errors.Is(err, ErrForbidden), errors.Is(err, ErrUnavailable), errors.Is(err, ErrApproval):
 		return err
 	default:
