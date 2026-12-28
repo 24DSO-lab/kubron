@@ -163,6 +163,12 @@ func (a *App) RevokeDesktopTriggerProcessorPrincipal(principalID string, expecte
 	if err != nil {
 		return TechnicalIdentityView{}, err
 	}
+	if principalID == a.triggerProcessorActiveID {
+		a.stopDesktopTriggerRuntime()
+		a.triggerLifecycleLock().Lock()
+		a.triggerProcessorReason = "processor_identity_invalid"
+		a.triggerLifecycleLock().Unlock()
+	}
 	return technicalIdentityView(revoked), nil
 }
 
@@ -201,6 +207,17 @@ func (a *App) CreateDesktopTriggerProcessingGrant(principalID, clusterID string,
 		ExpiresAt: expiry, MutationID: mutationID})
 	if err != nil {
 		return AuthorizationGrantView{}, err
+	}
+	if grant.Principal.ID == a.triggerProcessorActiveID {
+		for _, action := range grant.Actions {
+			if action.OperationID == authorization.ProcessingOperationID && action.ActionID == authorization.ProcessingActionID {
+				a.stopDesktopTriggerRuntime()
+				a.triggerLifecycleLock().Lock()
+				a.triggerProcessorReason = "processing_grant_unavailable"
+				a.triggerLifecycleLock().Unlock()
+				break
+			}
+		}
 	}
 	return authorizationGrantView(grant), nil
 }
@@ -340,6 +357,15 @@ func (a *App) GetDesktopAutonomousProvisioning() (DesktopAutonomousProvisioningV
 	}
 	out.WorkerReason = a.triggerProcessorReason
 	lifecycleMu.Unlock()
+	if out.ActiveProcessorPrincipalID != "" {
+		if recorder, ok := a.criticalAudit.(authorization.OutcomeReader); ok {
+			if graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store }); ok && graphStore.Phase3Graph() != nil {
+				if verifyDesktopTriggerProcessorProcessingGrant(ctx, graphStore.Phase3Graph().Authorization, recorder, out.ActiveProcessorPrincipalID, time.Now()) != nil {
+					out.WorkerReason = "processing_grant_unavailable"
+				}
+			}
+		}
+	}
 	if out.WorkerReason == "" && !out.WorkerRunning {
 		switch {
 		case out.ActiveProcessorPrincipalID == "":

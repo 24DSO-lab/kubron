@@ -60,6 +60,9 @@ func (a *App) composeDesktopTriggerWorker(graph *phase3file.Store, recorder audi
 	if err := verifyDesktopTriggerProcessorPrincipal(context.Background(), ids, outcomes, processorID); err != nil {
 		return nil, err
 	}
+	if err := verifyDesktopTriggerProcessorProcessingGrant(context.Background(), graph.Authorization, outcomes, processorID, time.Now()); err != nil {
+		return nil, err
+	}
 	principals := map[string]string{target.LocalOrgID: processorID}
 	verifier, err := phase6handoff.NewProcessingVerifier(graph.Triggers, graph.Triggers, ids, outcomes, principals)
 	if err != nil {
@@ -410,4 +413,40 @@ func desktopTriggerWorkerReason(err error) string {
 	default:
 		return "worker_composition_invalid"
 	}
+}
+
+func verifyDesktopTriggerProcessorProcessingGrant(ctx context.Context, grants interface {
+	ListGrants(context.Context, identity.PrincipalRef) ([]authorization.Grant, error)
+}, outcomes authorization.OutcomeReader, principalID string, now time.Time) error {
+	ref := identity.PrincipalRef{Kind: identity.PrincipalService, ID: principalID, OrgID: target.LocalOrgID}
+	if ctx == nil || ctx.Err() != nil || grants == nil || outcomes == nil || ref.Validate() != nil {
+		return trigger.ErrUnavailable
+	}
+	items, err := grants.ListGrants(ctx, ref)
+	if err != nil {
+		return trigger.ErrUnavailable
+	}
+	for _, item := range items {
+		if item.Validate() != nil || item.Principal != ref || item.State != authorization.GrantActive ||
+			!item.ExpiresAt.After(now) || item.Targets.OrgID != target.LocalOrgID || len(item.Targets.ClusterIDs) == 0 ||
+			!identity.ValidID(item.LastAuditEventID) {
+			continue
+		}
+		processing := false
+		for _, action := range item.Actions {
+			if action.OperationID == authorization.ProcessingOperationID && action.ActionID == authorization.ProcessingActionID {
+				processing = true
+				break
+			}
+		}
+		if !processing {
+			continue
+		}
+		outcome, err := outcomes.GetOutcome(ctx, target.LocalOrgID, item.LastAuditEventID)
+		if err == nil && outcome.Validate() == nil && outcome.EventID == item.LastAuditEventID &&
+			outcome.Result == audit.CriticalSucceeded && outcome.ResourceRevision == item.Revision {
+			return nil
+		}
+	}
+	return trigger.ErrUnauthenticated
 }
