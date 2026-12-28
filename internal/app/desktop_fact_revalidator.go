@@ -563,7 +563,7 @@ func expectedDesktopRevisions(p plan.Plan, catalogVersion string, scheduled bool
 				return nil, "", "", stale("mixed or multiple local-user identities")
 			}
 			userID = ident.LocalUserID
-			if err := add("credential-user", ident.ClusterID, ident.CredentialVersion); err != nil {
+			if err := add("credential", ident.ClusterID, ident.CredentialVersion); err != nil {
 				return nil, "", "", err
 			}
 		case "", plan.IdentityBindingTechnical:
@@ -789,7 +789,7 @@ func (r *DesktopFactRevalidator) validateForExecution(ctx context.Context, owner
 			ferr = r.ValidateFact(ctx, securitygate.CatalogFact{CatalogVersion: item.Ref})
 		case "target-group":
 			ferr = r.ValidateFact(ctx, securitygate.ClusterFact{ClusterID: item.Ref, Revision: item.Value})
-		case "credential-user":
+		case "credential":
 			ferr = r.ValidateFact(ctx, securitygate.ClusterCredentialsFact{ClusterID: item.Ref, LocalUserID: userID, CredentialVersion: item.Value})
 		case "local-user":
 			ferr = r.ValidateFact(ctx, securitygate.LocalUserFact{UserID: item.Ref})
