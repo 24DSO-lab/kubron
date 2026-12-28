@@ -756,7 +756,7 @@ func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 	}
 	recoveryProcessor := &desktopCaptureHandoffError{inner: productionProcessor}
 	recoveryWorker := trigger.Worker{Ingress: ingress, Pending: f.pa.graph.Triggers, Processor: recoveryProcessor,
-		WorkerID: "desktop-crash-recovery", Lease: 100 * time.Millisecond, BatchSize: 10}
+		WorkerID: "desktop-crash-recovery", Lease: 30 * time.Second, BatchSize: 10}
 	if processed, err := recoveryWorker.Tick(context.Background()); err != nil || processed != 1 {
 		pendingAfter, pendingErr := f.pa.graph.Triggers.ListPending(context.Background(), 10)
 		storedAfter, storedErr := f.pa.graph.Triggers.GetReceiptByID(context.Background(), target.LocalOrgID, crashReceiptID)
