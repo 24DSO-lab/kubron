@@ -45,6 +45,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 	"github.com/24DSO-lab/kubron/internal/target"
+	"github.com/24DSO-lab/kubron/internal/trigger"
 )
 
 const (
