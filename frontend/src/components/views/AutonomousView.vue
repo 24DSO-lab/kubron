@@ -553,6 +553,7 @@ const selectedOwnerKey = ref('')
 // Invalidate in-flight reads and mutations whenever the selected tenant scope changes.
 const ownerScopeGeneration = ref(0)
 const runDetailGeneration = ref(0)
+const targetRequestGeneration = ref(0)
 const criticalAuditRequestGeneration = ref(0)
 function ownerScopeIsCurrent(generation = ownerScopeGeneration.value, key = selectedOwnerKey.value) {
   return () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value
@@ -642,6 +643,8 @@ async function loadOwners() {
 }
 async function ownerChanged() {
   ownerScopeGeneration.value += 1
+  runDetailGeneration.value += 1
+  targetRequestGeneration.value += 1
   loading.value = false
   busy.value = false
   planBusy.value = false
@@ -1039,7 +1042,9 @@ async function deactivateTargetGroup(group: Record<string, any>) {
 async function previewTargetGroup(group: Record<string, any>) {
   const generation = ownerScopeGeneration.value
   const key = selectedOwnerKey.value
-  const isCurrent = () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value
+  const request = ++targetRequestGeneration.value
+  const isCurrent = () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value &&
+    request === targetRequestGeneration.value
   targetBusy.value = true; error.value = ''; targetReport.value = null
   try {
     const report = await callApp('PreviewAutonomousTargetGroup', group.ID, group.Revision)
@@ -1050,7 +1055,9 @@ async function previewTargetGroup(group: Record<string, any>) {
 async function createTargetSnapshot(group: Record<string, any>) {
   const generation = ownerScopeGeneration.value
   const key = selectedOwnerKey.value
-  const isCurrent = () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value
+  const request = ++targetRequestGeneration.value
+  const isCurrent = () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value &&
+    request === targetRequestGeneration.value
   targetBusy.value = true; error.value = ''; targetSnapshot.value = null
   try {
     const snapshot = await callApp('CreateAutonomousTargetSnapshot', group.ID, group.Revision) as Record<string, any>
@@ -1065,7 +1072,9 @@ async function loadTargetSnapshot() {
   const generation = ownerScopeGeneration.value
   const key = selectedOwnerKey.value
   const snapshotID = snapshotLookupID.value
-  const isCurrent = () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value && snapshotID === snapshotLookupID.value
+  const request = ++targetRequestGeneration.value
+  const isCurrent = () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value &&
+    snapshotID === snapshotLookupID.value && request === targetRequestGeneration.value
   targetBusy.value = true; error.value = ''
   try {
     const snapshot = await callApp('GetAutonomousTargetSnapshot', snapshotID) as Record<string, any>
