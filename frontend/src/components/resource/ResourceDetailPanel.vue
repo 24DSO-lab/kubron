@@ -110,7 +110,7 @@
     </template>
 
     <template #events>
-      <ResourceEventsTable :resource="resource" @open="onOpen" />
+      <ResourceEventsTable :resource="base" @open="onOpen" />
     </template>
   </K8sResourceDetailBase>
 </template>
