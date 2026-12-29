@@ -27,7 +27,6 @@ var allowedMethods = []string{
 	"ListAutonomousRunSteps",
 	"GetAutonomousRunAttempt",
 	"ListWebTriggerSources",
-	"PutWebTriggerSource",
 	"RevokeWebTriggerSource",
 	"GetAutonomyConfiguration",
 	"CreateAutonomyPolicy",
