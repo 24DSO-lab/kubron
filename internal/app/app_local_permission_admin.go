@@ -15,6 +15,14 @@ import (
 // principal-owner administration: access is checked against the current cluster owner.
 type webLocalPermissionAdmin struct{ app *App }
 
+func (w webLocalPermissionAdmin) AuthorizeLocalPermissionOrganizationOwnerScope(ctx context.Context, actor identity.ActorRef, orgID, ownerTeamID string) error {
+	if !identity.ValidID(orgID) || (ownerTeamID != "" && !identity.ValidID(ownerTeamID)) {
+		return authorization.ErrForbidden
+	}
+	return w.authorize(ctx, actor, identity.PrincipalRef{Kind: identity.PrincipalService, OrgID: orgID},
+		"", ownerTeamID, authorization.LocalPermissionRead, identity.ActorRef{}, false)
+}
+
 func (w webLocalPermissionAdmin) AuthorizeLocalPermissionOwnerScope(ctx context.Context, actor identity.ActorRef,
 	principal identity.PrincipalRef, ownerTeamID string) error {
 	return w.authorize(ctx, actor, principal, "", ownerTeamID, authorization.LocalPermissionRead, identity.ActorRef{}, false)
