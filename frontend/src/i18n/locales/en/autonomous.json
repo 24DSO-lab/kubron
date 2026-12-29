@@ -54,7 +54,7 @@
     "unresolvedBindings": "Active bindings without an active Profile",
     "profile": "Profile",
     "noBindings": "No Profile bindings are configured for this owner scope.",
-    "authorizationUnknown": "This view does not evaluate execution authorization. It shows Action Grant metadata and LocalPermissionGrant metadata for Organization-owned clusters only; Team-owned grants outside the selected scope, credential validity, Kubernetes RBAC and live dispatch availability remain unknown. The server revalidates prerequisites before execution.",
+    "authorizationUnknown": "This view does not evaluate execution authorization. It shows Action Grant metadata and LocalPermissionGrant metadata for the selected current cluster-owner scope. Credential validity, Kubernetes RBAC and live dispatch availability remain unknown. The server revalidates prerequisites before execution.",
     "grantExpiryTitle": "Action Grant expiry (metadata only)",
     "grantsUnexpired": "Not expired",
     "grantsExpiring": "Expires within 7 days",
@@ -72,13 +72,13 @@
       "principal-stale": "Principal revision changed"
     },
     "localPermissionTitle": "LocalPermissionGrant expiry (metadata only)",
-    "localPermissionScope": "This read-only diagnostic lists LocalPermissionGrants for Organization-owned ServicePrincipals on Organization-owned clusters. Team-owned cluster grants are not included in this Overview.",
+    "localPermissionScope": "This read-only diagnostic lists Organization ServicePrincipal LocalPermissionGrants for clusters currently owned by the selected Organization or Team. It does not enumerate unrelated ServicePrincipals.",
     "localPermissionUnexpired": "Not expired",
     "localPermissionExpiring": "Expires within 7 days",
     "localPermissionExpired": "Expired",
     "localPermissionRevoked": "Revoked",
     "noLocalPermissionGrants": "No LocalPermissionGrants were returned for Organization-owned clusters.",
-    "localPermissionTeamScopeUnavailable": "LocalPermissionGrants are attached to Organization-owned ServicePrincipals. Team-owned cluster grants are not enumerated in this Overview and remain unknown here."
+    "localPermissionTeamScopeUnavailable": "Team-owned grants are not available in this view."
   },
   "policies": {
     "title": "Policies",
