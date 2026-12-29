@@ -865,21 +865,30 @@ async function loadMoreRuns() {
   if (cursor?.id) await loadRuns(cursor)
 }
 async function loadRunSteps(item: Record<string, any>) {
-  if (!selectedOwner.value) return
+  const owner = selectedOwner.value
+  const generation = ownerScopeGeneration.value
+  const key = owner ? ownerKey(owner) : ''
+  const isCurrent = () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value
+  if (!owner) return
   runBusy.value = true; selectedRun.value = item; attemptDetail.value = null
   try {
-    const page = await callApp('ListAutonomousRunSteps', ownerPayload(selectedOwner.value), item.runId, {}, 100) as { items: Array<Record<string, any>> }
-    selectedSteps.value = page.items
-  } catch (e) { error.value = errorText(e); selectedSteps.value = [] }
-  finally { runBusy.value = false }
+    const page = await callApp('ListAutonomousRunSteps', ownerPayload(owner), item.runId, {}, 100) as { items: Array<Record<string, any>> }
+    if (isCurrent()) selectedSteps.value = page.items
+  } catch (e) { if (isCurrent()) { error.value = errorText(e); selectedSteps.value = [] } }
+  finally { if (isCurrent()) runBusy.value = false }
 }
 async function loadAttempt(step: Record<string, any>) {
-  if (!selectedOwner.value || !step.lastAttemptId) return
+  const owner = selectedOwner.value
+  const generation = ownerScopeGeneration.value
+  const key = owner ? ownerKey(owner) : ''
+  const isCurrent = () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value
+  if (!owner || !step.lastAttemptId) return
   runBusy.value = true
   try {
-    attemptDetail.value = await callApp('GetAutonomousRunAttempt', ownerPayload(selectedOwner.value), step.stepId, step.lastAttemptId)
-  } catch (e) { error.value = errorText(e) }
-  finally { runBusy.value = false }
+    const result = await callApp('GetAutonomousRunAttempt', ownerPayload(owner), step.stepId, step.lastAttemptId)
+    if (isCurrent()) attemptDetail.value = result
+  } catch (e) { if (isCurrent()) error.value = errorText(e) }
+  finally { if (isCurrent()) runBusy.value = false }
 }
 
 async function loadTargetGroups() {
@@ -1212,13 +1221,20 @@ async function deactivateBinding(binding: Record<string, any>) {
   finally { busy.value = false }
 }
 async function loadPlan() {
-  if (!planID.value) return
+  const id = planID.value
+  const generation = ownerScopeGeneration.value
+  const key = selectedOwnerKey.value
+  const isCurrent = () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value && id === planID.value
+  if (!id) return
   planBusy.value = true; error.value = ''; runReceipt.value = null
   try {
-    planData.value = await callApp('GetPlan', planID.value) as unknown as PlanView
-    approvalState.value = await callApp('GetPlanApprovalState', planID.value) as Record<string, any>
-  } catch (e) { planData.value = null; approvalState.value = null; error.value = errorText(e) }
-  finally { planBusy.value = false }
+    const plan = await callApp('GetPlan', id) as unknown as PlanView
+    if (!isCurrent()) return
+    planData.value = plan
+    const approval = await callApp('GetPlanApprovalState', id) as Record<string, any>
+    if (isCurrent()) approvalState.value = approval
+  } catch (e) { if (isCurrent()) { planData.value = null; approvalState.value = null; error.value = errorText(e) } }
+  finally { if (isCurrent()) planBusy.value = false }
 }
 async function recordApproval(decision: 'approve' | 'reject') {
   if (!planData.value || !window.confirm(t(decision === 'approve' ? 'autonomous.plans.confirmApprove' : 'autonomous.plans.confirmReject'))) return
