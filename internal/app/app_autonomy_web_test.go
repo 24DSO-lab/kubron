@@ -59,6 +59,9 @@ func TestAutonomousRunReadersAreUnavailableOutsideWebSessionViews(t *testing.T) 
 	if _, err := a.ListAutonomousRunSteps(localAutonomyOwner, "run-test", AutonomousPageCursor{}, 50); !errors.Is(err, runDomain.ErrUnavailable) {
 		t.Fatalf("Desktop Run steps API = %v, want unavailable", err)
 	}
+	if _, err := a.ListAutonomousCriticalAudit(localAutonomyOwner, 50); !errors.Is(err, runDomain.ErrUnavailable) {
+		t.Fatalf("Desktop Critical Audit API = %v, want unavailable", err)
+	}
 }
 
 func TestWebTriggerAdministrationIsUnavailableOutsideWebSessionViews(t *testing.T) {

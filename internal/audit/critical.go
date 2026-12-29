@@ -149,7 +149,9 @@ type CriticalHistoryReader interface {
 }
 
 const (
+	// CriticalHistoryDefaultLimit is the default number of records returned by a history query.
 	CriticalHistoryDefaultLimit = 100
+	// CriticalHistoryMaxLimit caps work and response size for a history query.
 	CriticalHistoryMaxLimit = 500
 )
 

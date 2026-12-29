@@ -33,6 +33,7 @@ type AutonomousCriticalAuditEntry struct {
 	CompletedAt      *time.Time `json:"completedAt,omitempty"`
 }
 
+// AutonomousCriticalAuditPage is a bounded page of owner-scoped critical audit entries.
 type AutonomousCriticalAuditPage struct {
 	Items []AutonomousCriticalAuditEntry `json:"items"`
 }
