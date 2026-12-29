@@ -25,6 +25,7 @@ func (b *localPermissionListBackend) CreateLocalPermissionGrant(context.Context,
 func (b *localPermissionListBackend) GetLocalPermissionGrant(context.Context, string) (LocalPermissionGrant, error) {
 	return LocalPermissionGrant{}, ErrNotFound
 }
+
 func (b *localPermissionListBackend) ListLocalPermissionGrants(_ context.Context, principal identity.PrincipalRef) ([]LocalPermissionGrant, error) {
 	if b.err != nil {
 		return nil, b.err
@@ -37,6 +38,7 @@ func (b *localPermissionListBackend) ListLocalPermissionGrants(_ context.Context
 	}
 	return out, nil
 }
+
 func (b *localPermissionListBackend) RevokeLocalPermissionGrant(context.Context, string, uint64, string, string) (LocalPermissionGrant, error) {
 	return LocalPermissionGrant{}, ErrUnavailable
 }
@@ -70,6 +72,7 @@ func (a *localPermissionListAdmin) AuthorizeLocalPermissionGrant(_ context.Conte
 	}
 	return nil
 }
+
 func (a *localPermissionListAdmin) AuthorizeLocalPermissionOwnerScope(_ context.Context, _ identity.ActorRef, _ identity.PrincipalRef, ownerTeamID string) error {
 	a.calls = append(a.calls, "scope:"+ownerTeamID)
 	if a.deniedCluster != "" && ownerTeamID == a.deniedCluster {
