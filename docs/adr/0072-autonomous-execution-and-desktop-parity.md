@@ -2,7 +2,7 @@
 
 - Статус: Implemented for the current Desktop Scale canary; manual operational acceptance pending
 - Принятие: 2026-12-26 — владелец продукта подтвердил, что вся поддерживаемая функциональность, кроме команд, должна работать в Desktop и Web.
-- Дата актуализации: 2026-12-28
+- Дата актуализации: 2026-12-29
 - Объединяет: ADR-0052, 0058, 0072…0074, 0076, 0077, 0079, 0080, 0081
 
 ## Продуктовый контракт
@@ -33,16 +33,19 @@ Web/PostgreSQL and standalone Desktop/File both compose the supported Plan-bound
 
 Desktop Trigger Worker is deliberately limited to signed receipt processing and the durable receipt → Plan → Run handoff. It has no Runner or Kubernetes mutation capability. The existing Run Engine executes the committed Run through the production Scale registry and atomic dispatch boundary. The dispatch path revalidates the committed Plan, exact Target UID, source and processor provenance, Action Grant, processing Grant, local `operate` permission, credential binding/version, policy and rollout revisions, Budget, Kill Switch, typed preflight and independent Kubernetes Authorization API. Only `kubernetes.deployment.scale@1` is enabled.
 
-Processor configuration is explicit and fail-closed: `KUBRON_DESKTOP_TRIGGER_PROCESSOR_PRINCIPAL_ID` must resolve to an active, audited Organization-owned ServicePrincipal in local Organization `local`. Its cluster-scoped processing Grant is separate from the Trigger Source execution principal's Action Grant and LocalPermissionGrant. The latter is a Kubron-local `operate` permission and is not Kubernetes RBAC.
+Processor configuration is explicit and fail-closed. The native Desktop **Technical identities** screen provisions the reserved active, audited Organization-owned ServicePrincipal in local Organization `local`, its exact single-cluster Trigger processing Grant with mandatory expiry, and the saved Processor selection. The panel reports configured/active identity, worker state and diagnostic reason, grant revision/state/expiry and full-restart requirement. `KUBRON_DESKTOP_TRIGGER_PROCESSOR_PRINCIPAL_ID` remains only an optional deployment override; normal provisioning does not require environment editing.
+
+The Source execution principal is a separate identity. Its Action Grant, credential binding and short-lived local `operate` LocalPermissionGrant are managed in the Source section and generic identity APIs explicitly reject crossing Processor/Source authority in either direction. The local `operate` permission is not Kubernetes RBAC. Processor provisioning and Source credential/local-grant controls are native Desktop UI only; their dedicated Wails methods remain denied by Web RPC.
 
 The crash/reopen test injects failure after durable Plan and Run creation but before receipt completion, reopens the File-backed graph, and verifies the exact Plan/Run/Step handoff is reused. It does not kill the OS process or model a crash after an external Kubernetes request. Unknown external outcomes are handled by reconciliation and cannot be blindly retried.
 
 ## Remaining acceptance and implementation boundaries
 
-1. Desktop processor provisioning currently has audited Wails App methods but no dedicated Settings screen or in-app health panel; environment configuration and restart are required and documented.
-2. Automated tests cover the simulated durable handoff crash boundary, stale fencing, receipt replay, the negative mutation matrix and independent Kubernetes Authorization API denial/unavailability/incomplete responses.
-3. Operators must provision real identities, grants, credentials and Kubernetes RBAC in their environment; CI cannot prove that a real cluster is configured.
-4. Manual acceptance remains required for packaged Windows Desktop lifecycle, user-session policy and real-cluster Authorization API behavior.
+1. The native Desktop Technical identities screen now exposes Processor creation/revocation, exact processing Grant creation/revocation, saved selection, worker diagnostics and restart state. Source execution identity, credential binding, Action Grant and local `operate` remain visibly separate.
+2. Application integration tests cover Processor creation/listing/configuration, exact grant scope, mandatory expiry, revision-CAS revocation, Source/Processor cross-authority denial, direct Wails calls without permission and explicit Web RPC denial. Automated UI interaction is still subject to manual packaged-Desktop acceptance.
+3. Automated runtime tests cover the simulated durable handoff crash boundary, stale fencing, receipt replay, the negative mutation matrix and independent Kubernetes Authorization API denial/unavailability/incomplete responses.
+4. Operators must still provision real identities, credentials and Kubernetes RBAC in their environment; CI cannot prove a real cluster is configured.
+5. Manual acceptance remains required for the packaged Windows Desktop lifecycle, real local administrator workflow, user-session policy and real-cluster Authorization API behavior.
 
 ## Запрещено
 

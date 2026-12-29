@@ -12,7 +12,9 @@ The configured ID must resolve to a real, active ServicePrincipal owned by the l
 
 The processor ServicePrincipal needs a cluster-scoped Grant for the reserved Trigger processing operation/action. The Trigger Source execution principal is separate: it needs the Action-specific Grant, the required credential binding and a short-lived cluster-scoped local `operate` LocalPermissionGrant. The latter is a Kubron-local permission and is not Kubernetes RBAC. The current Autonomous Scale approval contract also requires one reviewer approval distinct from the initiating processor; the processor cannot self-approve its Plan. The production Scale path independently checks Kubernetes Authorization API and typed Scale preflight.
 
-The Wails App exposes audited methods to create/revoke the processor principal, processing Grant and local permission grant. There is not yet a dedicated Desktop Settings screen or in-app processor health panel. The user-facing setup and diagnostics are documented in [Desktop installation and first launch](../docs-site/guide/desktop.md). Changing the environment variable requires a full Desktop restart; grants and identity state are revalidated at operation boundaries.
+The native Desktop **Technical identities** screen now includes a dedicated Autonomous Processor panel. It creates and revokes the reserved local Organization ServicePrincipal and its exact, expiring, single-cluster processing Grant through the audited application services. It displays the configured and active identity, worker state/reason, grant state/expiry/revision and restart requirement. The panel and all Processor provisioning Wails methods are absent from Web RPC. Source execution identity, Action Grant, credential binding and local `operate` LocalPermissionGrant remain a separate section and are rejected for the Processor principal.
+
+The normal administrator workflow is entirely in the shipped Desktop UI: create Processor identity, create its processing Grant, save the Processor selection, then fully restart Desktop. `KUBRON_DESKTOP_TRIGGER_PROCESSOR_PRINCIPAL_ID` is an optional deployment override only; it is not required for normal provisioning. If present, it takes precedence over the UI-saved selection and is surfaced as a configured/active mismatch. The detailed steps and diagnostics are in [Desktop installation and first launch](../docs-site/guide/desktop.md).
 
 ## Runtime and recovery model
 
@@ -24,14 +26,14 @@ The crash/reopen integration test injects a worker failure after durable Plan an
 
 ## Required Desktop operator configuration
 
-- Create a real Organization-owned processor ServicePrincipal using the audited Desktop identity method.
-- Issue the processor's exact processing Grant for the local Organization and intended cluster, with an explicit expiry.
-- Configure `KUBRON_DESKTOP_TRIGGER_PROCESSOR_PRINCIPAL_ID` in the environment inherited by Kubron, then restart the app.
+- In Desktop **Technical identities → Desktop Autonomous Processor**, create a real Organization-owned Processor ServicePrincipal.
+- Create its exact Trigger processing Grant for the intended local cluster, with an explicit future expiry.
+- Save the Processor selection in the panel and fully restart Desktop; leave the environment override unset for the normal UI workflow.
 - Ensure the separate Trigger Source execution principal has its exact Action Grant, active credential binding and short-lived local `operate` LocalPermissionGrant.
 - Keep Kubernetes RBAC independently configured for the identity used by the Scale client. Kubron's local `operate` permission does not replace Kubernetes Authorization API.
 - Verify startup logs and run a controlled positive/negative acceptance against a non-production cluster. Revoke each grant using its audited CAS API when no longer needed.
 
-The current Desktop application has no dedicated Settings workflow for processor provisioning or status. Do not edit File-backed identity or authorization records manually. If an operator cannot call the documented audited Wails methods through an approved administration workflow, provisioning is not yet self-service and must be completed by an authorized operator.
+Processor provisioning is now self-service in the shipped Desktop UI. Do not edit File-backed identity or authorization records manually, and do not call the administrative methods through Web RPC, HTTP/curl or DevTools. Every create/revoke operation remains server-authorized and audited; stale revisions and insufficient permissions fail closed.
 
 ## Safety invariants
 
