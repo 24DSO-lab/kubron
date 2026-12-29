@@ -37,7 +37,7 @@ type AutonomousCriticalAuditEntry struct {
 // AutonomousCriticalAuditPage is a bounded page of owner-scoped critical audit entries.
 type AutonomousCriticalAuditPage struct {
 	Items     []AutonomousCriticalAuditEntry `json:"items"`
-	Truncated bool                          `json:"truncated"`
+	Truncated bool                           `json:"truncated"`
 }
 
 // ListAutonomousCriticalAudit reads immutable critical mutation history for the exact owner scope.

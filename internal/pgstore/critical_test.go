@@ -41,14 +41,28 @@ func TestCriticalHistoryIsTenantAndTeamScoped(t *testing.T) {
 	foreign.TeamID = "team-a"
 	organization := criticaltest.Intent("org-a", "history-organization")
 	organization.TeamID = ""
-	if err := r.AppendIntent(ctx, one); err != nil { t.Fatal(err) }
-	if err := r.AppendOutcome(ctx, criticaltest.Outcome("history-one", audit.CriticalSucceeded)); err != nil { t.Fatal(err) }
-	if err := r.AppendIntent(ctx, two); err != nil { t.Fatal(err) }
-	if err := r.AppendOutcome(ctx, criticaltest.Outcome("history-two", audit.CriticalUnknown)); err != nil { t.Fatal(err) }
-	if err := r.AppendIntent(ctx, foreign); err != nil { t.Fatal(err) }
-	if err := r.AppendIntent(ctx, organization); err != nil { t.Fatal(err) }
+	if err := r.AppendIntent(ctx, one); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.AppendOutcome(ctx, criticaltest.Outcome("history-one", audit.CriticalSucceeded)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.AppendIntent(ctx, two); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.AppendOutcome(ctx, criticaltest.Outcome("history-two", audit.CriticalUnknown)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.AppendIntent(ctx, foreign); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.AppendIntent(ctx, organization); err != nil {
+		t.Fatal(err)
+	}
 	reader, ok := r.(audit.CriticalHistoryReader)
-	if !ok { t.Fatal("PostgreSQL critical recorder does not implement CriticalHistoryReader") }
+	if !ok {
+		t.Fatal("PostgreSQL critical recorder does not implement CriticalHistoryReader")
+	}
 	all, err := reader.ListHistory(ctx, "org-a", "", 10)
 	if err != nil || len(all) != 1 || all[0].Intent.EventID != organization.EventID || all[0].Outcome != nil {
 		t.Fatalf("organization scope included a Team record: %+v, %v", all, err)
