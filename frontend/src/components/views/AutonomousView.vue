@@ -840,30 +840,42 @@ function decodePublicKey(value: string): number[] {
   return Array.from(binary, ch => ch.charCodeAt(0))
 }
 async function saveTriggerSource() {
-  if (!organizationOwner.value) { triggerSources.value = []; return }
+  const generation = ownerScopeGeneration.value
+  const key = selectedOwnerKey.value
+  const organizationID = organizationOwner.value?.orgId ?? ''
+  const isCurrent = () => generation === ownerScopeGeneration.value &&
+    key === selectedOwnerKey.value && organizationID === (organizationOwner.value?.orgId ?? '')
+  if (!organizationID) { triggerSources.value = []; return }
   sourceBusy.value = true; error.value = ''; notice.value = ''
   try {
     const input = {
       ID: sourceForm.id, SourceType: sourceForm.sourceType,
-      Principal: { Kind: 'service', ID: sourceForm.principalID, OrgID: organizationOwner.value.orgId, TeamID: '' },
+      Principal: { Kind: 'service', ID: sourceForm.principalID, OrgID: organizationID, TeamID: '' },
       KeyID: sourceForm.keyId, ...(sourceForm.publicKeyBase64.trim() ? { PublicKey: decodePublicKey(sourceForm.publicKeyBase64) } : {}),
       AllowedEvents: JSON.parse(sourceForm.allowedEvents), Mappings: JSON.parse(sourceForm.mappings),
       TargetBindings: JSON.parse(sourceForm.targetBindings), MaxEventAgeSeconds: sourceForm.maxEventAgeSeconds,
       RateLimitPerMinute: sourceForm.rateLimitPerMinute, State: sourceForm.state,
     }
     await callApp('PutWebTriggerSource', input as unknown as AppMethodArgs<'PutWebTriggerSource'>[0], sourceForm.expectedRevision)
+    if (!isCurrent()) return
     sourceEditing.value = false; notice.value = t('autonomous.triggers.saved'); await loadTriggerSources()
-  } catch (e) { error.value = errorText(e) }
-  finally { sourceBusy.value = false }
+  } catch (e) { if (isCurrent()) error.value = errorText(e) }
+  finally { if (isCurrent()) sourceBusy.value = false }
 }
 async function revokeSource(source: Record<string, any>) {
   if (!window.confirm(t('autonomous.triggers.confirmRevoke'))) return
+  const generation = ownerScopeGeneration.value
+  const key = selectedOwnerKey.value
+  const organizationID = organizationOwner.value?.orgId ?? ''
+  const isCurrent = () => generation === ownerScopeGeneration.value &&
+    key === selectedOwnerKey.value && organizationID === (organizationOwner.value?.orgId ?? '')
   sourceBusy.value = true; error.value = ''
   try {
     await callApp('RevokeWebTriggerSource', source.keyId, source.revision)
+    if (!isCurrent()) return
     notice.value = t('autonomous.triggers.revoked'); await loadTriggerSources()
-  } catch (e) { error.value = errorText(e) }
-  finally { sourceBusy.value = false }
+  } catch (e) { if (isCurrent()) error.value = errorText(e) }
+  finally { if (isCurrent()) sourceBusy.value = false }
 }
 function criticalAuditResultLabel(result: string) {
   switch (result) {
