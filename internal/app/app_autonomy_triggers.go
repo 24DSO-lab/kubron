@@ -56,7 +56,7 @@ type WebTriggerSourceView struct {
 	MaxEventAgeSeconds int64                                `json:"maxEventAgeSeconds"`
 	RateLimitPerMinute int                                  `json:"rateLimitPerMinute"`
 	State              trigger.SourceState                  `json:"state"`
-	Revision           uint64                           `json:"revision"`
+	Revision           uint64                               `json:"revision"`
 	CreatedAt          string                               `json:"createdAt"`
 	UpdatedAt          string                               `json:"updatedAt"`
 }
