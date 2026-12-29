@@ -554,6 +554,7 @@ const selectedOwnerKey = ref('')
 const ownerScopeGeneration = ref(0)
 const runDetailGeneration = ref(0)
 const targetRequestGeneration = ref(0)
+const targetGroupListGeneration = ref(0)
 const criticalAuditRequestGeneration = ref(0)
 function ownerScopeIsCurrent(generation = ownerScopeGeneration.value, key = selectedOwnerKey.value) {
   return () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value
@@ -979,7 +980,9 @@ async function loadAttempt(step: Record<string, any>) {
 async function loadTargetGroups() {
   const generation = ownerScopeGeneration.value
   const key = selectedOwnerKey.value
-  const isCurrent = () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value
+  const request = ++targetGroupListGeneration.value
+  const isCurrent = () => generation === ownerScopeGeneration.value &&
+    key === selectedOwnerKey.value && request === targetGroupListGeneration.value
   targetBusy.value = true
   try {
     const page = await callApp('ListAutonomousTargetGroups', 100, '', false) as { Groups: Array<Record<string, any>> }
