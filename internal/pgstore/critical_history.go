@@ -43,7 +43,7 @@ func (r criticalRecorder) ListHistory(ctx context.Context, orgID, teamID string,
 		       o.result, o.resource_revision::text, o.reason_code, o.completed_at
 		FROM critical_intents i
 		LEFT JOIN critical_outcomes o ON o.event_id = i.event_id
-		WHERE i.org_id = $1 AND ($2 = '' OR i.team_id = $2)
+		WHERE i.org_id = $1 AND i.team_id = $2
 		ORDER BY i.seq DESC
 		LIMIT $3`, orgID, teamID, limit)
 	if err != nil {

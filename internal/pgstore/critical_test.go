@@ -39,24 +39,27 @@ func TestCriticalHistoryIsTenantAndTeamScoped(t *testing.T) {
 	two.OccurredAt = two.OccurredAt.Add(2 * time.Second)
 	foreign := criticaltest.Intent("org-b", "history-foreign")
 	foreign.TeamID = "team-a"
+	organization := criticaltest.Intent("org-a", "history-organization")
+	organization.TeamID = ""
 	if err := r.AppendIntent(ctx, one); err != nil { t.Fatal(err) }
 	if err := r.AppendOutcome(ctx, criticaltest.Outcome("history-one", audit.CriticalSucceeded)); err != nil { t.Fatal(err) }
 	if err := r.AppendIntent(ctx, two); err != nil { t.Fatal(err) }
 	if err := r.AppendOutcome(ctx, criticaltest.Outcome("history-two", audit.CriticalUnknown)); err != nil { t.Fatal(err) }
 	if err := r.AppendIntent(ctx, foreign); err != nil { t.Fatal(err) }
+	if err := r.AppendIntent(ctx, organization); err != nil { t.Fatal(err) }
 	reader, ok := r.(audit.CriticalHistoryReader)
 	if !ok { t.Fatal("PostgreSQL critical recorder does not implement CriticalHistoryReader") }
 	all, err := reader.ListHistory(ctx, "org-a", "", 10)
-	if err != nil || len(all) != 2 { t.Fatalf("organization history = %+v, %v", all, err) }
-	if all[0].Intent.EventID != two.EventID || all[0].Outcome == nil || all[0].Outcome.Result != audit.CriticalUnknown {
-		t.Fatalf("newest outcome missing or order incorrect: %+v", all[0])
-	}
-	if all[1].Intent.EventID != one.EventID || all[1].Outcome == nil || all[1].Outcome.Result != audit.CriticalSucceeded {
-		t.Fatalf("older outcome missing: %+v", all[1])
+	if err != nil || len(all) != 1 || all[0].Intent.EventID != organization.EventID || all[0].Outcome != nil {
+		t.Fatalf("organization scope included a Team record: %+v, %v", all, err)
 	}
 	team, err := reader.ListHistory(ctx, "org-a", "team-a", 10)
 	if err != nil || len(team) != 1 || team[0].Intent.EventID != one.EventID {
 		t.Fatalf("team history crossed scope: %+v, %v", team, err)
+	}
+	otherTeam, err := reader.ListHistory(ctx, "org-a", "team-b", 10)
+	if err != nil || len(otherTeam) != 1 || otherTeam[0].Intent.EventID != two.EventID {
+		t.Fatalf("second team history crossed scope: %+v, %v", otherTeam, err)
 	}
 	pending, err := reader.ListHistory(ctx, "org-b", "team-a", 10)
 	if err != nil || len(pending) != 1 || pending[0].Outcome != nil {
