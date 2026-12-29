@@ -675,7 +675,7 @@ async function loadAuthorizationDiagnostics() {
       authorizationDiagnosticsError.value = errorText(e)
       authorizationDiagnosticsBusy.value = false
     }
-    return
+    principals = []
   }
   if (!isCurrent()) return
   try {
