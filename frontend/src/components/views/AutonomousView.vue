@@ -555,6 +555,7 @@ const ownerScopeGeneration = ref(0)
 const runDetailGeneration = ref(0)
 const runListRequestGeneration = ref(0)
 const planDetailGeneration = ref(0)
+const attemptDetailGeneration = ref(0)
 const targetRequestGeneration = ref(0)
 const targetGroupListGeneration = ref(0)
 const criticalAuditRequestGeneration = ref(0)
@@ -970,11 +971,14 @@ async function loadAttempt(step: Record<string, any>) {
   const generation = ownerScopeGeneration.value
   const key = owner ? ownerKey(owner) : ''
   const runRequest = runDetailGeneration.value
+  const request = ++attemptDetailGeneration.value
   const stepID = String(step.stepId ?? '')
   const attemptID = String(step.lastAttemptId ?? '')
   const isCurrent = () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value &&
-    runRequest === runDetailGeneration.value && selectedSteps.value.some(item => String(item.stepId ?? '') === stepID && String(item.lastAttemptId ?? '') === attemptID)
+    runRequest === runDetailGeneration.value && request === attemptDetailGeneration.value &&
+    selectedSteps.value.some(item => String(item.stepId ?? '') === stepID && String(item.lastAttemptId ?? '') === attemptID)
   if (!owner || !attemptID) return
+  attemptDetail.value = null
   runBusy.value = true
   try {
     const result = await callApp('GetAutonomousRunAttempt', ownerPayload(owner), step.stepId, step.lastAttemptId)
