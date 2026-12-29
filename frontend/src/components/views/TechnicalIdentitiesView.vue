@@ -359,12 +359,19 @@ async function reload() {
     await loadCapabilities()
     processorProvisioningLoaded.value = false
     if (isDesktop.value) {
-      const provisioning = await callApp('GetDesktopAutonomousProvisioning') as unknown as { processorIdentities?: Array<{ id: string }> }
-      processorIdentityIDs.value = new Set((provisioning.processorIdentities ?? []).map(item => item.id))
+      try {
+        const provisioning = await callApp('GetDesktopAutonomousProvisioning') as unknown as { processorIdentities?: Array<{ id: string }> }
+        processorIdentityIDs.value = new Set((provisioning.processorIdentities ?? []).map(item => item.id))
+        processorProvisioningLoaded.value = true
+      } catch {
+        // Keep the identity list readable, but hide generic mutation and Source controls
+        // until the reserved Processor identities can be classified authoritatively.
+        processorIdentityIDs.value = new Set()
+      }
     } else {
       processorIdentityIDs.value = new Set()
+      processorProvisioningLoaded.value = true
     }
-    processorProvisioningLoaded.value = true
     owners.value = (await callApp('ListTechnicalIdentityOwnerScopes') ?? []) as OwnerScope[]
     if (!owners.value.some(x => ownerKey(x) === selectedOwnerKey.value)) selectedOwnerKey.value = owners.value[0] ? ownerKey(owners.value[0]) : ''
     await Promise.all([loadClusters(), loadIdentities()])
