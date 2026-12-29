@@ -39,7 +39,7 @@
 
     <label v-else-if="schema.enum?.length" class="schema-field">
       <span>{{ label }}</span>
-      <select class="form-input" :value="String(modelValue ?? schema.enum[0])" @change="updateString($event)">
+      <select class="form-input" :value="String(modelValue ?? schema.enum?.[0] ?? '')" @change="updateString($event)">
         <option v-for="choice in schema.enum" :key="choice" :value="choice">{{ choice }}</option>
       </select>
     </label>
@@ -85,7 +85,7 @@ interface InputSchema {
   maxItems?: number
   hasDefault?: boolean
   default?: unknown
-  version?: number
+  version: number
 }
 
 const props = defineProps<{ schema: InputSchema; modelValue: unknown; label: string }>()
