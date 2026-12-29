@@ -562,15 +562,6 @@ func (o *rrOutage) finish(t *testing.T, expectedDispatches ...int) {
 	}
 	if n := o.pendingIntents(t); n != 0 {
 		t.Fatalf("%d critical audit intents were left without an outcome", n)
-	}else if len(pending) != 0 {
-		step := o.step(t)
-		var details []string
-		for _, intent := range pending {
-			outcome, outcomeErr := o.direct.CriticalRecorder().GetOutcome(context.Background(), o.owner.OrganizationID, intent.EventID)
-			details = append(details, fmt.Sprintf("event=%s mutation=%s resource=%s stepIntent=%s outcome=%+v outcomeErr=%v",
-				intent.EventID, intent.MutationID, intent.ResourceID, step.IntentAuditEventID(), outcome, outcomeErr))
-		}
-		t.Fatalf("%d critical audit intents were left without an outcome: %v", len(pending), details)
 	}
 	o.assertDurableSnapshot(t, "after recovery")
 }
