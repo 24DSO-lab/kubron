@@ -262,7 +262,7 @@
   },
   "audit": {
     "title": "审计历史",
-    "description": "受保护 Autonomous 变更和 Plan 工作流的不可变 Critical Audit 历史。缺失的 outcome 需要 reconciliation，绝不会视为成功。",
+    "description": "受保护 Autonomous 变更和 Plan 工作流的不可变 Critical Audit 历史。筛选在服务器端执行，并可通过游标分页查看较早记录。缺失的 outcome 需要 reconciliation，绝不会视为成功。",
     "open": "打开审计",
     "filter": "按操作、主体、资源或结果筛选",
     "ownerScope": "所有者范围",
@@ -285,8 +285,7 @@
       "unknown": "结果未知"
     },
     "applyFilters": "应用筛选",
-    "more": "加载更多",
-    "truncated": "当前显示最新的 100 条记录。请缩小所有者范围或使用搜索；更早的记录未包含在本次响应中。"
+    "more": "加载更多"
   },
   "targets": {
     "title": "目标组与不可变快照",
