@@ -525,7 +525,7 @@ async function createOrCommitPlan() {
       const draft = await callApp('CreatePlanDraft', {
         target: { snapshot_ref: targetSnapshot.value.ID },
         operation: { operation: { id: 'kubernetes.deployment.scale', version: 1 }, actions: [{ action: { id: 'kubernetes.deployment.scale', version: 1 }, canonical_inputs: { expectedReplicas: expectedReplicas.value, replicas: desiredReplicas.value } }] },
-        identities: [{ principal_ref: principalSelector(planPrincipalID.value) }],
+        identities: [{ principal_ref: encodeTechnicalPrincipalSelector(planPrincipalID.value) }],
       }) as Record<string, any>
       pendingDraft.value = { ID: draft.ID ?? draft.id, Revision: draft.Revision ?? draft.revision }
     }
