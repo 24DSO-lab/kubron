@@ -560,9 +560,9 @@ func (o *rrOutage) finish(t *testing.T, expectedDispatches ...int) {
 	if err != nil || outcome.Result != audit.CriticalSucceeded {
 		t.Fatalf("critical audit outcome: %+v %v", outcome, err)
 	}
-	if pending, err := o.direct.CriticalRecorder().ListPending(context.Background(), o.owner.OrganizationID, audit.CriticalMaxPending); err != nil {
-		t.Fatalf("list pending critical audit intents: %v", err)
-	} else if len(pending) != 0 {
+	if n := o.pendingIntents(t); n != 0 {
+		t.Fatalf("%d critical audit intents were left without an outcome", n)
+	}else if len(pending) != 0 {
 		step := o.step(t)
 		var details []string
 		for _, intent := range pending {
