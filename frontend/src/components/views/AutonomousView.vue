@@ -223,7 +223,7 @@
     <section v-else-if="tab === 'runs'" class="panel">
       <div class="autonomous-section-head">
         <div><h3>{{ t('autonomous.runs.title') }}</h3><p class="hint">{{ t('autonomous.runs.explanation') }}</p></div>
-        <button class="btn btn-secondary" type="button" :disabled="runBusy" @click="loadRuns">{{ t('autonomous.refresh') }}</button>
+        <button class="btn btn-secondary" type="button" :disabled="runBusy" @click="() => loadRuns()">{{ t('autonomous.refresh') }}</button>
       </div>
       <p v-if="runBusy" class="hint">{{ t('autonomous.loading') }}</p>
       <ul v-if="runPage?.items.length" class="autonomous-list">
@@ -317,7 +317,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { encodeTechnicalPrincipalSelector } from './autonomousPrincipalSelector'
 import { useI18n } from 'vue-i18n'
-import { callApp } from '../../platform/api'
+import { callApp, type AppMethodArgs } from '../../platform/api'
 import { errorText } from '../../composables/errorText'
 import { can } from '../../composables/useAuth'
 import { Perm } from '../../types/auth'
@@ -410,7 +410,7 @@ async function loadConfiguration() {
   if (!selectedOwner.value) { configuration.value = null; return }
   loading.value = true; error.value = ''
   try {
-    configuration.value = await callApp('GetAutonomyConfiguration', ownerPayload(selectedOwner.value), false) as Configuration
+    configuration.value = await callApp('GetAutonomyConfiguration', ownerPayload(selectedOwner.value), false) as unknown as Configuration
   } catch (e) { error.value = errorText(e); configuration.value = null }
   finally { loading.value = false }
 }
@@ -472,7 +472,7 @@ async function saveTriggerSource() {
       TargetBindings: JSON.parse(sourceForm.targetBindings), MaxEventAgeSeconds: sourceForm.maxEventAgeSeconds,
       RateLimitPerMinute: sourceForm.rateLimitPerMinute, State: sourceForm.state,
     }
-    await callApp('PutWebTriggerSource', input, sourceForm.expectedRevision)
+    await callApp('PutWebTriggerSource', input as unknown as AppMethodArgs<'PutWebTriggerSource'>[0], sourceForm.expectedRevision)
     sourceEditing.value = false; notice.value = t('autonomous.triggers.saved'); await loadTriggerSources()
   } catch (e) { error.value = errorText(e) }
   finally { sourceBusy.value = false }
@@ -533,9 +533,9 @@ async function createTargetGroup() {
   try {
     await callApp('CreateAutonomousTargetGroup', targetOwnerPayload(selectedOwner.value), {
       Name: targetGroupForm.name,
-      Selector: { Members: [{ ClusterID: clusterID, Group: 'apps', Version: 'v1', Kind: 'Deployment', Namespace: targetGroupForm.namespace, Name: targetGroupForm.deploymentName }], Queries: [] },
+      Selector: { Members: [{ ClusterID: clusterID, Group: 'apps', Version: 'v1', Kind: 'Deployment', Resource: 'deployments', Namespace: targetGroupForm.namespace, Name: targetGroupForm.deploymentName }], Queries: [] },
       Sharing: { SharedWith: [] },
-    })
+    } as unknown as AppMethodArgs<'CreateAutonomousTargetGroup'>[1])
     targetGroupForm.name = ''; targetGroupForm.deploymentName = ''; await loadTargetGroups()
   } catch (e) { error.value = errorText(e) }
   finally { targetBusy.value = false }
@@ -565,11 +565,15 @@ async function createOrCommitPlan() {
     if (!pendingDraft.value) {
       const targetCount = (targetSnapshot.value.Targets ?? []).length
       if (targetCount !== 1) throw new Error(t('autonomous.targets.requiresSingleTarget'))
+      const canonicalInputs = Array.from(new TextEncoder().encode(JSON.stringify({
+        expectedReplicas: expectedReplicas.value,
+        replicas: desiredReplicas.value,
+      })))
       const draft = await callApp('CreatePlanDraft', {
-        target: { snapshot_ref: targetSnapshot.value.ID },
-        operation: { operation: { id: 'kubernetes.deployment.scale', version: 1 }, actions: [{ action: { id: 'kubernetes.deployment.scale', version: 1 }, canonical_inputs: { expectedReplicas: expectedReplicas.value, replicas: desiredReplicas.value } }] },
-        identities: [{ principal_ref: encodeTechnicalPrincipalSelector(planPrincipalID.value) }],
-      }) as Record<string, any>
+        target: { snapshot_ref: targetSnapshot.value.ID, snapshot_digest: '' },
+        operation: { operation: { id: 'kubernetes.deployment.scale', version: 1 }, actions: [{ action: { id: 'kubernetes.deployment.scale', version: 1 }, canonical_inputs: canonicalInputs }] },
+        identities: [{ principal_ref: encodeTechnicalPrincipalSelector(planPrincipalID.value), cluster_id: '' }],
+      } as unknown as AppMethodArgs<'CreatePlanDraft'>[0]) as Record<string, any>
       pendingDraft.value = { ID: draft.ID ?? draft.id, Revision: draft.Revision ?? draft.revision }
     }
     const committed = await callApp('CommitPlanDraft', pendingDraft.value.ID, pendingDraft.value.Revision, idempotencyKey('plan.commit', pendingDraft.value.ID)) as Record<string, any>
@@ -604,8 +608,8 @@ async function savePolicy() {
   if (!selectedOwner.value || !editing.value) return
   busy.value = true; error.value = ''; notice.value = ''
   try {
-    if (editing.value.id) await callApp('UpdateAutonomyPolicy', ownerPayload(selectedOwner.value), editing.value.id, editing.value.revision!, policyInput())
-    else await callApp('CreateAutonomyPolicy', ownerPayload(selectedOwner.value), policyInput())
+    if (editing.value.id) await callApp('UpdateAutonomyPolicy', ownerPayload(selectedOwner.value), editing.value.id, editing.value.revision!, policyInput() as unknown as AppMethodArgs<'UpdateAutonomyPolicy'>[3])
+    else await callApp('CreateAutonomyPolicy', ownerPayload(selectedOwner.value), policyInput() as unknown as AppMethodArgs<'CreateAutonomyPolicy'>[1])
     editing.value = null; notice.value = t('autonomous.saved'); await loadConfiguration()
   } catch (e) { error.value = errorText(e) }
   finally { busy.value = false }
@@ -637,8 +641,8 @@ async function saveProfile() {
   if (!selectedOwner.value || !profileEditing.value) return
   busy.value = true; error.value = ''
   try {
-    if (profileEditing.value.id) await callApp('UpdateAutonomyProfile', ownerPayload(selectedOwner.value), profileEditing.value.id, profileEditing.value.revision!, profileInput())
-    else await callApp('CreateAutonomyProfile', ownerPayload(selectedOwner.value), profileInput())
+    if (profileEditing.value.id) await callApp('UpdateAutonomyProfile', ownerPayload(selectedOwner.value), profileEditing.value.id, profileEditing.value.revision!, profileInput() as unknown as AppMethodArgs<'UpdateAutonomyProfile'>[3])
+    else await callApp('CreateAutonomyProfile', ownerPayload(selectedOwner.value), profileInput() as unknown as AppMethodArgs<'CreateAutonomyProfile'>[1])
     profileEditing.value = null; notice.value = t('autonomous.saved'); await loadConfiguration()
   } catch (e) { error.value = errorText(e) }
   finally { busy.value = false }
@@ -673,8 +677,8 @@ async function saveBinding() {
   if (!selectedOwner.value || !bindingEditing.value) return
   busy.value = true; error.value = ''
   try {
-    if (bindingEditing.value.id) await callApp('UpdateAutonomyBinding', ownerPayload(selectedOwner.value), bindingEditing.value.id, bindingEditing.value.revision!, bindingInput())
-    else await callApp('CreateAutonomyBinding', ownerPayload(selectedOwner.value), bindingInput())
+    if (bindingEditing.value.id) await callApp('UpdateAutonomyBinding', ownerPayload(selectedOwner.value), bindingEditing.value.id, bindingEditing.value.revision!, bindingInput() as unknown as AppMethodArgs<'UpdateAutonomyBinding'>[3])
+    else await callApp('CreateAutonomyBinding', ownerPayload(selectedOwner.value), bindingInput() as unknown as AppMethodArgs<'CreateAutonomyBinding'>[1])
     bindingEditing.value = null; notice.value = t('autonomous.saved'); await loadConfiguration()
   } catch (e) { error.value = errorText(e) }
   finally { busy.value = false }
@@ -690,7 +694,7 @@ async function loadPlan() {
   if (!planID.value) return
   planBusy.value = true; error.value = ''; runReceipt.value = null
   try {
-    planData.value = await callApp('GetPlan', planID.value) as PlanView
+    planData.value = await callApp('GetPlan', planID.value) as unknown as PlanView
     approvalState.value = await callApp('GetPlanApprovalState', planID.value) as Record<string, any>
   } catch (e) { planData.value = null; approvalState.value = null; error.value = errorText(e) }
   finally { planBusy.value = false }
@@ -699,7 +703,7 @@ async function recordApproval(decision: 'approve' | 'reject') {
   if (!planData.value || !window.confirm(t(decision === 'approve' ? 'autonomous.plans.confirmApprove' : 'autonomous.plans.confirmReject'))) return
   planBusy.value = true; error.value = ''; notice.value = ''
   try {
-    await callApp('AppendPlanApproval', { plan_id: planData.value.id, decision, scope: [], idempotency_key: idempotencyKey('approval.' + decision, planData.value.id) })
+    await callApp('AppendPlanApproval', { plan_id: planData.value.id, decision, scope: [], idempotency_key: idempotencyKey('approval.' + decision, planData.value.id) } as unknown as AppMethodArgs<'AppendPlanApproval'>[0])
     notice.value = t('autonomous.plans.approvalRecorded')
     await loadPlan()
   } catch (e) {
@@ -711,7 +715,7 @@ async function createRun() {
   if (!planData.value || !window.confirm(t('autonomous.plans.confirmRun'))) return
   planBusy.value = true; error.value = ''; notice.value = ''; runReceipt.value = null
   try {
-    runReceipt.value = await callApp('CreateRun', planData.value.id, planData.value.digest, idempotencyKey('run', planData.value.id), '')
+    runReceipt.value = await callApp('CreateRun', null as unknown as AppMethodArgs<'CreateRun'>[0], planData.value.id, planData.value.digest, idempotencyKey('run', planData.value.id), '')
     notice.value = t('autonomous.plans.runCreated')
   } catch (e) {
     error.value = errorText(e); notice.value = t('autonomous.plans.resolveBeforeRetry')

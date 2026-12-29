@@ -191,6 +191,14 @@ func (a *App) CreateRun(ctx context.Context, planID string, planDigest run.Diges
 			return run.CreateRunReceipt{}, err
 		}
 	}
+	// The HTTP RPC dispatcher cannot inject context.Context. A nil transport placeholder
+	// therefore gets a bounded, server-owned operation context; a native Wails context is
+	// preserved when supplied by the desktop runtime.
+	if ctx == nil {
+		var cancel context.CancelFunc
+		ctx, cancel = a.planOpCtx(planOperationTimeout)
+		defer cancel()
+	}
 	return a.createRun(ctx, planID, planDigest, idempotencyKey, correlationRef)
 }
 
