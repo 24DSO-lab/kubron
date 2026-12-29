@@ -134,7 +134,9 @@
     "draftCreated": "Draft создан. Проверьте предварительный просмотр серверных фактов перед Commit.",
     "draftUpdated": "Draft обновлён с проверкой ревизии. Перед Commit проверьте актуальный предварительный просмотр.",
     "confirmCommitDraft": "Зафиксировать этот Plan Draft? Сервер повторно проверит доверенные факты, ревизии, права и согласования.",
-    "lookupCommitted": "Просмотр зафиксированного Plan"
+    "lookupCommitted": "Просмотр зафиксированного Plan",
+    "principalInvalid": "Укажите корректный ID технического ServicePrincipal.",
+    "catalogMismatch": "Выбранные Actions не соответствуют доверенному определению Operation. Обновите каталог и проверьте Draft."
   },
   "triggers": {
     "explanation": "Настройка Trigger sources организации. Source principal, Action Grant и credential binding разделены и настраиваются отдельно в Technical identities.",

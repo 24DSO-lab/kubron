@@ -134,7 +134,9 @@
     "draftCreated": "Draft 已创建。提交前请检查服务器解析事实的预览。",
     "draftUpdated": "Draft 已通过版本检查更新。提交前请检查最新预览。",
     "confirmCommitDraft": "提交此 Plan Draft？服务器将重新验证所有可信事实、版本、权限和审批。",
-    "lookupCommitted": "查看已提交的 Plan"
+    "lookupCommitted": "查看已提交的 Plan",
+    "principalInvalid": "请输入有效的技术 ServicePrincipal ID。",
+    "catalogMismatch": "所选 Action 与可信 Operation 定义不匹配。请重新加载目录并检查 Draft。"
   },
   "triggers": {
     "explanation": "配置组织级 Trigger source。Source principal、Action Grant 和 credential binding 相互独立，需在 Technical identities 中分别配置。",

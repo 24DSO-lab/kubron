@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from 'vitest'
-import { buildPlanDraftPayload, schemaInputTemplate, type PlanCatalogOperation } from './planEditor'
+import { buildPlanDraftPayload, PlanEditorError, schemaInputTemplate, type PlanCatalogOperation } from './planEditor'
 
 describe('schemaInputTemplate', () => {
   it('creates required editable values and applies catalog defaults', () => {
@@ -35,6 +35,6 @@ describe('buildPlanDraftPayload', () => {
   })
   it('rejects missing Action inputs and malformed JSON before RPC', () => {
     expect(() => buildPlanDraftPayload({ snapshotID: 's', principalID: 'p', operation, actions: [] })).toThrow()
-    expect(() => buildPlanDraftPayload({ snapshotID: 's', principalID: 'p', operation, actions: [{ action: operation.actions[0], inputJSON: '{' }] })).toThrow('Action input must be valid JSON')
+    expect(() => buildPlanDraftPayload({ snapshotID: 's', principalID: 'p', operation, actions: [{ action: operation.actions[0], inputJSON: '{' }] })).toThrow(new PlanEditorError('invalid-json', 'incident.inspect'))
   })
 })

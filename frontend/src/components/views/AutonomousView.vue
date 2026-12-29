@@ -364,7 +364,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { buildPlanDraftPayload, schemaInputTemplate } from './planEditor'
+import { buildPlanDraftPayload, PlanEditorError, schemaInputTemplate } from './planEditor'
 import { useI18n } from 'vue-i18n'
 import { callApp, type AppMethodArgs } from '../../platform/api'
 import { errorText } from '../../composables/errorText'
@@ -699,8 +699,17 @@ async function savePlanDraft() {
     const revision = Number(draft.Revision ?? draft.revision)
     pendingDraft.value = { ID: String(draft.ID ?? draft.id), Revision: revision, Payload: (draft.Payload ?? draft.payload ?? payload) as Record<string, unknown> }
     notice.value = t(revision > 1 ? 'autonomous.plans.draftUpdated' : 'autonomous.plans.draftCreated')
-  } catch (e) { error.value = errorText(e) }
-  finally { planBusy.value = false }
+  } catch (e) {
+    if (e instanceof PlanEditorError) {
+      switch (e.code) {
+        case 'required-fields': error.value = t('autonomous.plans.requiredFields'); break
+        case 'invalid-json':
+        case 'not-object': error.value = t('autonomous.plans.inputInvalid', { id: e.actionID }); break
+        case 'invalid-principal': error.value = t('autonomous.plans.principalInvalid'); break
+        default: error.value = t('autonomous.plans.catalogMismatch')
+      }
+    } else error.value = errorText(e)
+  } finally { planBusy.value = false }
 }
 async function commitPlanDraft() {
   const draft = pendingDraft.value
