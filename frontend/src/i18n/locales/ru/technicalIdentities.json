@@ -28,7 +28,8 @@
     "kind": "Тип",
     "state": "Состояние",
     "revision": "Ревизия",
-    "actions": "Действия"
+    "actions": "Действия",
+    "role": "Роль"
   },
   "suspend": "Приостановить",
   "resume": "Возобновить",
@@ -122,5 +123,13 @@
       "restart_required": "Перезапустите Desktop, чтобы применить сохранённый Processor.",
       "run_engine_unavailable": "Desktop Run Engine недоступен."
     }
-  }
+  },
+  "role": {
+    "processor": "Processor Desktop Autonomous",
+    "source": "Source execution identity",
+    "service": "Service principal",
+    "team": "Team principal"
+  },
+  "processorManagedHint": "Эта identity зарезервирована для Desktop Autonomous. Управляйте ею только в панели Processor выше; обычные действия редактирования, приостановки и отзыва отключены.",
+  "sourceIdentityHint": "Эта ServicePrincipal организации local может использоваться как Source execution identity. Полномочия Processor настраиваются отдельно."
 }

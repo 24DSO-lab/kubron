@@ -28,7 +28,8 @@
     "kind": "Kind",
     "state": "State",
     "revision": "Revision",
-    "actions": "Actions"
+    "actions": "Actions",
+    "role": "Role"
   },
   "suspend": "Suspend",
   "resume": "Resume",
@@ -122,5 +123,13 @@
       "restart_required": "Restart Desktop to apply the saved Processor.",
       "run_engine_unavailable": "Desktop Run Engine is unavailable."
     }
-  }
+  },
+  "role": {
+    "processor": "Desktop Autonomous Processor",
+    "source": "Source execution identity",
+    "service": "Service principal",
+    "team": "Team principal"
+  },
+  "processorManagedHint": "This identity is reserved for Desktop Autonomous. Manage it only in the Processor panel above; generic edit, suspend and revoke actions are disabled.",
+  "sourceIdentityHint": "This local organization ServicePrincipal is eligible for Source execution permissions. Processor permissions are managed separately."
 }

@@ -28,7 +28,8 @@
     "kind": "类型",
     "state": "状态",
     "revision": "版本",
-    "actions": "操作"
+    "actions": "操作",
+    "role": "角色"
   },
   "suspend": "暂停",
   "resume": "恢复",
@@ -122,5 +123,13 @@
       "restart_required": "请重启 Desktop 以应用已保存的 Processor。",
       "run_engine_unavailable": "Desktop Run Engine 不可用。"
     }
-  }
+  },
+  "role": {
+    "processor": "Desktop Autonomous Processor",
+    "source": "Source execution identity",
+    "service": "服务主体",
+    "team": "团队主体"
+  },
+  "processorManagedHint": "此身份专用于 Desktop Autonomous。请仅在上方 Processor 面板中管理；通用编辑、暂停和撤销操作已禁用。",
+  "sourceIdentityHint": "此 local 组织 ServicePrincipal 可用于 Source execution。Processor 权限需单独管理。"
 }
