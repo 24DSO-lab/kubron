@@ -387,7 +387,7 @@
     <section v-else-if="tab === 'audit'" class="panel">
       <div class="autonomous-section-head">
         <div><h3>{{ t('autonomous.audit.title') }}</h3><p class="hint">{{ t('autonomous.audit.description') }}</p></div>
-        <button class="btn btn-secondary" type="button" :disabled="criticalAuditBusy" @click="loadCriticalAudit">{{ t('autonomous.refresh') }}</button>
+        <button class="btn btn-secondary" type="button" :disabled="criticalAuditBusy" @click="loadCriticalAudit()">{{ t('autonomous.refresh') }}</button>
       </div>
       <label class="autonomous-field">
         <span>{{ t('autonomous.audit.ownerScope') }}</span>
@@ -395,7 +395,7 @@
           <option v-for="owner in owners" :key="ownerKey(owner)" :value="ownerKey(owner)">{{ ownerLabel(owner) }}</option>
         </select>
       </label>
-      <form class="autonomous-audit-filters" @submit.prevent="loadCriticalAudit">
+      <form class="autonomous-audit-filters" @submit.prevent="loadCriticalAudit()">
         <input v-model.trim="criticalAuditFilter" class="form-input" type="search"
           :placeholder="t('autonomous.audit.filter')" :aria-label="t('autonomous.audit.filter')" maxlength="128" />
         <input v-model.trim="criticalAuditResourceFilter" class="form-input" type="search"
