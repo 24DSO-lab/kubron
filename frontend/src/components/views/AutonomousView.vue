@@ -1149,12 +1149,14 @@ const policyDecisionSnapshot = computed(() => {
 })
 async function savePlanDraft() {
   if (!canOperate.value) return
+  const isCurrent = ownerScopeIsCurrent()
   planBusy.value = true; error.value = ''; notice.value = ''
   try {
     const payload = planDraftPayload()
     const draft = (pendingDraft.value
       ? await callApp('UpdatePlanDraft', pendingDraft.value.ID, pendingDraft.value.Revision, payload as unknown as AppMethodArgs<'UpdatePlanDraft'>[2])
       : await callApp('CreatePlanDraft', payload as unknown as AppMethodArgs<'CreatePlanDraft'>[0])) as Record<string, any>
+    if (!isCurrent()) return
     const revision = Number(draft.Revision ?? draft.revision)
     pendingDraft.value = { ID: String(draft.ID ?? draft.id), Revision: revision, Payload: (draft.Payload ?? draft.payload ?? payload) as Record<string, unknown>, InputPayload: payload as Record<string, unknown> }
     notice.value = t(revision > 1 ? 'autonomous.plans.draftUpdated' : 'autonomous.plans.draftCreated')
@@ -1167,20 +1169,22 @@ async function savePlanDraft() {
         case 'invalid-principal': error.value = t('autonomous.plans.principalInvalid'); break
         default: error.value = t('autonomous.plans.catalogMismatch')
       }
-    } else error.value = errorText(e)
-  } finally { planBusy.value = false }
+    } else if (isCurrent()) error.value = errorText(e)
+  } finally { if (isCurrent()) planBusy.value = false }
 }
 async function commitPlanDraft() {
   const draft = pendingDraft.value
   if (!draft || !canOperate.value || !window.confirm(t('autonomous.plans.confirmCommitDraft'))) return
+  const isCurrent = ownerScopeIsCurrent()
   planBusy.value = true; error.value = ''; notice.value = ''
   try {
     const committed = await callApp('CommitPlanDraft', draft.ID, draft.Revision, idempotencyKey('plan.commit', draft.ID)) as Record<string, any>
+    if (!isCurrent()) return
     const committedID = String(committed.ID ?? committed.id ?? '')
     if (!committedID) throw new Error(t('autonomous.plans.commitIDUnavailable'))
     pendingDraft.value = null; planID.value = committedID; await loadPlan()
-  } catch (e) { error.value = errorText(e); notice.value = t('autonomous.plans.resolveBeforeRetry') }
-  finally { planBusy.value = false }
+  } catch (e) { if (isCurrent()) { error.value = errorText(e); notice.value = t('autonomous.plans.resolveBeforeRetry') } }
+  finally { if (isCurrent()) planBusy.value = false }
 }
 function beginCreate() {
   form.scopeKind = 'organization'; form.clusterId = ''; form.modeCeiling = 'observe'; form.maxRisk = 0
@@ -1358,13 +1362,17 @@ async function recordApproval(decision: 'approve' | 'reject') {
 }
 async function createRun() {
   if (!planData.value || !window.confirm(t('autonomous.plans.confirmRun'))) return
+  const isCurrent = ownerScopeIsCurrent()
+  const plan = planData.value
   planBusy.value = true; error.value = ''; notice.value = ''; runReceipt.value = null
   try {
-    runReceipt.value = await callApp('CreateRun', null as unknown as AppMethodArgs<'CreateRun'>[0], planData.value.id, planData.value.digest, idempotencyKey('run', planData.value.id), '')
+    const receipt = await callApp('CreateRun', null as unknown as AppMethodArgs<'CreateRun'>[0], plan.id, plan.digest, idempotencyKey('run', plan.id), '')
+    if (!isCurrent()) return
+    runReceipt.value = receipt
     notice.value = t('autonomous.plans.runCreated')
   } catch (e) {
-    error.value = errorText(e); notice.value = t('autonomous.plans.resolveBeforeRetry')
-  } finally { planBusy.value = false }
+    if (isCurrent()) { error.value = errorText(e); notice.value = t('autonomous.plans.resolveBeforeRetry') }
+  } finally { if (isCurrent()) planBusy.value = false }
 }
 onMounted(refresh)
 </script>
