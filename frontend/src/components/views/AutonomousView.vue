@@ -226,7 +226,7 @@
       <ul v-if="triggerSources.length" class="autonomous-list">
         <li v-for="source in triggerSources" :key="source.id">
           <div class="autonomous-policy-row">
-            <div><strong>{{ source.id }}</strong><span>{{ source.state }} · {{ source.sourceType }} · {{ source.principal.ID }}</span>
+            <div><strong>{{ source.id }}</strong><span>{{ source.state }} · {{ source.sourceType }} · {{ source.principal.id }}</span>
               <span>{{ source.keyId }} · {{ t('autonomous.revision') }} {{ source.revision }} · {{ source.allowedEvents.length }} events</span></div>
             <div class="actions">
               <button class="btn btn-sm btn-secondary" type="button" :disabled="sourceBusy || source.state === 'revoked'" @click="beginSourceEdit(source)">{{ t('autonomous.triggers.edit') }}</button>
@@ -334,11 +334,15 @@ const targetGroups = ref<Array<Record<string, any>>>([])
 const targetReport = ref<unknown>(null)
 const targetSnapshot = ref<Record<string, any> | null>(null)
 const snapshotLookupID = ref('')
-const targetGroupForm = reactive({ name: '', clusterID: '', namespace: '', deploymentName: '' })
+const targetGroupForm = reactive({ name: '', clusterIDs: '', namespace: '' })
 const planPrincipalID = ref('')
 const expectedReplicas = ref(1)
 const desiredReplicas = ref(2)
 const pendingDraft = ref<{ ID: string; Revision: number } | null>(null)
+const triggerBusy = ref(false)
+const triggerSources = ref<Array<Record<string, any>>>([])
+const triggerEditing = ref<{ revision?: number; keyID?: string } | null>(null)
+const triggerForm = reactive({ id: '', sourceType: 'webhook', principalID: '', keyID: '', publicKey: '', eventType: '', eventVersion: '1', actionID: '', actionVersion: 1, operationID: '', operationVersion: 1, inputTemplate: '{}', targetReference: '', snapshotRef: '', maxEventAgeSeconds: 300, rateLimitPerMinute: 60, state: 'disabled' })
 function targetOwnerPayload(owner: OwnerOption) { return { Kind: owner.kind, OrgID: owner.orgId, TeamID: owner.teamId ?? '' } }
 \nconst canManagePolicies = computed(() => can(Perm.UsersManage) || can(Perm.ClusterManage))
 const canOperate = computed(() => can(Perm.Operate))
@@ -348,7 +352,7 @@ function ownerKey(owner: OwnerOption) { return [owner.kind, owner.orgId, owner.t
 function ownerLabel(owner: OwnerOption) { return owner.kind === 'team' ? `${owner.orgId} / ${owner.teamId}` : owner.orgId }
 function ownerPayload(owner: OwnerOption) { return { Kind: owner.kind, OrganizationID: owner.orgId, TeamID: owner.teamId ?? '' } }
 function principalSelector(id: string) {
-  const bytes = new TextEncoder().encode('service\\u0000' + id)
+  const bytes = new TextEncoder().encode('service\u0000' + id)
   const binary = Array.from(bytes, value => String.fromCharCode(value)).join('')
   return btoa(binary).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '')
 }
@@ -390,7 +394,7 @@ function beginSourceCreate() {
   sourceEditing.value = true
 }
 function beginSourceEdit(source: Record<string, any>) {
-  Object.assign(sourceForm, { id: source.id, sourceType: source.sourceType, principalID: source.principal.ID, keyId: source.keyId,
+  Object.assign(sourceForm, { id: source.id, sourceType: source.sourceType, principalID: source.principal.id, keyId: source.keyId,
     publicKeyBase64: '', allowedEvents: JSON.stringify(source.allowedEvents, null, 2),
     mappings: JSON.stringify(source.mappings, null, 2), targetBindings: JSON.stringify(source.targetBindings, null, 2),
     maxEventAgeSeconds: source.maxEventAgeSeconds, rateLimitPerMinute: source.rateLimitPerMinute,
@@ -539,6 +543,67 @@ async function createOrCommitPlan() {
   } catch (e) { error.value = errorText(e); notice.value = t('autonomous.plans.resolveBeforeRetry') }
   finally { targetBusy.value = false }
 }
+async function loadTriggerSources() {
+  if (selectedOwner.value?.kind !== 'organization') { triggerSources.value = []; return }
+  triggerBusy.value = true
+  try { triggerSources.value = await callApp('ListWebTriggerSources') as Array<Record<string, any>> }
+  catch (e) { error.value = errorText(e); triggerSources.value = [] }
+  finally { triggerBusy.value = false }
+}
+function newTriggerSource() {
+  triggerForm.id = ''; triggerForm.sourceType = 'webhook'; triggerForm.principalID = ''; triggerForm.keyID = ''; triggerForm.publicKey = ''
+  triggerForm.eventType = ''; triggerForm.eventVersion = '1'; triggerForm.actionID = ''; triggerForm.actionVersion = 1
+  triggerForm.operationID = ''; triggerForm.operationVersion = 1; triggerForm.inputTemplate = '{}'; triggerForm.targetReference = ''
+  triggerForm.snapshotRef = targetSnapshot.value?.ID ?? ''; triggerForm.maxEventAgeSeconds = 300; triggerForm.rateLimitPerMinute = 60; triggerForm.state = 'disabled'
+  triggerEditing.value = {}
+}
+function editTriggerSource(source: Record<string, any>) {
+  const event = source.allowedEvents?.[0] ?? {}
+  const mapKey = String(event.type ?? '') + '@' + String(event.version ?? '')
+  const candidate = source.mappings?.[mapKey]?.[0] ?? {}
+  const targetEntry = Object.entries(source.targetBindings ?? {})[0] ?? ['', {}]
+  triggerForm.id = source.id; triggerForm.sourceType = source.sourceType; triggerForm.principalID = source.principal?.id ?? ''
+  triggerForm.keyID = source.keyId; triggerForm.publicKey = source.publicKey; triggerForm.eventType = event.type ?? ''
+  triggerForm.eventVersion = event.version ?? '1'; triggerForm.actionID = candidate.catalogId ?? ''
+  triggerForm.actionVersion = candidate.version ?? 1; triggerForm.operationID = candidate.operationId ?? ''
+  triggerForm.operationVersion = candidate.operationVersion ?? 1; triggerForm.inputTemplate = JSON.stringify(candidate.inputTemplate ?? {}, null, 2)
+  triggerForm.targetReference = String(targetEntry[0]); triggerForm.snapshotRef = String((targetEntry[1] as any).snapshotRef ?? '')
+  triggerForm.maxEventAgeSeconds = source.maxEventAgeSeconds; triggerForm.rateLimitPerMinute = source.rateLimitPerMinute
+  triggerForm.state = source.state; triggerEditing.value = { revision: source.revision, keyID: source.keyId }
+}
+async function saveTriggerSource() {
+  if (selectedOwner.value?.kind !== 'organization') return
+  triggerBusy.value = true; error.value = ''
+  try {
+    const inputTemplate = JSON.parse(triggerForm.inputTemplate)
+    const key = triggerForm.eventType + '@' + triggerForm.eventVersion
+    await callApp('SetWebTriggerSource', {
+      id: triggerForm.id, sourceType: triggerForm.sourceType,
+      principal: { Kind: 'service', ID: triggerForm.principalID, OrgID: selectedOwner.value.orgId, TeamID: '' },
+      keyId: triggerForm.keyID, publicKey: triggerForm.publicKey,
+      allowedEvents: [{ type: triggerForm.eventType, version: triggerForm.eventVersion }],
+      mappings: { [key]: [{ catalogId: triggerForm.actionID, version: triggerForm.actionVersion, operationId: triggerForm.operationID, operationVersion: triggerForm.operationVersion, inputTemplate }] },
+      targetBindings: { [triggerForm.targetReference]: { snapshotRef: triggerForm.snapshotRef } },
+      maxEventAgeSeconds: triggerForm.maxEventAgeSeconds, rateLimitPerMinute: triggerForm.rateLimitPerMinute, state: triggerForm.state,
+    }, triggerEditing.value?.revision ?? 0)
+    triggerEditing.value = null; notice.value = t('autonomous.triggers.saved'); await loadTriggerSources()
+  } catch (e) { error.value = errorText(e) }
+  finally { triggerBusy.value = false }
+}
+async function setTriggerState(source: Record<string, any>, state: string) {
+  triggerBusy.value = true; error.value = ''
+  try { await callApp('SetWebTriggerSourceState', source.keyId, source.revision, state); await loadTriggerSources() }
+  catch (e) { error.value = errorText(e) }
+  finally { triggerBusy.value = false }
+}
+async function revokeTriggerSource(source: Record<string, any>) {
+  if (!window.confirm(t('autonomous.triggers.confirmRevoke'))) return
+  triggerBusy.value = true; error.value = ''
+  try { await callApp('RevokeWebTriggerSource', source.keyId, source.revision); await loadTriggerSources() }
+  catch (e) { error.value = errorText(e) }
+  finally { triggerBusy.value = false }
+}
+
 function beginCreate() {
   form.scopeKind = 'organization'; form.clusterId = ''; form.modeCeiling = 'observe'; form.maxRisk = 0
   form.requireVerification = true; form.requireRecovery = true; form.requireAudit = true
