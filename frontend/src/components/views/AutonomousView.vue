@@ -549,6 +549,8 @@ const error = ref('')
 const notice = ref('')
 const owners = ref<OwnerOption[]>([])
 const selectedOwnerKey = ref('')
+// Invalidate in-flight reads whenever the selected tenant scope changes.
+const ownerScopeGeneration = ref(0)
 const configuration = ref<Configuration | null>(null)
 const readiness = computed(() => summarizeAutonomyConfiguration(configuration.value))
 const authorizationGrants = ref<Array<Record<string, any>>>([])
@@ -631,6 +633,20 @@ async function loadOwners() {
   if (!selectedOwnerKey.value && values.length) selectedOwnerKey.value = ownerKey(values[0])
 }
 async function ownerChanged() {
+  ownerScopeGeneration.value += 1
+  configuration.value = null
+  authorizationGrants.value = []
+  localPermissionGrants.value = []
+  runPage.value = null
+  selectedRun.value = null
+  selectedSteps.value = []
+  attemptDetail.value = null
+  criticalAuditPage.value = null
+  targetGroups.value = []
+  targetReport.value = null
+  targetSnapshot.value = null
+  triggerReceipts.value = []
+  selectedTriggerSource.value = null
   beginTargetGroupCreate()
   await loadConfiguration()
   await loadAuthorizationDiagnostics()
@@ -640,7 +656,9 @@ async function ownerChanged() {
   if (tab.value === 'audit') await loadCriticalAudit()
 }
 async function loadAuthorizationDiagnostics() {
+  const generation = ownerScopeGeneration.value
   const owner = selectedOwner.value
+  const isCurrent = () => generation === ownerScopeGeneration.value && ownerKey(owner ?? { kind: '', orgId: '' }) === selectedOwnerKey.value
   authorizationGrants.value = []
   authorizationDiagnosticsError.value = ''
   localPermissionGrants.value = []
@@ -653,10 +671,13 @@ async function loadAuthorizationDiagnostics() {
       Kind: owner.kind, OrgID: owner.orgId, TeamID: owner.teamId ?? '',
     }) as Array<Record<string, any>>
   } catch (e) {
-    authorizationDiagnosticsError.value = errorText(e)
-    authorizationDiagnosticsBusy.value = false
-    principals = []
+    if (isCurrent()) {
+      authorizationDiagnosticsError.value = errorText(e)
+      authorizationDiagnosticsBusy.value = false
+    }
+    return
   }
+  if (!isCurrent()) return
   try {
     const batches = await Promise.all(principals.map(async principal => {
       const grants = await callApp('ListTechnicalIdentityGrants', {
@@ -672,16 +693,21 @@ async function loadAuthorizationDiagnostics() {
         principalRevision: principal.Revision ?? principal.revision ?? 0,
       }))
     }))
+    if (!isCurrent()) return
     authorizationGrants.value = batches.flat()
   } catch (e) {
-    authorizationGrants.value = []
-    authorizationDiagnosticsError.value = errorText(e)
+    if (isCurrent()) {
+      authorizationGrants.value = []
+      authorizationDiagnosticsError.value = errorText(e)
+    }
   } finally {
-    authorizationDiagnosticsBusy.value = false
+    if (isCurrent()) authorizationDiagnosticsBusy.value = false
   }
+  if (!isCurrent()) return
   localPermissionDiagnosticsBusy.value = true
   try {
     const grants = await callApp('ListTechnicalIdentityLocalPermissionGrantsForOwnerScope', owner.teamId ?? '') as Array<Record<string, any>>
+    if (!isCurrent()) return
     localPermissionGrants.value = grants.map(grant => ({
       ...grant,
       principalID: grant.PrincipalID ?? grant.principalId ?? '',
@@ -689,19 +715,27 @@ async function loadAuthorizationDiagnostics() {
       principalRevision: grant.CurrentPrincipalRevision ?? grant.currentPrincipalRevision ?? 0,
     }))
   } catch (e) {
-    localPermissionGrants.value = []
-    localPermissionDiagnosticsError.value = errorText(e)
+    if (isCurrent()) {
+      localPermissionGrants.value = []
+      localPermissionDiagnosticsError.value = errorText(e)
+    }
   } finally {
-    localPermissionDiagnosticsBusy.value = false
+    if (isCurrent()) localPermissionDiagnosticsBusy.value = false
   }
 }
 async function loadConfiguration() {
-  if (!selectedOwner.value) { configuration.value = null; return }
+  const generation = ownerScopeGeneration.value
+  const owner = selectedOwner.value
+  const key = owner ? ownerKey(owner) : ''
+  const isCurrent = () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value
+  if (!owner) { configuration.value = null; return }
   loading.value = true; error.value = ''
   try {
-    configuration.value = await callApp('GetAutonomyConfiguration', ownerPayload(selectedOwner.value), false) as unknown as Configuration
-  } catch (e) { error.value = errorText(e); configuration.value = null }
-  finally { loading.value = false }
+    const result = await callApp('GetAutonomyConfiguration', ownerPayload(owner), false) as unknown as Configuration
+    if (isCurrent()) configuration.value = result
+  } catch (e) {
+    if (isCurrent()) { error.value = errorText(e); configuration.value = null }
+  } finally { if (isCurrent()) loading.value = false }
 }
 async function refresh() {
   loading.value = true; error.value = ''
@@ -788,14 +822,18 @@ function criticalAuditResultLabel(result: string) {
 }
 
 async function loadCriticalAudit(cursor = '', append = false) {
-  if (!selectedOwner.value) { criticalAuditPage.value = null; return }
+  const generation = ownerScopeGeneration.value
+  const owner = selectedOwner.value
+  const key = owner ? ownerKey(owner) : ''
+  const isCurrent = () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value
+  if (!owner) { criticalAuditPage.value = null; return }
   criticalAuditBusy.value = true
   try {
     const query = { Text: criticalAuditFilter.value, ResourceID: criticalAuditResourceFilter.value, Result: criticalAuditResultFilter.value, ResourceType: criticalAuditResourceTypeFilter.value, ActorKind: criticalAuditActorKindFilter.value }
-    const page = await callApp('ListAutonomousCriticalAuditPage', ownerPayload(selectedOwner.value), query, cursor, 100) as { items: Array<Record<string, any>>; nextCursor: string; hasMore: boolean }
-    criticalAuditPage.value = append && criticalAuditPage.value ? { ...page, items: [...criticalAuditPage.value.items, ...page.items] } : page
-  } catch (e) { error.value = errorText(e); if (!append) criticalAuditPage.value = null }
-  finally { criticalAuditBusy.value = false }
+    const page = await callApp('ListAutonomousCriticalAuditPage', ownerPayload(owner), query, cursor, 100) as { items: Array<Record<string, any>>; nextCursor: string; hasMore: boolean }
+    if (isCurrent()) criticalAuditPage.value = append && criticalAuditPage.value ? { ...page, items: [...criticalAuditPage.value.items, ...page.items] } : page
+  } catch (e) { if (isCurrent()) { error.value = errorText(e); if (!append) criticalAuditPage.value = null } }
+  finally { if (isCurrent()) criticalAuditBusy.value = false }
 }
 async function loadMoreCriticalAudit() {
   const cursor = criticalAuditPage.value?.nextCursor
@@ -803,13 +841,17 @@ async function loadMoreCriticalAudit() {
 }
 
 async function loadRuns(cursor: { createdAt?: string; id?: string } = {}) {
-  if (!selectedOwner.value) { runPage.value = null; return }
+  const generation = ownerScopeGeneration.value
+  const owner = selectedOwner.value
+  const key = owner ? ownerKey(owner) : ''
+  const isCurrent = () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value
+  if (!owner) { runPage.value = null; return }
   runBusy.value = true
   try {
-    const page = await callApp('ListAutonomousRuns', ownerPayload(selectedOwner.value), { planId: '', states: [] }, cursor, 50) as { items: Array<Record<string, any>>; nextCursor: { createdAt?: string; id?: string } }
-    runPage.value = cursor.id && runPage.value ? { items: [...runPage.value.items, ...page.items], nextCursor: page.nextCursor } : page
-  } catch (e) { error.value = errorText(e) }
-  finally { runBusy.value = false }
+    const page = await callApp('ListAutonomousRuns', ownerPayload(owner), { planId: '', states: [] }, cursor, 50) as { items: Array<Record<string, any>>; nextCursor: { createdAt?: string; id?: string } }
+    if (isCurrent()) runPage.value = cursor.id && runPage.value ? { items: [...runPage.value.items, ...page.items], nextCursor: page.nextCursor } : page
+  } catch (e) { if (isCurrent()) error.value = errorText(e) }
+  finally { if (isCurrent()) runBusy.value = false }
 }
 async function loadMoreRuns() {
   const cursor = runPage.value?.nextCursor
@@ -834,12 +876,15 @@ async function loadAttempt(step: Record<string, any>) {
 }
 
 async function loadTargetGroups() {
+  const generation = ownerScopeGeneration.value
+  const key = selectedOwnerKey.value
+  const isCurrent = () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value
   targetBusy.value = true
   try {
     const page = await callApp('ListAutonomousTargetGroups', 100, '', false) as { Groups: Array<Record<string, any>> }
-    targetGroups.value = page.Groups ?? []
-  } catch (e) { error.value = errorText(e) }
-  finally { targetBusy.value = false }
+    if (isCurrent()) targetGroups.value = page.Groups ?? []
+  } catch (e) { if (isCurrent()) error.value = errorText(e) }
+  finally { if (isCurrent()) targetBusy.value = false }
 }
 function beginTargetGroupCreate() {
   targetGroupEditing.value = null
