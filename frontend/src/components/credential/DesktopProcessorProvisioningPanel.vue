@@ -184,7 +184,7 @@ function reasonLabel(reason: string) {
 }
 function principalID(grant: ProcessorGrant) { return grant.principal?.ID ?? grant.principal?.id ?? '—' }
 function grantClusterID(grant: ProcessorGrant) { return grant.targets?.ClusterIDs?.[0] ?? grant.targets?.clusterIds?.[0] ?? '' }
-function clusterName(id: string) { return localClusters.value.find(x => x.id === id)?.displayName ?? id || '—' }
+function clusterName(id: string) { return localClusters.value.find(x => x.id === id)?.displayName ?? (id || '—') }
 function grantState(grant: ProcessorGrant) {
   if (grant.state === 'active' && Date.parse(grant.expiresAt) <= Date.now()) return t('technicalIdentities.processor.expired')
   return grant.state

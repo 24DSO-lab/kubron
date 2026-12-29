@@ -12,6 +12,8 @@
       </button>
     </header>
 
+    <DesktopProcessorProvisioningPanel />
+
     <p v-if="loadError" class="form-error" role="alert">{{ loadError }}</p>
 
     <label v-if="owners.length" class="identity-scope">
@@ -182,6 +184,7 @@ import { errorText } from '../../composables/errorText'
 import { useNotifications } from '../../composables/useNotifications'
 import { useClusters } from '../../composables/useClusters'
 import CredentialProvisioningPanel from '../credential/CredentialProvisioningPanel.vue'
+import DesktopProcessorProvisioningPanel from '../credential/DesktopProcessorProvisioningPanel.vue'
 import type { ClusterStatus } from '../../types'
 
 interface OwnerScope {
