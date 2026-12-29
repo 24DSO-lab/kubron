@@ -634,6 +634,14 @@ async function loadOwners() {
 }
 async function ownerChanged() {
   ownerScopeGeneration.value += 1
+  loading.value = false
+  busy.value = false
+  planBusy.value = false
+  runBusy.value = false
+  targetBusy.value = false
+  authorizationDiagnosticsBusy.value = false
+  localPermissionDiagnosticsBusy.value = false
+  criticalAuditBusy.value = false
   configuration.value = null
   authorizationGrants.value = []
   localPermissionGrants.value = []
