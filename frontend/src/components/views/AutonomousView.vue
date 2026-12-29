@@ -220,7 +220,7 @@
           <div v-for="action in editorActions" :key="actionKey(action)" class="autonomous-action-editor">
             <div class="autonomous-section-head">
               <strong>{{ action.id }}@{{ action.version }}</strong>
-              <span>{{ t('autonomous.plans.executionClass.' + action.executionClass) }} · {{ t('autonomous.plans.risk') }} {{ action.risk.level }} ({{ action.risk.score }})</span>
+              <span>{{ executionClassText(action.executionClass) }} · {{ t('autonomous.plans.risk') }} {{ action.risk.level }} ({{ action.risk.score }})</span>
             </div>
             <p class="hint">{{ t('autonomous.plans.schemaHelp') }}</p>
             <details><summary>{{ t('autonomous.plans.inputSchema') }}</summary><pre class="autonomous-json">{{ JSON.stringify(action.inputSchema, null, 2) }}</pre></details>
@@ -659,6 +659,14 @@ async function loadTargetSnapshot() {
 }
 function operationKey(operation: CatalogOperation) { return operation.id + '@' + operation.version }
 function actionKey(action: CatalogAction) { return action.id + '@' + action.version }
+function executionClassText(value: string) {
+  switch (value) {
+    case 'read-only': return t('autonomous.plans.executionClass.read-only')
+    case 'planning-only': return t('autonomous.plans.executionClass.planning-only')
+    case 'mutating': return t('autonomous.plans.executionClass.mutating')
+    default: return value
+  }
+}
 const selectedOperation = computed(() => planCatalog.value?.operations.find(x => operationKey(x) === selectedOperationKey.value) ?? null)
 const editorActions = computed(() => {
   const operation = selectedOperation.value
