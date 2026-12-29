@@ -138,7 +138,8 @@
     "disabled": "Disabled",
     "securityNote": "Only a public key is stored. The ServicePrincipal must be active and Organization-owned. Configure its Action Grant and credential binding separately. Create the source disabled, verify configuration, then enable it.",
     "revoked": "Trigger source revoked.",
-    "title": "Trigger sources"
+    "title": "Trigger sources",
+    "eventCount": "{count} events"
   },
   "loading": "Loading…",
   "yes": "Yes",
@@ -187,5 +188,10 @@
     "clusterID": "Cluster ID",
     "deploymentName": "Deployment name",
     "requiresSingleTarget": "A Scale Plan requires exactly one resolved Deployment target."
+  },
+  "modes": {
+    "observe": "Observe",
+    "assisted": "Assisted",
+    "autonomous": "Autonomous"
   }
 }

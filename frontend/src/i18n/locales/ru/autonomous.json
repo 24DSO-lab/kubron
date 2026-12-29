@@ -138,7 +138,8 @@
     "disabled": "Отключён",
     "securityNote": "Хранится только публичный ключ. ServicePrincipal должен быть активным и принадлежать Organization. Action Grant и credential binding настраиваются отдельно. Создайте source отключённым, проверьте конфигурацию и только затем включите.",
     "revoked": "Trigger source отозван.",
-    "title": "Источники Trigger"
+    "title": "Источники Trigger",
+    "eventCount": "Событий: {count}"
   },
   "loading": "Загрузка…",
   "yes": "Да",
@@ -187,5 +188,10 @@
     "clusterID": "ID кластера",
     "deploymentName": "Имя Deployment",
     "requiresSingleTarget": "Для Scale Plan требуется ровно одна разрешённая цель Deployment."
+  },
+  "modes": {
+    "observe": "Наблюдение",
+    "assisted": "С поддержкой",
+    "autonomous": "Автономно"
   }
 }

@@ -138,7 +138,8 @@
     "disabled": "已禁用",
     "securityNote": "这里只存储公钥。ServicePrincipal 必须处于 active 状态且属于 Organization。Action Grant 和 credential binding 需单独配置。创建时保持禁用，验证配置后再启用。",
     "revoked": "Trigger source 已撤销。",
-    "title": "Trigger 来源"
+    "title": "Trigger 来源",
+    "eventCount": "事件数：{count}"
   },
   "loading": "正在加载…",
   "yes": "是",
@@ -187,5 +188,10 @@
     "clusterID": "集群 ID",
     "deploymentName": "Deployment 名称",
     "requiresSingleTarget": "Scale Plan 必须恰好解析出一个 Deployment 目标。"
+  },
+  "modes": {
+    "observe": "观察",
+    "assisted": "辅助",
+    "autonomous": "自主"
   }
 }

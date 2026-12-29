@@ -122,7 +122,7 @@
         </label>
         <label><span>{{ t('autonomous.policies.modeCeiling') }}</span>
           <select v-model="form.modeCeiling" class="form-input">
-            <option value="observe">Observe</option><option value="assisted">Assisted</option><option value="autonomous">Autonomous</option>
+            <option value="observe">{{ t('autonomous.modes.observe') }}</option><option value="assisted">{{ t('autonomous.modes.assisted') }}</option><option value="autonomous">{{ t('autonomous.modes.autonomous') }}</option>
           </select>
         </label>
         <label><span>{{ t('autonomous.policies.maxRisk') }}</span>
@@ -228,7 +228,7 @@
         <li v-for="source in triggerSources" :key="source.id">
           <div class="autonomous-policy-row">
             <div><strong>{{ source.id }}</strong><span>{{ source.state }} · {{ source.sourceType }} · {{ source.principal.ID }}</span>
-              <span>{{ source.keyId }} · {{ t('autonomous.revision') }} {{ source.revision }} · {{ source.allowedEvents.length }} events</span></div>
+              <span>{{ source.keyId }} · {{ t('autonomous.revision') }} {{ source.revision }} · {{ t('autonomous.triggers.eventCount', { count: source.allowedEvents.length }) }}</span></div>
             <div class="actions">
               <button class="btn btn-sm btn-secondary" type="button" :disabled="sourceBusy || source.state === 'revoked'" @click="beginSourceEdit(source)">{{ t('autonomous.triggers.edit') }}</button>
               <button class="btn btn-sm btn-secondary" type="button" :disabled="sourceBusy" @click="loadTriggerReceipts(source)">{{ t('autonomous.triggers.receipts') }}</button>
