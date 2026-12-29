@@ -188,7 +188,6 @@ func TestListLocalPermissionGrantsAuthorizesEmptyOwnerScope(t *testing.T) {
 	}
 }
 
-
 func TestListLocalPermissionGrantsForOwnerScopeUsesCurrentOwnerAndAuthorizesEmptyScope(t *testing.T) {
 	backend := &localPermissionListBackend{grants: []LocalPermissionGrant{
 		localPermissionListGrant("grant-a", "cluster-a", "team-old"),
