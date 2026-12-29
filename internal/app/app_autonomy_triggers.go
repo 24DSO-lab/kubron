@@ -220,12 +220,9 @@ func (a *App) SetWebTriggerSource(input WebTriggerSourceInput, expectedRevision 
 	return a.putWebTriggerSource(ctx, pg, backend, recorder, actor, input, expectedRevision)
 }
 
-func (a *App) SetWebTriggerSourceState(keyID string, expectedRevision uint64, state trigger.SourceState) (WebTriggerSourceView, error) {
-	ctx, cancel, pg, backend, recorder, actor, err := a.webTriggerSourceDependencies()
-	if err != nil {
-		return WebTriggerSourceView{}, err
-	}
-	defer cancel()
+func setWebTriggerSourceState(ctx context.Context, a *App, pg *pgstore.Store, backend *pgstore.TriggerBackend,
+	recorder audit.CriticalRecorder, actor identity.ActorRef, keyID string, expectedRevision uint64,
+	state trigger.SourceState) (WebTriggerSourceView, error) {
 	current, err := backend.GetSourceForManagement(ctx, keyID)
 	if err != nil || current.Revision != expectedRevision {
 		return WebTriggerSourceView{}, trigger.ErrConflict
@@ -242,12 +239,31 @@ func (a *App) SetWebTriggerSourceState(keyID string, expectedRevision uint64, st
 	return a.putWebTriggerSource(ctx, pg, backend, recorder, actor, input, expectedRevision)
 }
 
+func (a *App) SetWebTriggerSourceState(keyID string, expectedRevision uint64, state trigger.SourceState) (WebTriggerSourceView, error) {
+	ctx, cancel, pg, backend, recorder, actor, err := a.webTriggerSourceDependencies()
+	if err != nil {
+		return WebTriggerSourceView{}, err
+	}
+	defer cancel()
+	return setWebTriggerSourceState(ctx, a, pg, backend, recorder, actor, keyID, expectedRevision, state)
+}
+
 func (a *App) RevokeWebTriggerSource(keyID string, expectedRevision uint64) (WebTriggerSourceView, error) {
-	return a.SetWebTriggerSourceState(keyID, expectedRevision, trigger.SourceRevoked)
+	ctx, cancel, pg, backend, recorder, actor, err := a.webTriggerSourceDependencies()
+	if err != nil {
+		return WebTriggerSourceView{}, err
+	}
+	defer cancel()
+	return setWebTriggerSourceState(ctx, a, pg, backend, recorder, actor, keyID, expectedRevision, trigger.SourceRevoked)
 }
 
 func (a *App) PutWebTriggerSource(input WebTriggerSourceInput, expectedRevision uint64) (WebTriggerSourceView, error) {
-	return a.SetWebTriggerSource(input, expectedRevision)
+	ctx, cancel, pg, backend, recorder, actor, err := a.webTriggerSourceDependencies()
+	if err != nil {
+		return WebTriggerSourceView{}, err
+	}
+	defer cancel()
+	return a.putWebTriggerSource(ctx, pg, backend, recorder, actor, input, expectedRevision)
 }
 
 func (a *App) ListWebTriggerReceipts(sourceID string, limit int) ([]WebTriggerReceiptView, error) {
