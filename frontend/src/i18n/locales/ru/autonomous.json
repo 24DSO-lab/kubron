@@ -120,7 +120,7 @@
     "saved": "Trigger source сохранён с Critical Audit и проверкой ревизии.",
     "confirmRevoke": "Отозвать Trigger source? Новые события будут отклоняться, изменение аудируется.",
     "receipts": "Последние события Trigger",
-    "receiptHistory": "Последние Trigger events · {id}",
+    "receiptHistory": "Последние события для {id}",
     "plan": "Plan",
     "run": "Run",
     "openPlan": "Открыть Plan",

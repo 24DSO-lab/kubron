@@ -383,7 +383,7 @@ function selectTab(next: (typeof tabs)[number]['id']) {
   if (next === 'runs') void loadRuns()
 }
 function beginSourceCreate() {
-  Object.assign(sourceForm, { id: '', sourceType: '', principalID: '', keyId: '', publicKeyBase64: '', allowedEvents: '[]', mappings: '{}', targetBindings: '{}', maxEventAgeSeconds: 3600, rateLimitPerMinute: 60, state: 'enabled', expectedRevision: 0 })
+  Object.assign(sourceForm, { id: '', sourceType: '', principalID: '', keyId: '', publicKeyBase64: '', allowedEvents: '[]', mappings: '{}', targetBindings: '{}', maxEventAgeSeconds: 3600, rateLimitPerMinute: 60, state: 'disabled', expectedRevision: 0 })
   sourceEditing.value = true
 }
 function beginSourceEdit(source: Record<string, any>) {
@@ -408,6 +408,7 @@ async function openReceiptPlan(receipt: Record<string, any>) {
   await loadPlan()
 }
 async function loadTriggerSources() {
+  if (!organizationOwner.value) { triggerSources.value = []; return }
   sourceBusy.value = true
   try { triggerSources.value = await callApp('ListWebTriggerSources') as Array<Record<string, any>> }
   catch (e) { error.value = errorText(e); triggerSources.value = [] }
@@ -490,7 +491,7 @@ async function createTargetGroup() {
   try {
     await callApp('CreateAutonomousTargetGroup', targetOwnerPayload(selectedOwner.value), {
       Name: targetGroupForm.name,
-      Selector: { Members: [{ ClusterID: clusterID, Group: 'apps', Version: 'v1', Kind: 'Deployment', Resource: 'deployments', Namespace: targetGroupForm.namespace, Name: targetGroupForm.deploymentName }], Queries: [] },
+      Selector: { Members: [{ ClusterID: clusterID, Group: 'apps', Version: 'v1', Kind: 'Deployment', Namespace: targetGroupForm.namespace, Name: targetGroupForm.deploymentName }], Queries: [] },
       Sharing: { SharedWith: [] },
     })
     targetGroupForm.name = ''; targetGroupForm.deploymentName = ''; await loadTargetGroups()

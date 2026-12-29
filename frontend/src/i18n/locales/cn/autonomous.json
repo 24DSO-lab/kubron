@@ -120,7 +120,7 @@
     "saved": "Trigger source 已保存，并通过 Critical Audit 和修订版本校验。",
     "confirmRevoke": "撤销此 Trigger source？新事件将被拒绝，且更改会被审计。",
     "receipts": "最近的 Trigger 事件",
-    "receiptHistory": "最近的 Trigger 事件 · {id}",
+    "receiptHistory": "{id} 的最近事件",
     "plan": "Plan",
     "run": "Run",
     "openPlan": "打开 Plan",

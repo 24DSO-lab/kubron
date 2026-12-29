@@ -257,9 +257,9 @@ func (a *App) ListWebTriggerReceipts(sourceID string, limit int) ([]WebTriggerRe
 		return nil, err
 	}
 	defer cancel()
-	if _, err := backend.GetSourceByID(ctx, pg.OrgID(), sourceID); err != nil {
-		return nil, trigger.ErrNotFound
-	}
+	source, err := backend.GetSourceByID(ctx, pg.OrgID(), sourceID)
+	if err != nil { return nil, trigger.ErrNotFound }
+	if _, err := backend.GetSourceForManagement(ctx, source.KeyID); err != nil { return nil, trigger.ErrUnavailable }
 	receipts, err := backend.ListReceiptsForSource(ctx, pg.OrgID(), sourceID, limit)
 	if err != nil {
 		return nil, err

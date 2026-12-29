@@ -120,7 +120,7 @@
     "saved": "Trigger source saved with Critical Audit and revision fencing.",
     "confirmRevoke": "Revoke this Trigger source? New events will be rejected and the change is audited.",
     "receipts": "Recent Trigger events",
-    "receiptHistory": "Recent Trigger events · {id}",
+    "receiptHistory": "Recent events for {id}",
     "plan": "Plan",
     "run": "Run",
     "openPlan": "Open Plan",

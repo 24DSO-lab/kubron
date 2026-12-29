@@ -13,6 +13,7 @@ var allowedMethods = []string{
 	"ListWebTriggerSources",
 	"GetWebTriggerSource",
 	"SetWebTriggerSource",
+	"PutWebTriggerSource",
 	"SetWebTriggerSourceState",
 	"RevokeWebTriggerSource",
 	"ListAutonomousTargetGroups",
