@@ -62,7 +62,7 @@ func TestDesktopProcessorProvisioningWailsMethodsAreExportedAndRequirePermission
 			return err
 		},
 		"RevokeDesktopLocalPermissionGrant": func() error {
-			_, err := a.RevokeDesktopLocalPermissionGrant("grant-id", 1, "test-local-revoke")
+			_, err := a.RevokeDesktopLocalPermissionGrant("source-id", "grant-id", 1, "test-local-revoke")
 			return err
 		},
 		"ListDesktopLocalPermissionGrants": func() error { _, err := a.ListDesktopLocalPermissionGrants("source-id"); return err },
@@ -120,8 +120,26 @@ func TestDesktopProcessorProvisioningUsesAuditedServicesAndStrictResourceScope(t
 	if _, err := f.app.RevokeDesktopTriggerProcessingGrant(f.grant.ID, f.grant.Revision, "d3-wrong-grant-revoke"); err == nil {
 		t.Fatal("Processor revoke endpoint accepted an unrelated Source Action grant")
 	}
+	if _, err := f.app.CreateDesktopLocalPermissionGrant(processor.ID, d3ClusterID,
+		time.Now().UTC().Add(time.Hour).Format(time.RFC3339), "d3-processor-local-grant"); err == nil {
+		t.Fatal("LocalPermissionGrant was created for the Processor identity")
+	}
+	if _, err := f.app.ListDesktopLocalPermissionGrants(processor.ID); err == nil {
+		t.Fatal("Processor identity was accepted by the Source LocalPermissionGrant listing")
+	}
 
 	expires := time.Now().UTC().Add(24 * time.Hour).Format(time.RFC3339)
+	sourceLocalGrant, err := f.app.CreateDesktopLocalPermissionGrant(f.principal.Ref.ID, d3ClusterID,
+		time.Now().UTC().Add(time.Hour).Format(time.RFC3339), "d3-source-local-grant")
+	if err != nil {
+		t.Fatalf("create short-lived Source operate grant: %v", err)
+	}
+	if _, err := f.app.RevokeDesktopLocalPermissionGrant(processor.ID, sourceLocalGrant.ID, sourceLocalGrant.Revision, "d3-cross-source-revoke"); err == nil {
+		t.Fatal("Processor identity was able to revoke a Source LocalPermissionGrant")
+	}
+	if _, err := f.app.RevokeDesktopLocalPermissionGrant(f.principal.Ref.ID, sourceLocalGrant.ID, sourceLocalGrant.Revision, "d3-source-local-revoke"); err != nil {
+		t.Fatalf("revoke Source LocalPermissionGrant through its exact principal scope: %v", err)
+	}
 	grant, err := f.app.CreateDesktopTriggerProcessingGrant(processor.ID, d3ClusterID, expires, "d3-processor-grant-create")
 	if err != nil {
 		t.Fatalf("create cluster-scoped processing Grant: %v", err)

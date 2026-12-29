@@ -442,7 +442,7 @@ async function revokeLocalOperate(grant: LocalPermissionGrant) {
   if (!(await askConfirm(t('technicalIdentities.confirmRevokeLocalOperate')))) return
   localPermissionBusy.value = true
   try {
-    await callApp('RevokeDesktopLocalPermissionGrant', grant.id, grant.revision, crypto.randomUUID())
+    await callApp('RevokeDesktopLocalPermissionGrant', selected.value.id, grant.id, grant.revision, crypto.randomUUID())
     await loadLocalPermissions()
   } catch (e) {
     notifications.notifyError(errorText(e))
