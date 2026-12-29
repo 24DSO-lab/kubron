@@ -881,3 +881,36 @@ func writeTriggerReceipt(ctx context.Context, tx pgx.Tx, event trigger.Trigger, 
 	}
 	return nil
 }
+
+
+// ListReceipts returns a bounded recent history for the authenticated management surface.
+// It intentionally returns durable receipt documents only; lease/fencing internals are
+// projected out by the application layer.
+func (b *TriggerBackend) ListReceipts(ctx context.Context, sourceID string, limit int) ([]trigger.Receipt, error) {
+	if b == nil || b.s == nil || b.s.pool == nil || limit < 1 || limit > 100 ||
+		(sourceID != "" && !identity.ValidID(sourceID)) || ctx.Err() != nil {
+		return nil, trigger.ErrInvalid
+	}
+	rows, err := b.s.pool.Query(ctx, `
+		SELECT document FROM trigger_inbox
+		WHERE organization_id=$1 AND ($2='' OR source_id=$2)
+		ORDER BY updated_at DESC, source_id, trigger_id
+		LIMIT $3
+	`, b.s.orgID, sourceID, limit)
+	if err != nil {
+		return nil, trigger.ErrUnavailable
+	}
+	defer rows.Close()
+	out := make([]trigger.Receipt, 0, limit)
+	for rows.Next() {
+		receipt, scanErr := scanTriggerReceipt(rows)
+		if scanErr != nil || receipt.ValidateSnapshot() != nil || receipt.OrganizationID != b.s.orgID {
+			return nil, trigger.ErrUnavailable
+		}
+		out = append(out, receipt)
+	}
+	if rows.Err() != nil {
+		return nil, trigger.ErrUnavailable
+	}
+	return out, nil
+}

@@ -10,6 +10,7 @@ package server
 // проверяет права через authz.
 var allowedMethods = []string{
 	"ListWebTriggerSources",
+	"ListWebTriggerReceipts",
 	"GetWebTriggerSource",
 	"SetWebTriggerSource",
 	"SetWebTriggerSourceState",
