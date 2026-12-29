@@ -667,12 +667,14 @@ async function ownerChanged() {
   triggerReceipts.value = []
   selectedTriggerSource.value = null
   beginTargetGroupCreate()
-  await loadConfiguration()
-  await loadAuthorizationDiagnostics()
-  await loadRuns()
-  await loadTargetGroups()
-  await loadTriggerSources()
-  if (tab.value === 'audit') await loadCriticalAudit()
+  await Promise.all([
+    loadConfiguration(),
+    loadAuthorizationDiagnostics(),
+    loadRuns(),
+    loadTargetGroups(),
+    loadTriggerSources(),
+    ...(tab.value === 'audit' ? [loadCriticalAudit()] : []),
+  ])
 }
 async function loadAuthorizationDiagnostics() {
   const generation = ownerScopeGeneration.value
@@ -758,7 +760,17 @@ async function loadConfiguration() {
 }
 async function refresh() {
   loading.value = true; error.value = ''
-  try { await loadOwners(); await loadConfiguration(); await loadAuthorizationDiagnostics(); await loadRuns(); await loadTargetGroups(); await loadTriggerSources(); if (tab.value === 'audit') await loadCriticalAudit() } catch (e) { error.value = errorText(e) }
+  try {
+    await loadOwners()
+    await Promise.all([
+      loadConfiguration(),
+      loadAuthorizationDiagnostics(),
+      loadRuns(),
+      loadTargetGroups(),
+      loadTriggerSources(),
+      ...(tab.value === 'audit' ? [loadCriticalAudit()] : []),
+    ])
+  } catch (e) { error.value = errorText(e) }
   finally { loading.value = false }
 }
 function selectTab(next: (typeof tabs)[number]['id']) {
