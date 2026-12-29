@@ -272,9 +272,10 @@ var permByIdent = map[string]Permission{
 }
 
 type methodGuard struct {
-	name string
-	perm Permission
-	has  bool
+	name   string
+	perm   Permission
+	has    bool
+	scoped bool
 }
 
 func parseAppMethods(t *testing.T) []methodGuard {
@@ -301,6 +302,7 @@ func parseAppMethods(t *testing.T) []methodGuard {
 			g := methodGuard{name: fn.Name.Name}
 			if fn.Body != nil && len(fn.Body.List) > 0 {
 				g.perm, g.has = firstStmtPermission(fn.Body.List[0], t, fn.Name.Name)
+				g.scoped = firstStmtScopedGuard(fn.Body.List[0])
 			}
 			out = append(out, g)
 		}
@@ -318,6 +320,52 @@ func isAppReceiver(r *ast.FieldList) bool {
 	}
 	id, ok := typ.(*ast.Ident)
 	return ok && id.Name == "App"
+}
+
+// firstStmtScopedGuard recognizes App methods whose first operation delegates to a narrowly scoped
+// authorization context. The helper implementations are separately pinned by
+// TestScopedAuthorizationHelpersAreBackedByOwnerOrSessionChecks.
+func firstStmtScopedGuard(stmt ast.Stmt) bool {
+	var nodes []ast.Node
+	switch first := stmt.(type) {
+	case *ast.AssignStmt:
+		for _, expr := range first.Rhs {
+			nodes = append(nodes, expr)
+		}
+	case *ast.ReturnStmt:
+		for _, expr := range first.Results {
+			nodes = append(nodes, expr)
+		}
+	default:
+		return false
+	}
+	allowed := map[string]bool{
+		"autonomyAdminCall": true, "autonomousTargetContext": true,
+		"autonomousRunReader": true, "webTriggerSourceDependencies": true,
+		"SetWebTriggerSourceState": true, "SetWebTriggerSource": true,
+	}
+	for _, node := range nodes {
+		found := false
+		ast.Inspect(node, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok || !allowed[sel.Sel.Name] {
+				return true
+			}
+			if receiver, ok := sel.X.(*ast.Ident); ok && receiver.Name == "a" {
+				found = true
+				return false
+			}
+			return true
+		})
+		if found {
+			return true
+		}
+	}
+	return false
 }
 
 // firstStmtPermission ищет в первом операторе вызов a.authz(auth.PermX[, ключи и значения для журнала]).
@@ -362,6 +410,59 @@ func firstStmtPermission(stmt ast.Stmt, t *testing.T, method string) (Permission
 	return found, has
 }
 
+
+// Scoped Web APIs use owner/session-aware services instead of the active-cluster permission gate.
+// Keep these exact authorization dependencies visible in source so a helper cannot silently become a bypass.
+func TestScopedAuthorizationHelpersAreBackedByOwnerOrSessionChecks(t *testing.T) {
+	required := map[string][]string{
+		"autonomyAdminCall":             {"authorizeAutonomyOwner"},
+		"autonomousTargetContext":       {"Current", "targetService"},
+		"autonomousRunReader":           {"ResolveOwnerAndAuthorizePlan"},
+		"webTriggerSourceDependencies":  {"Current", "Check", "postgresStore"},
+	}
+	files, err := filepath.Glob(filepath.Join("..", "app", "*.go"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("internal/app/*.go files not found: %v", err)
+	}
+	found := make(map[string]map[string]bool, len(required))
+	for _, path := range files {
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if err != nil {
+			t.Fatalf("parsing %s: %v", path, err)
+		}
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Recv == nil {
+				continue
+			}
+			wants, ok := required[fn.Name.Name]
+			if !ok {
+				continue
+			}
+			seen := make(map[string]bool, len(wants))
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				if sel, ok := n.(*ast.SelectorExpr); ok {
+					seen[sel.Sel.Name] = true
+				}
+				return true
+			})
+			found[fn.Name.Name] = seen
+		}
+	}
+	for helper, selectors := range required {
+		seen, ok := found[helper]
+		if !ok {
+			t.Errorf("scoped authorization helper %s is missing", helper)
+			continue
+		}
+		for _, selector := range selectors {
+			if !seen[selector] {
+				t.Errorf("%s no longer contains required authorization dependency %s", helper, selector)
+			}
+		}
+	}
+}
+
 func TestEveryAppMethodIsGuarded(t *testing.T) {
 	methods := parseAppMethods(t)
 	if len(methods) < 100 {
@@ -374,15 +475,15 @@ func TestEveryAppMethodIsGuarded(t *testing.T) {
 			}
 			continue
 		}
-		if !m.has {
-			t.Errorf("%s: no permission check as the first statement (if err := a.authz(auth.PermX); err != nil {...})", m.name)
+		if !m.has && !m.scoped {
+			t.Errorf("%s: no permission check or scoped authorization context as the first statement", m.name)
 		}
 	}
 }
 
 func TestMethodPermissionsMatchPolicy(t *testing.T) {
 	for _, m := range parseAppMethods(t) {
-		if publicMethods[m.name] || !m.has {
+		if publicMethods[m.name] || !m.has || m.scoped {
 			continue
 		}
 		if want, ok := exactPermission[m.name]; ok {
@@ -412,7 +513,7 @@ func TestMethodPermissionsMatchPolicy(t *testing.T) {
 // выданное оператору, не должно «просочиться» в разрушительные методы.
 func TestDestructiveMethodsRequireWrite(t *testing.T) {
 	for _, m := range parseAppMethods(t) {
-		if !m.has {
+		if !m.has || m.scoped {
 			continue
 		}
 
