@@ -428,18 +428,13 @@ func verifyDesktopTriggerProcessorProcessingGrant(ctx context.Context, grants in
 	}
 	for _, item := range items {
 		if item.Validate() != nil || item.Principal != ref || item.State != authorization.GrantActive ||
-			!item.ExpiresAt.After(now) || item.Targets.OrgID != target.LocalOrgID || len(item.Targets.ClusterIDs) == 0 ||
+			!item.ExpiresAt.After(now) || item.Targets.OrgID != target.LocalOrgID ||
+			len(item.Targets.TeamIDs) != 0 || len(item.Targets.ClusterIDs) != 1 ||
+			!identity.ValidID(item.Targets.ClusterIDs[0]) || len(item.Targets.Namespaces) != 0 ||
+			len(item.Targets.Objects) != 0 || len(item.Actions) != 1 ||
+			item.Actions[0].OperationID != authorization.ProcessingOperationID ||
+			item.Actions[0].ActionID != authorization.ProcessingActionID ||
 			!identity.ValidID(item.LastAuditEventID) {
-			continue
-		}
-		processing := false
-		for _, action := range item.Actions {
-			if action.OperationID == authorization.ProcessingOperationID && action.ActionID == authorization.ProcessingActionID {
-				processing = true
-				break
-			}
-		}
-		if !processing {
 			continue
 		}
 		outcome, err := outcomes.GetOutcome(ctx, target.LocalOrgID, item.LastAuditEventID)

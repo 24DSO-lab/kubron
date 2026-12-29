@@ -189,6 +189,7 @@ func TestDesktopTriggerProcessingGrantRequiresActiveUnexpiredAuditedReservedScop
 		"expired": func() authorization.Grant { x := grant; x.ExpiresAt = time.Now().UTC().Add(-time.Minute); return x }(),
 		"revoked": func() authorization.Grant { x := grant; x.State = authorization.GrantRevoked; return x }(),
 		"wrong action": func() authorization.Grant { x := grant; x.Actions = []authorization.OperationAction{{OperationID: "kubernetes.deployment.scale", ActionID: "kubernetes.deployment.scale"}}; return x }(),
+		"extra action": func() authorization.Grant { x := grant; x.Actions = append(x.Actions, authorization.OperationAction{OperationID: "other", ActionID: "other"}); return x }(),
 		"team scope": func() authorization.Grant { x := grant; x.Targets.TeamIDs = []string{"team-unexpected"}; return x }(),
 		"missing audit": func() authorization.Grant { x := grant; x.LastAuditEventID = ""; return x }(),
 	}
