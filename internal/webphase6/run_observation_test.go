@@ -394,6 +394,13 @@ func TestPostgresTeamRunVisibilityReadsMembershipLiveAndKeepsOrganizationAdminSc
 		t.Fatalf("save test users: %v", err)
 	}
 	directory := pg.Directory()
+	// UserStore.Save also places a new user in the legacy Default Team. Remove
+	// that transitional membership so this test isolates its explicit Team A scope.
+	for _, userID := range []string{"visibility-team-user", "visibility-org-admin"} {
+		if err := directory.RemoveMember(directory.DefaultTeam(), userID); err != nil {
+			t.Fatalf("remove transitional Default Team membership for %s: %v", userID, err)
+		}
+	}
 	teamA, err := directory.CreateTeam("Visibility A")
 	if err != nil {
 		t.Fatal(err)
