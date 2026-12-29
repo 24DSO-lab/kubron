@@ -422,7 +422,7 @@ async function loadOwners() {
   owners.value = values
   if (!selectedOwnerKey.value && values.length) selectedOwnerKey.value = ownerKey(values[0])
 }
-async function ownerChanged() { await loadConfiguration(); await loadRuns(); await loadTargetGroups(); await loadTriggerSources() }
+async function ownerChanged() { beginTargetGroupCreate(); await loadConfiguration(); await loadRuns(); await loadTargetGroups(); await loadTriggerSources() }
 async function loadConfiguration() {
   if (!selectedOwner.value) { configuration.value = null; return }
   loading.value = true; error.value = ''
@@ -647,7 +647,8 @@ function beginEdit(policy: PolicyRow) {
   editing.value = { id: policy.ID, revision: policy.Revision, constraints: { ...constraints } }
 }
 function parseAdvancedConstraints(raw: string): Record<string, any> {
-  const parsed: unknown = JSON.parse(raw)
+  let parsed: unknown
+  try { parsed = JSON.parse(raw) } catch { throw new Error(t('autonomous.invalidConstraintsJSON')) }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(t('autonomous.invalidConstraintsJSON'))
   return parsed as Record<string, any>
 }
