@@ -176,3 +176,58 @@ func TestCriticalCorruptionAndDriverErrorsFailClosed(t *testing.T) {
 		}
 	}
 }
+
+
+func TestCriticalHistoryPageFiltersAndKeysetCursor(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t, keyString("critical-history-page"))
+	ctx := context.Background()
+	recorder := s.CriticalRecorder()
+	reader, ok := recorder.(audit.CriticalHistoryPageReader)
+	if !ok {
+		t.Fatal("PostgreSQL critical recorder does not implement CriticalHistoryPageReader")
+	}
+	entries := []struct {
+		id, action, resourceType, resourceID, actor string
+		result audit.CriticalResult
+	}{
+		{"page-one", "identity.create", "principal", "principal-a", "user-a", audit.CriticalSucceeded},
+		{"page-two", "target.update", "target_group", "target-a", "user-b", audit.CriticalFailed},
+		{"page-three", "identity.revoke", "principal", "principal-b", "user-a", ""},
+	}
+	for i, entry := range entries {
+		in := criticaltest.Intent("org-page", entry.id)
+		in.TeamID, in.Action, in.ResourceType, in.ResourceID, in.ActorID = "team-page", entry.action, entry.resourceType, entry.resourceID, entry.actor
+		in.OccurredAt = in.OccurredAt.Add(time.Duration(i) * time.Second)
+		if err := recorder.AppendIntent(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+		if entry.result != "" {
+			out := criticaltest.Outcome(entry.id, entry.result)
+			if err := recorder.AppendOutcome(ctx, out); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	first, err := reader.ListHistoryPage(ctx, "org-page", "team-page", audit.CriticalHistoryQuery{}, 0, 2)
+	if err != nil || len(first) != 2 || first[0].Intent.EventID != "ev-page-three" || first[1].Intent.EventID != "ev-page-two" {
+		t.Fatalf("first newest page = %+v, %v", first, err)
+	}
+	second, err := reader.ListHistoryPage(ctx, "org-page", "team-page", audit.CriticalHistoryQuery{}, first[1].Sequence, 2)
+	if err != nil || len(second) != 1 || second[0].Intent.EventID != "ev-page-one" {
+		t.Fatalf("second keyset page = %+v, %v", second, err)
+	}
+	filtered, err := reader.ListHistoryPage(ctx, "org-page", "team-page", audit.CriticalHistoryQuery{
+		Text: "revoke", ResourceType: "principal", ActorKind: "user", Result: "pending",
+	}, 0, 10)
+	if err != nil || len(filtered) != 1 || filtered[0].Intent.EventID != "ev-page-three" || filtered[0].Outcome != nil {
+		t.Fatalf("server-side pending/text filters = %+v, %v", filtered, err)
+	}
+	byResource, err := reader.ListHistoryPage(ctx, "org-page", "team-page", audit.CriticalHistoryQuery{ResourceID: "target-a"}, 0, 10)
+	if err != nil || len(byResource) != 1 || byResource[0].Intent.EventID != "ev-page-two" {
+		t.Fatalf("resource id filter = %+v, %v", byResource, err)
+	}
+	if _, err := reader.ListHistoryPage(ctx, "org-page", "team-page", audit.CriticalHistoryQuery{Result: "success"}, 0, 10); !errors.Is(err, audit.ErrCriticalInvalid) {
+		t.Fatalf("invalid result filter = %v, want ErrCriticalInvalid", err)
+	}
+}
