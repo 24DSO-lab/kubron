@@ -139,8 +139,23 @@ type CriticalIntentReader interface {
 
 // CriticalHistoryRecord is one immutable intent and its optional durable outcome.
 type CriticalHistoryRecord struct {
-	Intent  CriticalIntent
-	Outcome *CriticalOutcome
+	Sequence uint64
+	Intent   CriticalIntent
+	Outcome  *CriticalOutcome
+}
+
+// CriticalHistoryQuery contains bounded server-side filters for an immutable audit history.
+type CriticalHistoryQuery struct {
+	Text         string
+	ResourceID   string
+	Result       string
+	ResourceType string
+	ActorKind    string
+}
+
+// CriticalHistoryPageReader provides keyset pagination over one exact owner scope.
+type CriticalHistoryPageReader interface {
+	ListHistoryPage(ctx context.Context, orgID, teamID string, query CriticalHistoryQuery, beforeSequence uint64, limit int) ([]CriticalHistoryRecord, error)
 }
 
 // CriticalHistoryReader exposes a bounded, tenant-scoped view of immutable critical audit records.
