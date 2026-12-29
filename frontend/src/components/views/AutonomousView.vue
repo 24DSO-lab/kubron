@@ -74,6 +74,28 @@
           </template>
           <p v-else class="notice notice-pending">{{ authorizationDiagnosticsError }}</p>
         </section>
+        <section class="autonomous-subsections">
+          <h5>{{ t('autonomous.overview.localPermissionTitle') }}</h5>
+          <p class="hint">{{ t('autonomous.overview.localPermissionScope') }}</p>
+          <div v-if="localPermissionDiagnosticsBusy" class="hint">{{ t('autonomous.loading') }}</div>
+          <p v-else-if="selectedOwner?.kind !== 'organization'" class="hint">{{ t('autonomous.overview.localPermissionTeamScopeUnavailable') }}</p>
+          <template v-else-if="!localPermissionDiagnosticsError">
+            <div class="autonomous-summary">
+              <div class="autonomous-stat"><strong>{{ localPermissionSummary.unexpired }}</strong><span>{{ t('autonomous.overview.localPermissionUnexpired') }}</span></div>
+              <div class="autonomous-stat"><strong>{{ localPermissionSummary.expiringSoon }}</strong><span>{{ t('autonomous.overview.localPermissionExpiring') }}</span></div>
+              <div class="autonomous-stat"><strong>{{ localPermissionSummary.expired }}</strong><span>{{ t('autonomous.overview.localPermissionExpired') }}</span></div>
+              <div class="autonomous-stat"><strong>{{ localPermissionSummary.revoked }}</strong><span>{{ t('autonomous.overview.localPermissionRevoked') }}</span></div>
+            </div>
+            <ul v-if="localPermissionSummary.items.length" class="autonomous-list">
+              <li v-for="grant in localPermissionSummary.items" :key="grant.id">
+                <strong>{{ grant.id }} · {{ grantStatusLabel(grant.status) }}</strong>
+                <span>{{ grant.principalID }} · {{ grant.clusterID }} · {{ t('autonomous.overview.expiresAt') }}: {{ grant.expiresAt ? (formatDateTime(grant.expiresAt) || t('autonomous.unknown')) : t('autonomous.unknown') }}</span>
+              </li>
+            </ul>
+            <p v-else class="hint">{{ t('autonomous.overview.noLocalPermissionGrants') }}</p>
+          </template>
+          <p v-else class="notice notice-pending">{{ localPermissionDiagnosticsError }}</p>
+        </section>
         <p class="notice notice-pending">{{ t('autonomous.overview.authorizationUnknown') }}</p>
       </section>
       <h4>{{ t('autonomous.overview.policyCeilings') }}</h4>
@@ -482,7 +504,7 @@ import { callApp, type AppMethodArgs } from '../../platform/api'
 import { errorText } from '../../composables/errorText'
 import { formatDateTime } from '../../i18n/format'
 import { can } from '../../composables/useAuth'
-import { summarizeAutonomyConfiguration, summarizeAuthorizationGrants } from './autonomousReadiness'
+import { summarizeAutonomyConfiguration, summarizeAuthorizationGrants, summarizeLocalPermissionGrants } from './autonomousReadiness'
 import { Perm } from '../../types/auth'
 
 interface OwnerOption { kind: string; orgId: string; teamId?: string }
@@ -532,6 +554,10 @@ const authorizationGrants = ref<Array<Record<string, any>>>([])
 const authorizationDiagnosticsBusy = ref(false)
 const authorizationDiagnosticsError = ref('')
 const grantSummary = computed(() => summarizeAuthorizationGrants(authorizationGrants.value, Date.now()))
+const localPermissionGrants = ref<Array<Record<string, any>>>([])
+const localPermissionDiagnosticsBusy = ref(false)
+const localPermissionDiagnosticsError = ref('')
+const localPermissionSummary = computed(() => summarizeLocalPermissionGrants(localPermissionGrants.value, Date.now()))
 const editing = ref<{ id?: string; revision?: number; constraints?: Record<string, any> } | null>(null)
 const form = reactive({ scopeKind: 'organization', clusterId: '', modeCeiling: 'observe', maxRisk: 0, requireVerification: true, requireRecovery: true, requireAudit: true, advancedJSON: '{}' })
 const profileEditing = ref<{ id?: string; revision?: number; constraints?: Record<string, any> } | null>(null)
@@ -632,12 +658,22 @@ async function loadAuthorizationDiagnostics() {
   const owner = selectedOwner.value
   authorizationGrants.value = []
   authorizationDiagnosticsError.value = ''
+  localPermissionGrants.value = []
+  localPermissionDiagnosticsError.value = ''
   if (!owner) return
   authorizationDiagnosticsBusy.value = true
+  let principals: Array<Record<string, any>> = []
   try {
-    const principals = await callApp('ListTechnicalIdentities', {
+    principals = await callApp('ListTechnicalIdentities', {
       Kind: owner.kind, OrgID: owner.orgId, TeamID: owner.teamId ?? '',
     }) as Array<Record<string, any>>
+  } catch (e) {
+    authorizationDiagnosticsError.value = errorText(e)
+    if (owner.kind === 'organization') localPermissionDiagnosticsError.value = errorText(e)
+    authorizationDiagnosticsBusy.value = false
+    return
+  }
+  try {
     const batches = await Promise.all(principals.map(async principal => {
       const grants = await callApp('ListTechnicalIdentityGrants', {
         Kind: principal.Kind ?? principal.kind,
@@ -658,6 +694,31 @@ async function loadAuthorizationDiagnostics() {
     authorizationDiagnosticsError.value = errorText(e)
   } finally {
     authorizationDiagnosticsBusy.value = false
+  }
+  if (owner.kind !== 'organization') return
+  localPermissionDiagnosticsBusy.value = true
+  try {
+    const servicePrincipals = principals.filter(principal => String(principal.Kind ?? principal.kind ?? '').toLowerCase() === 'service')
+    const batches = await Promise.all(servicePrincipals.map(async principal => {
+      const grants = await callApp('ListTechnicalIdentityLocalPermissionGrants', {
+        Kind: principal.Kind ?? principal.kind,
+        ID: principal.ID ?? principal.id,
+        OrgID: principal.OrgID ?? principal.orgId,
+        TeamID: principal.TeamID ?? principal.teamId ?? '',
+      }, '') as Array<Record<string, any>>
+      return grants.map(grant => ({
+        ...grant,
+        principalID: principal.ID ?? principal.id ?? '',
+        principalState: principal.State ?? principal.state ?? 'unknown',
+        principalRevision: principal.Revision ?? principal.revision ?? 0,
+      }))
+    }))
+    localPermissionGrants.value = batches.flat()
+  } catch (e) {
+    localPermissionGrants.value = []
+    localPermissionDiagnosticsError.value = errorText(e)
+  } finally {
+    localPermissionDiagnosticsBusy.value = false
   }
 }
 async function loadConfiguration() {

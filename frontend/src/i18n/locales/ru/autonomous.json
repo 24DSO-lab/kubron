@@ -54,7 +54,7 @@
     "unresolvedBindings": "Активные привязки без активного профиля",
     "profile": "Профиль",
     "noBindings": "Для этой области владельца привязки профилей не настроены.",
-    "authorizationUnknown": "Этот экран не вычисляет право на исполнение. Здесь показаны метаданные технических Action Grant, но не сроки действия LocalPermissionGrant, валидность credentials, Kubernetes RBAC или доступность dispatch. Считайте эти условия неизвестными: сервер повторно проверяет их перед исполнением.",
+    "authorizationUnknown": "Этот экран не вычисляет разрешение на исполнение. Здесь показаны метаданные Action Grant и LocalPermissionGrant только для кластеров Organization; grants кластеров Team вне выбранной области, валидность credentials, Kubernetes RBAC и доступность dispatch остаются неизвестными. Сервер повторно проверяет prerequisites перед исполнением.",
     "grantExpiryTitle": "Сроки Action Grant (только метаданные)",
     "grantsUnexpired": "Не истёк",
     "grantsExpiring": "Истекает в течение 7 дней",
@@ -70,7 +70,15 @@
       "principal-inactive": "Identity не активна",
       "unknown": "Неизвестно",
       "principal-stale": "Ревизия identity изменилась"
-    }
+    },
+    "localPermissionTitle": "Срок действия LocalPermissionGrant (только метаданные)",
+    "localPermissionScope": "Только ServicePrincipal уровня Organization и кластеры, принадлежащие Organization. Grants для кластеров Team доступны только в соответствующей области Team.",
+    "localPermissionUnexpired": "Не истёк",
+    "localPermissionExpiring": "Истекает в течение 7 дней",
+    "localPermissionExpired": "Истёк",
+    "localPermissionRevoked": "Отозван",
+    "noLocalPermissionGrants": "Для кластеров Organization LocalPermissionGrant не найдены.",
+    "localPermissionTeamScopeUnavailable": "Для диагностики LocalPermissionGrant кластеров Team требуется соответствующая область ServicePrincipal уровня Organization."
   },
   "policies": {
     "title": "Политики",

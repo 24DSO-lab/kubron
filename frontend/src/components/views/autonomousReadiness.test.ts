@@ -38,3 +38,20 @@ describe('summarizeAuthorizationGrants', () => {
     expect(result.items.map(item => item.status)).toEqual(['unexpired', 'expiring-soon', 'expired', 'revoked', 'principal-inactive', 'principal-stale'])
   })
 })
+
+describe('summarizeLocalPermissionGrants', () => {
+  it('classifies expiry and principal revision using current owner-scoped metadata', () => {
+    const now = Date.parse('2026-12-29T00:00:00Z')
+    const result = summarizeLocalPermissionGrants([
+      { ID: 'grant-active', PrincipalID: 'service-a', State: 'active', ExpiresAt: '2027-01-20T00:00:00Z', PrincipalRevision: 3, principalRevision: 3, principalState: 'active' },
+      { ID: 'grant-expiring', PrincipalID: 'service-a', State: 'active', ExpiresAt: '2026-12-31T00:00:00Z', PrincipalRevision: 3, principalRevision: 3, principalState: 'active' },
+      { ID: 'grant-stale', PrincipalID: 'service-a', State: 'active', ExpiresAt: '2027-01-20T00:00:00Z', PrincipalRevision: 2, principalRevision: 3, principalState: 'active' },
+      { ID: 'grant-revoked', PrincipalID: 'service-a', State: 'revoked', ExpiresAt: '2027-01-20T00:00:00Z', PrincipalRevision: 3, principalRevision: 3, principalState: 'active' },
+    ], now)
+    expect(result.unexpired).toBe(1)
+    expect(result.expiringSoon).toBe(1)
+    expect(result.revoked).toBe(1)
+    expect(result.unknown).toBe(1)
+    expect(result.items.find(item => item.id === 'grant-stale')?.status).toBe('principal-stale')
+  })
+})

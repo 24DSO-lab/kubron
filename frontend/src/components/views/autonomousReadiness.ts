@@ -71,3 +71,13 @@ export function summarizeAuthorizationGrants(grants: Array<Record<string, unknow
     items,
   }
 }
+
+export function summarizeLocalPermissionGrants(grants: Array<Record<string, unknown>>, nowMs: number): AuthorizationGrantSummary {
+  const normalized = grants.map(grant => ({
+    ...grant,
+    principalID: String(field(grant, 'PrincipalID', 'principalId') ?? grant.principalID ?? ''),
+    principalState: String(grant.principalState ?? 'unknown'),
+    principalRevision: Number(grant.principalRevision ?? 0),
+  }))
+  return summarizeAuthorizationGrants(normalized, nowMs)
+}

@@ -54,7 +54,7 @@
     "unresolvedBindings": "Active bindings without an active Profile",
     "profile": "Profile",
     "noBindings": "No Profile bindings are configured for this owner scope.",
-    "authorizationUnknown": "This view does not evaluate execution authorization. It shows technical Action Grant metadata, but not LocalPermissionGrant expiry, credential validity, Kubernetes RBAC or live dispatch availability. Treat these prerequisites as unknown; the server revalidates them before execution.",
+    "authorizationUnknown": "This view does not evaluate execution authorization. It shows Action Grant metadata and LocalPermissionGrant metadata for Organization-owned clusters only; Team-owned grants outside the selected scope, credential validity, Kubernetes RBAC and live dispatch availability remain unknown. The server revalidates prerequisites before execution.",
     "grantExpiryTitle": "Action Grant expiry (metadata only)",
     "grantsUnexpired": "Not expired",
     "grantsExpiring": "Expires within 7 days",
@@ -70,7 +70,15 @@
       "principal-inactive": "Principal inactive",
       "unknown": "Unknown",
       "principal-stale": "Principal revision changed"
-    }
+    },
+    "localPermissionTitle": "LocalPermissionGrant expiry (metadata only)",
+    "localPermissionScope": "Organization-owned ServicePrincipals and Organization-owned clusters only. Team-owned cluster grants are available only in the matching Team scope.",
+    "localPermissionUnexpired": "Not expired",
+    "localPermissionExpiring": "Expires within 7 days",
+    "localPermissionExpired": "Expired",
+    "localPermissionRevoked": "Revoked",
+    "noLocalPermissionGrants": "No LocalPermissionGrants were returned for Organization-owned clusters.",
+    "localPermissionTeamScopeUnavailable": "LocalPermissionGrant diagnostics for Team-owned clusters require the corresponding Organization-owned ServicePrincipal scope."
   },
   "policies": {
     "title": "Policies",

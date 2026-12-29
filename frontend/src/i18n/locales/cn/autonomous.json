@@ -54,7 +54,7 @@
     "unresolvedBindings": "没有有效配置档案的有效绑定",
     "profile": "配置档案",
     "noBindings": "此所有者范围尚未配置配置档案绑定。",
-    "authorizationUnknown": "此视图不会评估执行授权。它会显示技术 Action Grant 元数据，但不显示 LocalPermissionGrant 到期时间、凭据有效性、Kubernetes RBAC 或实时 dispatch 可用性。请将这些前提视为未知；服务器会在执行前重新验证。",
+    "authorizationUnknown": "此视图不会评估执行授权。它显示 Action Grant 元数据以及仅适用于 Organization 所有集群的 LocalPermissionGrant 元数据；所选范围之外的 Team 授权、凭据有效性、Kubernetes RBAC 和实时 dispatch 可用性仍然未知。服务器会在执行前重新验证前提条件。",
     "grantExpiryTitle": "Action Grant 到期情况（仅元数据）",
     "grantsUnexpired": "未到期",
     "grantsExpiring": "将在 7 天内到期",
@@ -70,7 +70,15 @@
       "principal-inactive": "主体未激活",
       "unknown": "未知",
       "principal-stale": "主体版本已更改"
-    }
+    },
+    "localPermissionTitle": "LocalPermissionGrant 到期时间（仅元数据）",
+    "localPermissionScope": "仅显示 Organization 所有的 ServicePrincipal 和 Organization 所有的集群。Team 集群授权仅在对应的 Team 范围内提供。",
+    "localPermissionUnexpired": "未到期",
+    "localPermissionExpiring": "将在 7 天内到期",
+    "localPermissionExpired": "已到期",
+    "localPermissionRevoked": "已撤销",
+    "noLocalPermissionGrants": "未找到 Organization 所有集群的 LocalPermissionGrant。",
+    "localPermissionTeamScopeUnavailable": "诊断 Team 集群的 LocalPermissionGrant 需要对应的 Organization ServicePrincipal 范围。"
   },
   "policies": {
     "title": "策略",
