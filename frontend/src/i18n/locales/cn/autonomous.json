@@ -15,7 +15,9 @@
     "policies": "策略",
     "identities": "身份与授权",
     "plans": "计划与运行",
-    "triggers": "触发器"
+    "triggers": "触发器",
+    "runs": "运行记录",
+    "audit": "审计"
   },
   "overview": {
     "title": "Autonomous 概览",
@@ -88,5 +90,25 @@
     "title": "Trusted Triggers",
     "unavailable": "当前 Web application methods 尚未提供 Trigger source 注册和 mapping 管理。不会使用 Desktop bridge 或本地 Processor API 作为后备路径。",
     "boundary": "Web trigger ingress 与服务器端 receipt/Plan pipeline 独立于本地 Desktop Processor。"
+  },
+  "loading": "正在加载…",
+  "yes": "是",
+  "no": "否",
+  "runs": {
+    "title": "Run 历史",
+    "explanation": "状态和转换来自租户范围内的 PostgreSQL Run repository。不会返回敏感内部引用。",
+    "outcomes": "成功：{succeeded}，失败：{failed}，阻止：{blocked}，未知：{unknown}",
+    "steps": "步骤",
+    "empty": "所选范围没有 Run。",
+    "more": "加载更多",
+    "stepsFor": "Run {id} 的步骤",
+    "attempt": "尝试次数",
+    "dispatchCommitted": "Dispatch 已提交",
+    "latestAttempt": "最近一次尝试"
+  },
+  "audit": {
+    "title": "审计历史",
+    "description": "Autonomous 事件和配置更改可通过具有现有筛选器和权限的统一审计日志查看。",
+    "open": "打开审计"
   }
 }

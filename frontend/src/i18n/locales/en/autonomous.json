@@ -15,7 +15,9 @@
     "policies": "Policies",
     "identities": "Identities & grants",
     "plans": "Plans & runs",
-    "triggers": "Triggers"
+    "triggers": "Triggers",
+    "runs": "Run history",
+    "audit": "Audit"
   },
   "overview": {
     "title": "Autonomous overview",
@@ -88,5 +90,25 @@
     "title": "Trusted Triggers",
     "unavailable": "Trigger source registration and mapping management are not currently exposed as Web application methods. No Desktop bridge or local Processor API is used as a fallback.",
     "boundary": "Web trigger ingress and the server-owned receipt/Plan pipeline remain separate from Desktop-local Processor provisioning."
+  },
+  "loading": "Loading…",
+  "yes": "Yes",
+  "no": "No",
+  "runs": {
+    "title": "Run history",
+    "explanation": "States and transitions come from the tenant-scoped PostgreSQL Run repository. Sensitive internal references are not returned.",
+    "outcomes": "Succeeded: {succeeded}, failed: {failed}, blocked: {blocked}, unknown: {unknown}",
+    "steps": "Steps",
+    "empty": "No Runs found for this owner scope.",
+    "more": "Load more",
+    "stepsFor": "Steps for Run {id}",
+    "attempt": "Attempt",
+    "dispatchCommitted": "Dispatch committed",
+    "latestAttempt": "Latest attempt"
+  },
+  "audit": {
+    "title": "Audit history",
+    "description": "Autonomous events and configuration changes are available in the shared audit log with its existing filters and permissions.",
+    "open": "Open Audit"
   }
 }

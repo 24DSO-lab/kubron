@@ -15,7 +15,9 @@
     "policies": "Политики",
     "identities": "Identity и grants",
     "plans": "Plans и Runs",
-    "triggers": "Triggers"
+    "triggers": "Triggers",
+    "runs": "История Runs",
+    "audit": "Аудит"
   },
   "overview": {
     "title": "Обзор Autonomous",
@@ -88,5 +90,25 @@
     "title": "Trusted Triggers",
     "unavailable": "Регистрация Trigger source и настройка mappings пока не доступны через Web application methods. Desktop bridge и локальный Processor API не используются как обходной путь.",
     "boundary": "Web trigger ingress и серверный receipt/Plan pipeline отделены от локального Desktop Processor."
+  },
+  "loading": "Загрузка…",
+  "yes": "Да",
+  "no": "Нет",
+  "runs": {
+    "title": "История Runs",
+    "explanation": "Состояние и переходы читаются из tenant-scoped PostgreSQL Run repository. Чувствительные внутренние references не возвращаются.",
+    "outcomes": "Успешно: {succeeded}, ошибка: {failed}, блокировано: {blocked}, неизвестно: {unknown}",
+    "steps": "Шаги",
+    "empty": "Runs для выбранной области не найдены.",
+    "more": "Загрузить ещё",
+    "stepsFor": "Шаги Run {id}",
+    "attempt": "Попытка",
+    "dispatchCommitted": "Dispatch подтверждён",
+    "latestAttempt": "Последняя попытка"
+  },
+  "audit": {
+    "title": "Audit history",
+    "description": "Autonomous события и изменения конфигурации доступны в общем журнале аудита с его штатными фильтрами и правами.",
+    "open": "Открыть Audit"
   }
 }

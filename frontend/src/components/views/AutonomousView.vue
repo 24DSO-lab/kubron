@@ -174,6 +174,8 @@ const tabs = [
   { id: 'policies', label: 'autonomous.tabs.policies' },
   { id: 'identities', label: 'autonomous.tabs.identities' },
   { id: 'plans', label: 'autonomous.tabs.plans' },
+  { id: 'runs', label: 'autonomous.tabs.runs' },
+  { id: 'audit', label: 'autonomous.tabs.audit' },
   { id: 'triggers', label: 'autonomous.tabs.triggers' },
 ] as const
 const tab = ref<(typeof tabs)[number]['id']>('overview')
@@ -191,6 +193,11 @@ const planID = ref('')
 const planData = ref<PlanView | null>(null)
 const approvalState = ref<Record<string, any> | null>(null)
 const runReceipt = ref<unknown>(null)
+const runBusy = ref(false)
+const runPage = ref<{ items: Array<Record<string, any>>; nextCursor: { createdAt?: string; id?: string } } | null>(null)
+const selectedRun = ref<Record<string, any> | null>(null)
+const selectedSteps = ref<Array<Record<string, any>>>([])
+const attemptDetail = ref<unknown>(null)
 const runOutcomeUnknown = ref(false)
 const canManagePolicies = computed(() => can(Perm.UsersManage) || can(Perm.ClusterManage))
 const canOperate = computed(() => can(Perm.Operate))
@@ -221,6 +228,36 @@ async function refresh() {
   loading.value = true; error.value = ''
   try { await loadOwners(); await loadConfiguration() } catch (e) { error.value = errorText(e) }
   finally { loading.value = false }
+}
+async function loadRuns(cursor: { createdAt?: string; id?: string } = {}) {
+  if (!selectedOwner.value) { runPage.value = null; return }
+  runBusy.value = true
+  try {
+    const page = await callApp('ListAutonomousRuns', ownerPayload(selectedOwner.value), { PlanID: '', States: [] }, cursor, 50) as { items: Array<Record<string, any>>; nextCursor: { createdAt?: string; id?: string } }
+    runPage.value = cursor.id && runPage.value ? { items: [...runPage.value.items, ...page.items], nextCursor: page.nextCursor } : page
+  } catch (e) { error.value = errorText(e) }
+  finally { runBusy.value = false }
+}
+async function loadMoreRuns() {
+  const cursor = runPage.value?.nextCursor
+  if (cursor?.id) await loadRuns(cursor)
+}
+async function loadRunSteps(item: Record<string, any>) {
+  if (!selectedOwner.value) return
+  runBusy.value = true; selectedRun.value = item; attemptDetail.value = null
+  try {
+    const page = await callApp('ListAutonomousRunSteps', ownerPayload(selectedOwner.value), item.runId, {}, 100) as { items: Array<Record<string, any>> }
+    selectedSteps.value = page.items
+  } catch (e) { error.value = errorText(e); selectedSteps.value = [] }
+  finally { runBusy.value = false }
+}
+async function loadAttempt(step: Record<string, any>) {
+  if (!selectedOwner.value || !step.lastAttemptId) return
+  runBusy.value = true
+  try {
+    attemptDetail.value = await callApp('GetAutonomousRunAttempt', ownerPayload(selectedOwner.value), step.stepId, step.lastAttemptId)
+  } catch (e) { error.value = errorText(e) }
+  finally { runBusy.value = false }
 }
 function beginCreate() {
   form.scopeKind = 'organization'; form.clusterId = ''; form.modeCeiling = 'observe'; form.maxRisk = 0

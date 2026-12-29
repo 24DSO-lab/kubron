@@ -135,3 +135,27 @@ func TestNoRPCOrAppPathToAutonomyControls(t *testing.T) {
 		}
 	}
 }
+
+func TestDesktopProcessorProvisioningMethodsAreNeverExposedThroughWebRPC(t *testing.T) {
+	dispatcher, err := NewAppDispatcher(app.NewApp(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, method := range []string{
+		"CreateDesktopTriggerProcessorPrincipal",
+		"CreateDesktopTriggerProcessingGrant",
+		"CreateDesktopLocalPermissionGrant",
+		"RevokeDesktopTriggerProcessorPrincipal",
+		"RevokeDesktopTriggerProcessingGrant",
+		"RevokeDesktopLocalPermissionGrant",
+	} {
+		for _, allowed := range allowedMethods {
+			if allowed == method {
+				t.Fatalf("Desktop-only provisioning method %s entered the Web RPC allowlist", method)
+			}
+		}
+		if _, err := dispatcher.Call(method, nil); err == nil {
+			t.Fatalf("Web RPC unexpectedly dispatched Desktop-only method %s", method)
+		}
+	}
+}
