@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/pgstore"
 	"github.com/24DSO-lab/kubron/internal/store"
@@ -67,6 +68,9 @@ func (a *App) webTriggerSourceAdmin() (*pgstore.Store, *pgstore.TriggerBackend, 
 	}
 	user, err := a.auth.Current()
 	if err != nil || user == nil || user.Disabled || user.MustChangePassword {
+		return nil, nil, nil, identity.ActorRef{}, nil, func() {}, trigger.ErrUnauthenticated
+	}
+	if _, err := a.auth.Check(auth.PermUsersManage); err != nil {
 		return nil, nil, nil, identity.ActorRef{}, nil, func() {}, trigger.ErrUnauthenticated
 	}
 	pg, ok := a.postgresStore()
