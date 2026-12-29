@@ -101,6 +101,7 @@ var allowedMethods = []string{
 	"AssignTechnicalIdentityCredentialBinding",
 	"RevokeTechnicalIdentityCredentialBinding",
 	"ListTechnicalIdentityGrants",
+	"ListTechnicalIdentityLocalPermissionGrants",
 	"CreateTechnicalIdentityGrant",
 	"UpdateTechnicalIdentityGrant",
 	"RevokeTechnicalIdentityGrant",

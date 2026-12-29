@@ -31,6 +31,7 @@ func TestTechnicalAuthorizationAdminMethodsAndViewsDoNotExposeAuditReplaySecrets
 	methods := reflect.TypeOf((*App)(nil))
 	for _, name := range []string{
 		"ListTechnicalIdentityGrants", "CreateTechnicalIdentityGrant", "UpdateTechnicalIdentityGrant", "RevokeTechnicalIdentityGrant",
+		"ListTechnicalIdentityLocalPermissionGrants",
 		"ListTechnicalIdentityDelegations", "CreateTechnicalIdentityDelegation", "UpdateTechnicalIdentityDelegation",
 		"SuspendTechnicalIdentityDelegation", "ResumeTechnicalIdentityDelegation", "RevokeTechnicalIdentityDelegation",
 	} {
@@ -40,6 +41,7 @@ func TestTechnicalAuthorizationAdminMethodsAndViewsDoNotExposeAuditReplaySecrets
 	}
 	for _, typ := range []reflect.Type{
 		reflect.TypeOf(AuthorizationGrantView{}),
+		reflect.TypeOf(LocalPermissionGrantView{}),
 		reflect.TypeOf(AuthorizationDelegationView{}),
 	} {
 		for i := 0; i < typ.NumField(); i++ {
@@ -90,5 +92,11 @@ func TestAuthorizationConstraintsUseRFC3339Strings(t *testing.T) {
 	}
 	if _, err := parseAuthorizationConstraints(AuthorizationConstraintView{NotBefore: "not-a-timestamp"}); err == nil {
 		t.Fatal("invalid NotBefore must be rejected")
+	}
+}
+
+func TestListTechnicalIdentityLocalPermissionGrantsRequiresWebSession(t *testing.T) {
+	if _, err := (&App{}).ListTechnicalIdentityLocalPermissionGrants(identity.PrincipalRef{}, ""); !errors.Is(err, authorization.ErrForbidden) {
+		t.Fatalf("local permission list without Web session must fail closed, got %v", err)
 	}
 }

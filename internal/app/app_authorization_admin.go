@@ -37,6 +37,64 @@ type AuthorizationGrantView struct {
 	CreatedBy         identity.ActorRef               `json:"createdBy"`
 }
 
+
+type LocalPermissionGrantView struct {
+	ID               string                                  `json:"id"`
+	Revision         uint64                                  `json:"revision"`
+	PrincipalID      string                                  `json:"principalId"`
+	PrincipalRevision uint64                                 `json:"principalRevision"`
+	Permission       string                                  `json:"permission"`
+	ClusterID        string                                  `json:"clusterId"`
+	OwnerKind        string                                  `json:"ownerKind"`
+	OwnerTeamID      string                                  `json:"ownerTeamId,omitempty"`
+	State            authorization.LocalPermissionGrantState `json:"state"`
+	ExpiresAt        string                                  `json:"expiresAt"`
+	CreatedBy        identity.ActorRef                       `json:"createdBy"`
+}
+
+func localPermissionGrantView(g authorization.LocalPermissionGrant, ownerTeamID string) LocalPermissionGrantView {
+	ownerKind := identity.OwnerOrganization
+	if ownerTeamID != "" {
+		ownerKind = identity.OwnerTeam
+	}
+	return LocalPermissionGrantView{
+		ID: g.ID, Revision: g.Revision, PrincipalID: g.Principal.ID, PrincipalRevision: g.PrincipalRevision,
+		Permission: string(g.Permission), ClusterID: g.ClusterID, OwnerKind: string(ownerKind),
+		OwnerTeamID: ownerTeamID, State: g.State, ExpiresAt: authorizationExpiryView(g.ExpiresAt), CreatedBy: g.CreatedBy,
+	}
+}
+
+// ListTechnicalIdentityLocalPermissionGrants lists grants for one explicitly selected current cluster-owner scope.
+// LocalPermissionGrant is separate from Action Grants and does not imply Kubernetes RBAC or live dispatch access.
+func (a *App) ListTechnicalIdentityLocalPermissionGrants(ref identity.PrincipalRef, ownerTeamID string) ([]LocalPermissionGrantView, error) {
+	if err := a.authzAny(auth.PermClusterManage, auth.PermUsersManage); err != nil {
+		return nil, err
+	}
+	if a == nil || !a.sessionView || ref.Validate() != nil || ref.Kind != identity.PrincipalService || ref.TeamID != "" {
+		return nil, authorization.ErrForbidden
+	}
+	ctx, cancel := a.planOpCtx(20 * time.Second)
+	defer cancel()
+	svc, actor, orgID, err := a.authorizationAdmin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if ref.OrgID != orgID {
+		return nil, authorization.ErrForbidden
+	}
+	items, err := svc.ListLocalPermissionGrants(ctx, authorization.ListLocalPermissionGrantRequest{
+		Actor: actor, Principal: ref, OwnerTeamID: ownerTeamID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]LocalPermissionGrantView, 0, len(items))
+	for _, item := range items {
+		out = append(out, localPermissionGrantView(item, ownerTeamID))
+	}
+	return out, nil
+}
+
 // AuthorizationDelegationView intentionally omits mutation and Critical Audit event identifiers.
 type AuthorizationDelegationView struct {
 	ID                string                          `json:"id"`
@@ -164,6 +222,8 @@ func (a *App) authorizationAdmin(ctx context.Context) (*authorization.Service, i
 		backend, backend, a.criticalAudit, admin,
 		webAuthorizationOwners{app: a, owners: owners},
 		webIdentityStateReader{identities: identityService},
+		authorization.WithLocalPermissionBackend(backend),
+		authorization.WithLocalPermissionAdminAuthorizer(webLocalPermissionAdmin{app: a}),
 	)
 	if err != nil {
 		return nil, identity.ActorRef{}, "", authorization.ErrUnavailable
