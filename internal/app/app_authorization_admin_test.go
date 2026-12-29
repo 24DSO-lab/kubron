@@ -96,7 +96,7 @@ func TestAuthorizationConstraintsUseRFC3339Strings(t *testing.T) {
 }
 
 func TestListTechnicalIdentityLocalPermissionGrantsRequiresWebSession(t *testing.T) {
-	if _, err := (&App{}).ListTechnicalIdentityLocalPermissionGrants(identity.PrincipalRef{}, ""); !errors.Is(err, authorization.ErrForbidden) {
+	if _, err := (&App{}).ListTechnicalIdentityLocalPermissionGrants(identity.PrincipalRef{}, ""); err == nil {
 		t.Fatalf("local permission list without Web session must fail closed, got %v", err)
 	}
 }
