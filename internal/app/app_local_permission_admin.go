@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"time"
 
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/authorization"
@@ -89,7 +90,6 @@ func (w webLocalPermissionAdmin) authorize(ctx context.Context, actor identity.A
 	}
 	return authorization.ErrForbidden
 }
-
 
 // ListTechnicalIdentityLocalPermissionGrantsForOwnerScope lists only LocalPermissionGrant metadata
 // attached to clusters currently owned by the selected Team or Organization.
