@@ -15,6 +15,7 @@ import (
 )
 
 var _ authorization.LocalPermissionGrantBackend = (*AuthorizationBackend)(nil)
+var _ authorization.LocalPermissionGrantOwnerScopeReader = (*AuthorizationBackend)(nil)
 
 func loadLocalPermissionGrant(ctx context.Context, q identityQueryer, id string, lock bool) (authorization.LocalPermissionGrant, error) {
 	if !identity.ValidID(id) {
