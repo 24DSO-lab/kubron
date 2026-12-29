@@ -814,11 +814,26 @@ async function openReceiptPlan(receipt: Record<string, any>) {
   await loadPlan()
 }
 async function loadTriggerSources() {
-  if (!organizationOwner.value) { triggerSources.value = []; return }
+  const generation = ownerScopeGeneration.value
+  const key = selectedOwnerKey.value
+  const organizationID = organizationOwner.value?.orgId ?? ''
+  const isCurrent = () => generation === ownerScopeGeneration.value &&
+    key === selectedOwnerKey.value && organizationID === (organizationOwner.value?.orgId ?? '')
+  if (!organizationID) {
+    triggerSources.value = []
+    selectedTriggerSource.value = null
+    triggerReceipts.value = []
+    return
+  }
   sourceBusy.value = true
-  try { triggerSources.value = await callApp('ListWebTriggerSources') as Array<Record<string, any>> }
-  catch (e) { error.value = errorText(e); triggerSources.value = [] }
-  finally { sourceBusy.value = false }
+  try {
+    const sources = await callApp('ListWebTriggerSources') as Array<Record<string, any>>
+    if (isCurrent()) triggerSources.value = sources
+  } catch (e) {
+    if (isCurrent()) { error.value = errorText(e); triggerSources.value = [] }
+  } finally {
+    if (isCurrent()) sourceBusy.value = false
+  }
 }
 function decodePublicKey(value: string): number[] {
   const binary = atob(value.trim())
