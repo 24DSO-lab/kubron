@@ -28,6 +28,12 @@ type LocalPermissionAdminAuthorizer interface {
 	AuthorizeLocalPermissionGrant(context.Context, identity.ActorRef, identity.PrincipalRef, string, string, LocalPermissionAdminAction, identity.ActorRef) error
 }
 
+// LocalPermissionOwnerScopeAuthorizer authorizes a requested list scope even when it contains no grants.
+// This prevents empty-list responses from becoming an existence oracle for inaccessible scopes.
+type LocalPermissionOwnerScopeAuthorizer interface {
+	AuthorizeLocalPermissionOwnerScope(context.Context, identity.ActorRef, identity.PrincipalRef, string) error
+}
+
 type CreateLocalPermissionGrantRequest struct {
 	Actor      identity.ActorRef
 	Principal  identity.PrincipalRef
@@ -57,6 +63,13 @@ func (s *Service) ListLocalPermissionGrants(ctx context.Context, req ListLocalPe
 	}
 	if err := s.authorizeActor(req.Actor); err != nil {
 		return nil, err
+	}
+	scopeAuthorizer, ok := s.localAdmin.(LocalPermissionOwnerScopeAuthorizer)
+	if !ok {
+		return nil, unavailable("local permission owner-scope authorizer")
+	}
+	if err := scopeAuthorizer.AuthorizeLocalPermissionOwnerScope(ctx, req.Actor, req.Principal, req.OwnerTeamID); err != nil {
+		return nil, s.mapAuthz(err)
 	}
 	items, err := s.localPermissions.ListLocalPermissionGrants(ctx, req.Principal)
 	if err != nil {

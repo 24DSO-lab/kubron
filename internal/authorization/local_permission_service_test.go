@@ -45,6 +45,11 @@ func (a *localPermissionListAdmin) AuthorizeLocalPermissionGrant(_ context.Conte
 	if clusterID == a.deniedCluster { return identity.ErrForbidden }
 	return nil
 }
+func (a *localPermissionListAdmin) AuthorizeLocalPermissionOwnerScope(_ context.Context, _ identity.ActorRef, _ identity.PrincipalRef, ownerTeamID string) error {
+	a.calls = append(a.calls, "scope:"+ownerTeamID)
+	if ownerTeamID == a.deniedCluster { return identity.ErrForbidden }
+	return nil
+}
 
 func localPermissionListGrant(id, clusterID, storedTeam string) LocalPermissionGrant {
 	return LocalPermissionGrant{
@@ -80,8 +85,9 @@ func TestListLocalPermissionGrantsUsesCurrentOwnerScope(t *testing.T) {
 	if err != nil || len(org) != 1 || org[0].ID != "grant-org" {
 		t.Fatalf("Organization list = %#v, %v; want only Organization-owned cluster grants", org, err)
 	}
-	if len(admin.calls) != 2 || admin.calls[0] != "cluster-a:read" || admin.calls[1] != "cluster-org:read" {
-		t.Fatalf("authorization calls = %#v; want per-cluster checks for in-scope grants only", admin.calls)
+	if len(admin.calls) != 4 || admin.calls[0] != "scope:team-a" || admin.calls[1] != "cluster-a:read" ||
+		admin.calls[2] != "scope:" || admin.calls[3] != "cluster-org:read" {
+		t.Fatalf("authorization calls = %#v; want scope and per-cluster checks", admin.calls)
 	}
 }
 
@@ -109,5 +115,24 @@ func TestListLocalPermissionGrantsFailsClosedWithoutPartialResults(t *testing.T)
 				t.Fatalf("list = %#v, %v; want nil result and %v", got, err, tc.want)
 			}
 		})
+	}
+}
+
+func TestListLocalPermissionGrantsAuthorizesEmptyOwnerScope(t *testing.T) {
+	principal := identity.PrincipalRef{Kind: identity.PrincipalService, ID: "service-a", OrgID: "org-a"}
+	admin := &localPermissionListAdmin{deniedCluster: "team-secret"}
+	svc := &Service{
+		localPermissions: &localPermissionListBackend{},
+		localAdmin: admin,
+		owners: localPermissionListOwners{facts: map[string]TargetFacts{}},
+	}
+	got, err := svc.ListLocalPermissionGrants(context.Background(), ListLocalPermissionGrantRequest{
+		Actor: identity.ActorRef{Kind: identity.ActorUser, ID: "user-a"}, Principal: principal, OwnerTeamID: "team-secret",
+	})
+	if !errors.Is(err, ErrForbidden) || got != nil {
+		t.Fatalf("empty unauthorized scope = %#v, %v; want nil result and forbidden", got, err)
+	}
+	if len(admin.calls) != 1 || admin.calls[0] != "scope:team-secret" {
+		t.Fatalf("scope authorization calls = %#v", admin.calls)
 	}
 }

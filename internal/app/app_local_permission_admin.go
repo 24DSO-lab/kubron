@@ -15,12 +15,28 @@ import (
 // principal-owner administration: access is checked against the current cluster owner.
 type webLocalPermissionAdmin struct{ app *App }
 
+func (w webLocalPermissionAdmin) AuthorizeLocalPermissionOwnerScope(ctx context.Context, actor identity.ActorRef,
+	principal identity.PrincipalRef, ownerTeamID string) error {
+	return w.authorize(ctx, actor, principal, "", ownerTeamID, authorization.LocalPermissionRead, identity.ActorRef{}, false)
+}
+
 func (w webLocalPermissionAdmin) AuthorizeLocalPermissionGrant(ctx context.Context, actor identity.ActorRef,
 	principal identity.PrincipalRef, clusterID, ownerTeamID string, action authorization.LocalPermissionAdminAction,
 	createdBy identity.ActorRef) error {
+	if !identity.ValidID(clusterID) {
+		return authorization.ErrForbidden
+	}
+	return w.authorize(ctx, actor, principal, clusterID, ownerTeamID, action, createdBy, true)
+}
+
+func (w webLocalPermissionAdmin) authorize(ctx context.Context, actor identity.ActorRef, principal identity.PrincipalRef,
+	clusterID, ownerTeamID string, action authorization.LocalPermissionAdminAction, createdBy identity.ActorRef, requireCluster bool) error {
 	if ctx == nil || ctx.Err() != nil || w.app == nil || !w.app.sessionView || w.app.auth == nil ||
 		actor.Kind != identity.ActorUser || principal.Kind != identity.PrincipalService || principal.TeamID != "" ||
-		!identity.ValidID(clusterID) {
+		(requireCluster && !identity.ValidID(clusterID)) {
+		return authorization.ErrForbidden
+	}
+	if ownerTeamID != "" && !identity.ValidID(ownerTeamID) {
 		return authorization.ErrForbidden
 	}
 	pg, ok := w.app.postgresStore()
@@ -35,8 +51,8 @@ func (w webLocalPermissionAdmin) AuthorizeLocalPermissionGrant(ctx context.Conte
 	orgAdmin := role == auth.RoleAdmin && role.Has(auth.PermOperate)
 	teamAdmin := false
 	if ownerTeamID != "" {
-		if !identity.ValidID(ownerTeamID) || w.app.dir == nil {
-			return authorization.ErrForbidden
+		if w.app.dir == nil {
+			return authorization.ErrUnavailable
 		}
 		members, memberErr := w.app.dir.Members(ownerTeamID)
 		if memberErr != nil {
