@@ -46,7 +46,9 @@
     "requireAudit": "要求关键审计",
     "modeIsCeiling": "Autonomous 仅是策略上限，不会授予 Action 执行权限。",
     "confirmDeactivate": "停用此策略？该更改会被审计且无法撤销。",
-    "deactivated": "策略已停用。"
+    "deactivated": "策略已停用。",
+    "scopeOrganization": "组织",
+    "scopeCluster": "集群"
   },
   "profiles": {
     "title": "配置档案"
@@ -77,7 +79,10 @@
     "runNotice": "创建 Run 不会绕过 Run Engine、SecurityGate、独立 Kubernetes RBAC 或 dispatch boundary。",
     "approvalRecorded": "审批决定已记录。状态已从服务器刷新。",
     "resolveBeforeRetry": "变更结果可能未知。再次操作前请刷新 Plan/审批状态和审计历史。",
-    "runCreated": "已收到 Run 创建回执。"
+    "runCreated": "已收到 Run 创建回执。",
+    "confirmApprove": "以 Reviewer 身份批准此不可变 Plan？服务器将强制执行审批职责分离。",
+    "confirmReject": "拒绝此不可变 Plan？决定将以追加方式记录并审计。",
+    "confirmRun": "根据此已提交 Plan 创建 Run？Run Engine 将执行全部安全检查。"
   },
   "triggers": {
     "title": "Trusted Triggers",

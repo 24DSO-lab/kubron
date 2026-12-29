@@ -46,7 +46,9 @@
     "requireAudit": "Требовать Critical Audit",
     "modeIsCeiling": "Autonomous задаёт только предел политики и не выдаёт разрешение на выполнение Action.",
     "confirmDeactivate": "Деактивировать политику? Изменение аудируется, отменить его нельзя.",
-    "deactivated": "Политика деактивирована."
+    "deactivated": "Политика деактивирована.",
+    "scopeOrganization": "Организация",
+    "scopeCluster": "Кластер"
   },
   "profiles": {
     "title": "Профили"
@@ -77,7 +79,10 @@
     "runNotice": "Создание Run не обходит Run Engine, SecurityGate, независимый Kubernetes RBAC и dispatch boundary.",
     "approvalRecorded": "Решение reviewer записано. Состояние обновлено с сервера.",
     "resolveBeforeRetry": "Результат мутации может быть неизвестен. Обновите Plan/approval и историю аудита до повторной операции.",
-    "runCreated": "Получен receipt создания Run."
+    "runCreated": "Получен receipt создания Run.",
+    "confirmApprove": "Одобрить этот неизменяемый Plan как reviewer? Сервер проверит разделение полномочий.",
+    "confirmReject": "Отклонить этот неизменяемый Plan? Решение будет добавлено в аудит и историю.",
+    "confirmRun": "Создать Run по этому committed Plan? Run Engine выполнит все проверки исполнения."
   },
   "triggers": {
     "title": "Trusted Triggers",

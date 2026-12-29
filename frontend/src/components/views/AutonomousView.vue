@@ -76,8 +76,8 @@
         <h4>{{ editing.id ? t('autonomous.policies.editTitle') : t('autonomous.policies.createTitle') }}</h4>
         <label><span>{{ t('autonomous.policies.scope') }}</span>
           <select v-model="form.scopeKind" class="form-input">
-            <option value="organization">Organization</option>
-            <option value="cluster">Cluster</option>
+            <option value="organization">{{ t('autonomous.policies.scopeOrganization') }}</option>
+            <option value="cluster">{{ t('autonomous.policies.scopeCluster') }}</option>
           </select>
         </label>
         <label v-if="form.scopeKind === 'cluster'"><span>{{ t('autonomous.policies.clusterId') }}</span>
@@ -165,7 +165,7 @@ import { Perm } from '../../types/auth'
 
 interface OwnerOption { kind: string; orgId: string; teamId?: string }
 interface PolicyRow { ID: string; Owner: Record<string, unknown>; Scope: Record<string, unknown>; Constraints: Record<string, unknown>; Revision: number; Lifecycle: string }
-interface Configuration { Policies: PolicyRow[]; Profiles: Array<Record<string, any>>; Bindings: Array<Record<string, any>> }
+interface Configuration { policies: PolicyRow[]; profiles: Array<Record<string, any>>; bindings: Array<Record<string, any>> }
 interface PlanView { id: string; digest: string; owner: { kind: string; organization_id: string }; committed_at: string; payload: Record<string, unknown> }
 const { t } = useI18n()
 const emit = defineEmits<{ (e: 'navigate', view: string): void }>()
@@ -191,12 +191,19 @@ const planID = ref('')
 const planData = ref<PlanView | null>(null)
 const approvalState = ref<Record<string, any> | null>(null)
 const runReceipt = ref<unknown>(null)
+const runOutcomeUnknown = ref(false)
 const canManagePolicies = computed(() => can(Perm.UsersManage) || can(Perm.ClusterManage))
 const canOperate = computed(() => can(Perm.Operate))
 const selectedOwner = computed(() => owners.value.find(x => ownerKey(x) === selectedOwnerKey.value) ?? null)
 function ownerKey(owner: OwnerOption) { return [owner.kind, owner.orgId, owner.teamId ?? ''].join('|') }
 function ownerLabel(owner: OwnerOption) { return owner.kind === 'team' ? `${owner.orgId} / ${owner.teamId}` : owner.orgId }
 function ownerPayload(owner: OwnerOption) { return { Kind: owner.kind, OrganizationID: owner.orgId, TeamID: owner.teamId ?? '' } }
+function idempotencyKey(kind: string, id: string) {
+  const storageKey = 'kubron.autonomous.' + kind + '.' + id
+  let value = sessionStorage.getItem(storageKey)
+  if (!value) { value = crypto.randomUUID(); sessionStorage.setItem(storageKey, value) }
+  return value
+}
 async function loadOwners() {
   const values = await callApp('ListTechnicalIdentityOwnerScopes') as OwnerOption[]
   owners.value = values
@@ -265,10 +272,10 @@ async function loadPlan() {
   finally { planBusy.value = false }
 }
 async function recordApproval(decision: 'approve' | 'reject') {
-  if (!planData.value) return
+  if (!planData.value || !window.confirm(t(decision === 'approve' ? 'autonomous.plans.confirmApprove' : 'autonomous.plans.confirmReject'))) return
   planBusy.value = true; error.value = ''; notice.value = ''
   try {
-    await callApp('AppendPlanApproval', { plan_id: planData.value.id, decision, scope: [], idempotency_key: crypto.randomUUID() })
+    await callApp('AppendPlanApproval', { plan_id: planData.value.id, decision, scope: [], idempotency_key: idempotencyKey('approval.' + decision, planData.value.id) })
     notice.value = t('autonomous.plans.approvalRecorded')
     await loadPlan()
   } catch (e) {
@@ -277,10 +284,10 @@ async function recordApproval(decision: 'approve' | 'reject') {
   } finally { planBusy.value = false }
 }
 async function createRun() {
-  if (!planData.value) return
+  if (!planData.value || !window.confirm(t('autonomous.plans.confirmRun'))) return
   planBusy.value = true; error.value = ''; notice.value = ''; runReceipt.value = null
   try {
-    runReceipt.value = await callApp('CreateRun', planData.value.id, planData.value.digest, crypto.randomUUID(), '')
+    runReceipt.value = await callApp('CreateRun', planData.value.id, planData.value.digest, idempotencyKey('run', planData.value.id), '')
     notice.value = t('autonomous.plans.runCreated')
   } catch (e) {
     error.value = errorText(e); notice.value = t('autonomous.plans.resolveBeforeRetry')

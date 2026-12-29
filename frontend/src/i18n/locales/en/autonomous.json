@@ -46,7 +46,9 @@
     "requireAudit": "Require critical audit",
     "modeIsCeiling": "Autonomous is only a policy ceiling; it does not grant permission to execute an Action.",
     "confirmDeactivate": "Deactivate this policy? The change is audited and cannot be undone.",
-    "deactivated": "Policy deactivated."
+    "deactivated": "Policy deactivated.",
+    "scopeOrganization": "Organization",
+    "scopeCluster": "Cluster"
   },
   "profiles": {
     "title": "Profiles"
@@ -77,7 +79,10 @@
     "runNotice": "Creating a Run does not bypass the Run Engine, SecurityGate, independent Kubernetes RBAC or dispatch boundary.",
     "approvalRecorded": "Approval decision recorded. State refreshed from the server.",
     "resolveBeforeRetry": "The mutation outcome may be unknown. Refresh the Plan/approval state and audit history before attempting another mutation.",
-    "runCreated": "Run creation receipt received."
+    "runCreated": "Run creation receipt received.",
+    "confirmApprove": "Approve this immutable Plan as a reviewer? The server will enforce reviewer separation.",
+    "confirmReject": "Reject this immutable Plan? The decision is append-only and audited.",
+    "confirmRun": "Create a Run from this committed Plan? The Run Engine will perform all execution checks."
   },
   "triggers": {
     "title": "Trusted Triggers",
