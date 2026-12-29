@@ -409,12 +409,17 @@ func (a *App) GetDesktopAutonomousProvisioning() (DesktopAutonomousProvisioningV
 	out.WorkerReason = a.triggerProcessorReason
 	lifecycleMu.Unlock()
 	if out.ActiveProcessorPrincipalID != "" {
-		if recorder, ok := a.criticalAudit.(authorization.OutcomeReader); ok {
-			if graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store }); ok && graphStore.Phase3Graph() != nil {
-				if verifyDesktopTriggerProcessorProcessingGrant(ctx, graphStore.Phase3Graph().Authorization, recorder, out.ActiveProcessorPrincipalID, time.Now()) != nil {
-					out.WorkerReason = "processing_grant_unavailable"
-				}
-			}
+		recorder, auditOK := a.criticalAudit.(authorization.OutcomeReader)
+		graphStore, graphOK := a.store.(interface{ Phase3Graph() *phase3file.Store })
+		if !auditOK || !graphOK || graphStore.Phase3Graph() == nil ||
+			verifyDesktopTriggerProcessorProcessingGrant(ctx, graphStore.Phase3Graph().Authorization, recorder, out.ActiveProcessorPrincipalID, time.Now()) != nil {
+			out.WorkerReason = "processing_grant_unavailable"
+		} else if !out.WorkerRunning && out.WorkerReason == "processing_grant_unavailable" {
+			// The identity was loaded at startup, but the worker could not be composed
+			// because its grant was missing/expired. Creating a grant does not hot-start
+			// the worker: make the required full restart explicit in the Desktop UI.
+			out.RestartRequired = true
+			out.WorkerReason = "restart_required"
 		}
 	}
 	if out.WorkerReason == "" && !out.WorkerRunning {
