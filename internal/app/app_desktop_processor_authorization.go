@@ -235,17 +235,6 @@ func (a *App) CreateDesktopTriggerProcessingGrant(principalID, clusterID string,
 	if err != nil {
 		return AuthorizationGrantView{}, err
 	}
-	if grant.Principal.ID == a.triggerProcessorActiveID {
-		for _, action := range grant.Actions {
-			if action.OperationID == authorization.ProcessingOperationID && action.ActionID == authorization.ProcessingActionID {
-				a.stopDesktopTriggerRuntime()
-				a.triggerLifecycleLock().Lock()
-				a.triggerProcessorReason = "processing_grant_unavailable"
-				a.triggerLifecycleLock().Unlock()
-				break
-			}
-		}
-	}
 	return authorizationGrantView(grant), nil
 }
 
@@ -290,6 +279,15 @@ func (a *App) RevokeDesktopTriggerProcessingGrant(id string, expectedRevision ui
 		ExpectedRevision: expectedRevision, MutationID: mutationID})
 	if err != nil {
 		return AuthorizationGrantView{}, err
+	}
+	if principal.ID == a.triggerProcessorActiveID {
+		if outcomes, ok := a.criticalAudit.(authorization.OutcomeReader); !ok ||
+			verifyDesktopTriggerProcessorProcessingGrant(ctx, graphStore.Phase3Graph().Authorization, outcomes, principal.ID, time.Now()) != nil {
+			a.stopDesktopTriggerRuntime()
+			a.triggerLifecycleLock().Lock()
+			a.triggerProcessorReason = "processing_grant_unavailable"
+			a.triggerLifecycleLock().Unlock()
+		}
 	}
 	return authorizationGrantView(grant), nil
 }

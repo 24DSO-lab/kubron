@@ -21,7 +21,7 @@
         </span>
       </p>
       <p><strong>{{ t('technicalIdentities.processor.reason') }}:</strong> {{ reasonLabel(provisioning.workerReason) }}</p>
-      <p><strong>{{ t('technicalIdentities.processor.configured') }}:</strong> <code>{{ provisioning.configuredProcessorPrincipalId || '—' }}</code></p>
+      <p><strong>{{ t('technicalIdentities.processor.configuredToast') }}:</strong> <code>{{ provisioning.configuredProcessorPrincipalId || '—' }}</code></p>
       <p><strong>{{ t('technicalIdentities.processor.active') }}:</strong> <code>{{ provisioning.activeProcessorPrincipalId || '—' }}</code></p>
       <p v-if="provisioning.restartRequired" class="processor-warning" role="status">
         {{ t('technicalIdentities.processor.restartRequired') }}
@@ -187,7 +187,7 @@ function grantClusterID(grant: ProcessorGrant) { return grant.targets?.ClusterID
 function clusterName(id: string) { return localClusters.value.find(x => x.id === id)?.displayName ?? (id || '—') }
 function grantState(grant: ProcessorGrant) {
   if (grant.state === 'active' && Date.parse(grant.expiresAt) <= Date.now()) return t('technicalIdentities.processor.expired')
-  return grant.state
+  return grant.state === 'active' || grant.state === 'revoked' ? stateLabel(grant.state) : grant.state
 }
 async function reload() {
   loading.value = true
