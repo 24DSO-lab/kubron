@@ -506,6 +506,7 @@ import { errorText } from '../../composables/errorText'
 import { formatDateTime } from '../../i18n/format'
 import { can } from '../../composables/useAuth'
 import { summarizeAutonomyConfiguration, summarizeAuthorizationGrants, summarizeLocalPermissionGrants } from './autonomousReadiness'
+import { organizationOwnerFor } from './autonomousScope'
 import { Perm } from '../../types/auth'
 
 interface OwnerOption { kind: string; orgId: string; teamId?: string }
@@ -614,7 +615,7 @@ const canManagePolicies = computed(() => can(Perm.UsersManage) || can(Perm.Clust
 const canOperate = computed(() => can(Perm.Operate))
 const canReadCriticalAudit = computed(() => can(Perm.AuditRead) || (selectedOwner.value?.kind === 'team' && can(Perm.ClusterManage)))
 const selectedOwner = computed(() => owners.value.find(x => ownerKey(x) === selectedOwnerKey.value) ?? null)
-const organizationOwner = computed(() => owners.value.find(x => x.kind === 'organization') ?? null)
+const organizationOwner = computed(() => organizationOwnerFor(selectedOwner.value, owners.value))
 function ownerKey(owner: OwnerOption) { return [owner.kind, owner.orgId, owner.teamId ?? ''].join('|') }
 function ownerLabel(owner: OwnerOption) { return owner.kind === 'team' ? `${owner.orgId} / ${owner.teamId}` : owner.orgId }
 function ownerPayload(owner: OwnerOption) { return { Kind: owner.kind, OrganizationID: owner.orgId, TeamID: owner.teamId ?? '' } }
