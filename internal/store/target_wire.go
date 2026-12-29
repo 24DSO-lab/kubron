@@ -35,6 +35,7 @@ type autonomyRepos interface {
 	ListPolicies(ctx context.Context, owner autonomy.OwnerScope, includeDeactivated bool) ([]autonomy.Policy, error)
 	ListProfiles(ctx context.Context, owner autonomy.OwnerScope, includeDeactivated bool) ([]autonomy.Profile, error)
 	ListBindings(ctx context.Context, owner autonomy.OwnerScope, includeDeactivated bool) ([]autonomy.Binding, error)
+	autonomy.BoundedReader
 }
 
 // Файловые хранилища — по одному экземпляру на каталог: их согласованность держится на мьютексе

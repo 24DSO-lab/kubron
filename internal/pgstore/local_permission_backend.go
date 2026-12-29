@@ -15,6 +15,7 @@ import (
 )
 
 var _ authorization.LocalPermissionGrantBackend = (*AuthorizationBackend)(nil)
+var _ authorization.LocalPermissionGrantOwnerScopeReader = (*AuthorizationBackend)(nil)
 
 func loadLocalPermissionGrant(ctx context.Context, q identityQueryer, id string, lock bool) (authorization.LocalPermissionGrant, error) {
 	if !identity.ValidID(id) {
@@ -134,6 +135,38 @@ func (b *AuthorizationBackend) ListLocalPermissionGrants(ctx context.Context, pr
 		var raw []byte
 		var grant authorization.LocalPermissionGrant
 		if rows.Scan(&raw) != nil || !strictJSON(raw, &grant) || grant.Validate() != nil || grant.Principal != principal {
+			return nil, authorization.ErrUnavailable
+		}
+		grants = append(grants, grant.Canonical())
+	}
+	if rows.Err() != nil {
+		return nil, authorization.ErrUnavailable
+	}
+	return grants, nil
+}
+
+// ListLocalPermissionGrantsByOwnerScope is a narrow read model for Web diagnostics.
+// Cluster ownership is joined from the current clusters row; the grant's denormalized TeamID is not trusted.
+func (b *AuthorizationBackend) ListLocalPermissionGrantsByOwnerScope(ctx context.Context, orgID, ownerTeamID string) ([]authorization.LocalPermissionGrant, error) {
+	if b == nil || b.s == nil || b.s.pool == nil || ctx == nil || ctx.Err() != nil ||
+		!identity.ValidID(orgID) || (ownerTeamID != "" && !identity.ValidID(ownerTeamID)) {
+		return nil, authorization.ErrInvalid
+	}
+	rows, err := b.s.pool.Query(ctx, `SELECT g.document
+		FROM local_permission_grants g
+		JOIN clusters c ON c.id=g.cluster_id AND c.org_id=g.org_id
+		WHERE g.org_id=$1 AND COALESCE(c.team_id,'')=$2
+		ORDER BY g.grant_id`, orgID, ownerTeamID)
+	if err != nil {
+		return nil, authorization.ErrUnavailable
+	}
+	defer rows.Close()
+	var grants []authorization.LocalPermissionGrant
+	for rows.Next() {
+		var raw []byte
+		var grant authorization.LocalPermissionGrant
+		if rows.Scan(&raw) != nil || !strictJSON(raw, &grant) || grant.Validate() != nil ||
+			grant.Principal.OrgID != orgID || grant.Principal.Kind != identity.PrincipalService || grant.Principal.TeamID != "" {
 			return nil, authorization.ErrUnavailable
 		}
 		grants = append(grants, grant.Canonical())

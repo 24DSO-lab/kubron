@@ -81,6 +81,11 @@ func TestPostgresLocalPermissionGrantLifecycleAndScopeUniqueness(t *testing.T) {
 	if err != nil || len(listed) != 1 || listed[0].ID != grant.ID {
 		t.Fatalf("list LocalPermissionGrant: %+v %v", listed, err)
 	}
+
+	ownerScoped, err := backend.ListLocalPermissionGrantsByOwnerScope(ctx, principal.OrgID, teamID)
+	if err != nil || len(ownerScoped) != 1 || ownerScoped[0].ID != grant.ID {
+		t.Fatalf("list current owner-scoped LocalPermissionGrant: %+v %v", ownerScoped, err)
+	}
 	revoked, err := backend.RevokeLocalPermissionGrant(ctx, grant.ID, 1, "local-revoke-"+p.ID, "audit-revoke-"+p.ID)
 	if err != nil || revoked.State != authorization.LocalPermissionRevoked || revoked.Revision != 2 {
 		t.Fatalf("revoke LocalPermissionGrant: %+v %v", revoked, err)

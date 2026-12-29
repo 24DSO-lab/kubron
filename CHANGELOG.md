@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Web Autonomous Critical Audit:** add server-side text/resource/outcome/type/actor filters and opaque keyset pagination within the exact authorized Organization/Team scope; the UI can now inspect older records without broadening the read scope.
+
+- **Web Autonomous authorization diagnostics:** expose read-only, current-owner-scoped LocalPermissionGrant expiry metadata for Organization-owned ServicePrincipals on Organization- and Team-owned clusters. Team views query only grants for the selected current cluster-owner scope and do not enumerate unrelated ServicePrincipals. This remains metadata only; credentials, Kubernetes RBAC and live dispatch availability are not inferred.
+
+- **Web Autonomous Plan Editor:** author Plans from the server-owned Action Catalog, configure every Action input against its trusted schema, inspect mutable Draft previews and commit explicitly with revision fencing and stable idempotency keys.
+
 - Add audited, revision-checked Desktop editing for Organization-owned Autonomy policies, profiles and bindings.
 
 ### Added

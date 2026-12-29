@@ -1166,3 +1166,35 @@ func TestSafeAbsDiffUnit(t *testing.T) {
 		})
 	}
 }
+
+func TestDefinitionsAreSortedDetachedCopies(t *testing.T) {
+	first := sampleAction("workload.scale", 2)
+	second := sampleAction("incident.inspect", 1)
+	operation := OperationDefinition{
+		ID: "workload.manage", Version: 1,
+		ActionRefs: []Ref{{ID: first.ID, Version: first.Version}, {ID: second.ID, Version: second.Version}},
+	}
+	catalog := mustCatalog(t,
+		operationDefinition(operation),
+		actionDefinition(first),
+		actionDefinition(second),
+	)
+
+	operations, actions := catalog.Definitions()
+	if len(operations) != 1 || len(actions) != 2 {
+		t.Fatalf("unexpected definition counts: operations=%d actions=%d", len(operations), len(actions))
+	}
+	if actions[0].ID != "incident.inspect" || actions[1].ID != "workload.scale" {
+		t.Fatalf("actions are not deterministically ordered: %+v", actions)
+	}
+
+	operations[0].ActionRefs[0].ID = "mutated"
+	actions[0].InputSchema.Properties["namespace"] = Schema{Version: 1, Type: TypeBoolean}
+	againOperations, againActions := catalog.Definitions()
+	if againOperations[0].ActionRefs[0].ID != first.ID {
+		t.Fatal("caller mutated the registered Operation")
+	}
+	if againActions[0].InputSchema.Properties["namespace"].Type != TypeString {
+		t.Fatal("caller mutated the registered Action schema")
+	}
+}

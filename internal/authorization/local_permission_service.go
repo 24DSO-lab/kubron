@@ -28,12 +28,143 @@ type LocalPermissionAdminAuthorizer interface {
 	AuthorizeLocalPermissionGrant(context.Context, identity.ActorRef, identity.PrincipalRef, string, string, LocalPermissionAdminAction, identity.ActorRef) error
 }
 
+// LocalPermissionOwnerScopeAuthorizer authorizes a requested list scope even when it contains no grants.
+// This prevents empty-list responses from becoming an existence oracle for inaccessible scopes.
+type LocalPermissionOwnerScopeAuthorizer interface {
+	AuthorizeLocalPermissionOwnerScope(context.Context, identity.ActorRef, identity.PrincipalRef, string) error
+}
+
+// LocalPermissionOrganizationOwnerScopeAuthorizer authorizes a Team/Organization scope before
+// a cross-principal query, including when that scope has no grants.
+type LocalPermissionOrganizationOwnerScopeAuthorizer interface {
+	AuthorizeLocalPermissionOrganizationOwnerScope(context.Context, identity.ActorRef, string, string) error
+}
+
 type CreateLocalPermissionGrantRequest struct {
 	Actor      identity.ActorRef
 	Principal  identity.PrincipalRef
 	ClusterID  string
 	ExpiresAt  time.Time
 	MutationID string
+}
+
+type ListLocalPermissionGrantRequest struct {
+	Actor       identity.ActorRef
+	Principal   identity.PrincipalRef
+	OwnerTeamID string
+}
+
+type ListLocalPermissionGrantOwnerScopeRequest struct {
+	Actor       identity.ActorRef
+	OrgID       string
+	OwnerTeamID string
+}
+
+// ListLocalPermissionGrantsForOwnerScope lists LocalPermissionGrant metadata for one current
+// cluster-owner scope without enumerating unrelated Organization ServicePrincipals.
+func (s *Service) ListLocalPermissionGrantsForOwnerScope(ctx context.Context, req ListLocalPermissionGrantOwnerScopeRequest) ([]LocalPermissionGrant, error) {
+	if s == nil || s.localPermissions == nil || s.localAdmin == nil || s.owners == nil ||
+		!validID(req.OrgID) || (req.OwnerTeamID != "" && !validID(req.OwnerTeamID)) {
+		return nil, invalid("ListLocalPermissionGrantsForOwnerScope request")
+	}
+	if ctx == nil || ctx.Err() != nil {
+		return nil, unavailable("local permission owner-scope list context")
+	}
+	if err := s.authorizeActor(req.Actor); err != nil {
+		return nil, err
+	}
+	reader, ok := s.localPermissions.(LocalPermissionGrantOwnerScopeReader)
+	if !ok {
+		return nil, unavailable("local permission owner-scope reader")
+	}
+	scopeAuthorizer, ok := s.localAdmin.(LocalPermissionOrganizationOwnerScopeAuthorizer)
+	if !ok {
+		return nil, unavailable("local permission organization owner-scope authorizer")
+	}
+	if err := scopeAuthorizer.AuthorizeLocalPermissionOrganizationOwnerScope(ctx, req.Actor, req.OrgID, req.OwnerTeamID); err != nil {
+		return nil, s.mapAuthz(err)
+	}
+	items, err := reader.ListLocalPermissionGrantsByOwnerScope(ctx, req.OrgID, req.OwnerTeamID)
+	if err != nil {
+		return nil, normalize(err)
+	}
+	out := make([]LocalPermissionGrant, 0, len(items))
+	for _, grant := range items {
+		if grant.Validate() != nil || grant.Principal.Kind != identity.PrincipalService ||
+			grant.Principal.OrgID != req.OrgID || grant.Principal.TeamID != "" {
+			return nil, unavailable("invalid owner-scoped local permission grant record")
+		}
+		facts, resolveErr := s.owners.ResolveTargetFacts(ctx, TargetRef{ClusterID: grant.ClusterID})
+		if resolveErr != nil || facts.OrgID != req.OrgID ||
+			(facts.OwnerKind == identity.OwnerOrganization && facts.TeamID != "") ||
+			(facts.OwnerKind == identity.OwnerTeam && !validID(facts.TeamID)) ||
+			(facts.OwnerKind != identity.OwnerOrganization && facts.OwnerKind != identity.OwnerTeam) {
+			return nil, unavailable("local permission target ownership")
+		}
+		inScope := (req.OwnerTeamID == "" && facts.OwnerKind == identity.OwnerOrganization) ||
+			(req.OwnerTeamID != "" && facts.OwnerKind == identity.OwnerTeam && facts.TeamID == req.OwnerTeamID)
+		if !inScope {
+			continue
+		}
+		if err := s.localAdmin.AuthorizeLocalPermissionGrant(ctx, req.Actor, grant.Principal, grant.ClusterID,
+			facts.TeamID, LocalPermissionRead, grant.CreatedBy); err != nil {
+			return nil, s.mapAuthz(err)
+		}
+		out = append(out, grant.Canonical())
+	}
+	return out, nil
+}
+
+// ListLocalPermissionGrants returns a complete list for one current cluster-owner scope.
+// It resolves every cluster against the trusted ownership catalog and fails the whole request
+// if ownership or authorization cannot be established; it never returns a partial cross-team list.
+func (s *Service) ListLocalPermissionGrants(ctx context.Context, req ListLocalPermissionGrantRequest) ([]LocalPermissionGrant, error) {
+	if s == nil || s.localPermissions == nil || s.localAdmin == nil || s.owners == nil ||
+		req.Principal.Validate() != nil || req.Principal.Kind != identity.PrincipalService || req.Principal.TeamID != "" ||
+		(req.OwnerTeamID != "" && !validID(req.OwnerTeamID)) {
+		return nil, invalid("ListLocalPermissionGrants request")
+	}
+	if ctx == nil || ctx.Err() != nil {
+		return nil, unavailable("local permission list context")
+	}
+	if err := s.authorizeActor(req.Actor); err != nil {
+		return nil, err
+	}
+	scopeAuthorizer, ok := s.localAdmin.(LocalPermissionOwnerScopeAuthorizer)
+	if !ok {
+		return nil, unavailable("local permission owner-scope authorizer")
+	}
+	if err := scopeAuthorizer.AuthorizeLocalPermissionOwnerScope(ctx, req.Actor, req.Principal, req.OwnerTeamID); err != nil {
+		return nil, s.mapAuthz(err)
+	}
+	items, err := s.localPermissions.ListLocalPermissionGrants(ctx, req.Principal)
+	if err != nil {
+		return nil, normalize(err)
+	}
+	out := make([]LocalPermissionGrant, 0, len(items))
+	for _, grant := range items {
+		if grant.Validate() != nil || grant.Principal != req.Principal {
+			return nil, unavailable("invalid local permission grant record")
+		}
+		facts, resolveErr := s.owners.ResolveTargetFacts(ctx, TargetRef{ClusterID: grant.ClusterID})
+		if resolveErr != nil || facts.OrgID != req.Principal.OrgID ||
+			(facts.OwnerKind == identity.OwnerOrganization && facts.TeamID != "") ||
+			(facts.OwnerKind == identity.OwnerTeam && !validID(facts.TeamID)) ||
+			(facts.OwnerKind != identity.OwnerOrganization && facts.OwnerKind != identity.OwnerTeam) {
+			return nil, unavailable("local permission target ownership")
+		}
+		inScope := (req.OwnerTeamID == "" && facts.OwnerKind == identity.OwnerOrganization) ||
+			(req.OwnerTeamID != "" && facts.OwnerKind == identity.OwnerTeam && facts.TeamID == req.OwnerTeamID)
+		if !inScope {
+			continue
+		}
+		if err := s.localAdmin.AuthorizeLocalPermissionGrant(ctx, req.Actor, req.Principal, grant.ClusterID,
+			facts.TeamID, LocalPermissionRead, grant.CreatedBy); err != nil {
+			return nil, s.mapAuthz(err)
+		}
+		out = append(out, grant.Canonical())
+	}
+	return out, nil
 }
 
 type RevokeLocalPermissionGrantRequest struct {

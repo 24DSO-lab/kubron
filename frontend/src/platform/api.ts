@@ -22,6 +22,9 @@ export type AppMethod = {
   [K in keyof AppApi]: AppApi[K] extends (...args: never[]) => Promise<unknown> ? K : never
 }[keyof AppApi]
 
+/** Positional arguments for one generated App binding; used only at JSON transport boundaries. */
+export type AppMethodArgs<K extends AppMethod> = Parameters<AppApi[K]>
+
 /** Методы, для которых «нет сессии» — штатный ответ (до входа), а не признак истёкшей сессии */
 const PRE_LOGIN_METHODS = new Set<string>(['AuthStatus', 'SetupAdmin', 'Login', 'LoginSSO', 'CancelSSOLogin', 'Logout', 'CurrentUser'])
 

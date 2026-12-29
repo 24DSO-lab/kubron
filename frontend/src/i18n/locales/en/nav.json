@@ -36,5 +36,6 @@
   "teams": "Teams",
   "technicalIdentities": "Technical identities",
   "incidents": "Incidents",
-  "server": "Kubron Server"
+  "server": "Kubron Server",
+  "autonomous": "Autonomous"
 }

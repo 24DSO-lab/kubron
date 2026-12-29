@@ -82,6 +82,12 @@ type LocalPermissionGrantBackend interface {
 	RevokeLocalPermissionGrant(ctx context.Context, id string, expectedRevision uint64, mutationID, auditEventID string) (LocalPermissionGrant, error)
 }
 
+// LocalPermissionGrantOwnerScopeReader lists only grants whose cluster currently belongs to the requested owner scope.
+// Implementations must derive scope from the trusted cluster catalog, not the grant's stored TeamID.
+type LocalPermissionGrantOwnerScopeReader interface {
+	ListLocalPermissionGrantsByOwnerScope(ctx context.Context, orgID, ownerTeamID string) ([]LocalPermissionGrant, error)
+}
+
 // TargetFacts — доверенные факты о цели из серверного каталога (ADR-0012). Не принимаются от клиента.
 // TeamID пуст только для конкретного Organization-owned Cluster; это не wildcard и не отсутствие owner.
 type TargetFacts struct {

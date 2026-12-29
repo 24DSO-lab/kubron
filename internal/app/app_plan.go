@@ -19,6 +19,39 @@ import (
 
 const planOperationTimeout = 60 * time.Second
 
+// PlanCatalogView is a read-only projection of the server-owned immutable Action Catalog.
+// The client uses it to render inputs; Plan creation still re-resolves every definition server-side.
+type PlanCatalogView struct {
+	Version    string                              `json:"version"`
+	Operations []actioncatalog.OperationDefinition `json:"operations"`
+	Actions    []actioncatalog.ActionDefinition    `json:"actions"`
+}
+
+// GetPlanCatalog returns trusted Operation and Action schemas for Plan authoring.
+// It exposes metadata only; it does not grant access to any Action or execution capability.
+func (a *App) GetPlanCatalog() (PlanCatalogView, error) {
+	if !a.webPlan && !a.sessionView {
+		if err := a.authz(auth.PermRead); err != nil {
+			return PlanCatalogView{}, err
+		}
+	}
+	if a == nil || a.auth == nil || a.planCatalog == nil || a.planCatalog.IsHistorical() {
+		return PlanCatalogView{}, plan.ErrUnavailable
+	}
+	if a.sessionView && (!a.webPlan || len(a.webPlanOwnerCandidates(auth.PermRead)) == 0) {
+		return PlanCatalogView{}, plan.ErrForbidden
+	}
+	if _, _, err := a.planSession(); err != nil {
+		return PlanCatalogView{}, err
+	}
+	version, err := a.planCatalog.Version()
+	if err != nil {
+		return PlanCatalogView{}, plan.ErrUnavailable
+	}
+	operations, actions := a.planCatalog.Definitions()
+	return PlanCatalogView{Version: version, Operations: operations, Actions: actions}, nil
+}
+
 // SetPlanCatalog injects the immutable built-in catalog before application startup.
 func SetPlanCatalog(a *App, catalog *actioncatalog.Catalog) {
 	if a != nil {

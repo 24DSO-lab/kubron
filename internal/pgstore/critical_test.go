@@ -26,6 +26,61 @@ func TestCriticalRecorderContract(t *testing.T) {
 }
 
 // Записи неизменяемы на уровне БД: даже прямой UPDATE/DELETE отклоняется.
+func TestCriticalHistoryIsTenantAndTeamScoped(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	r := s.CriticalRecorder()
+	one := criticaltest.Intent("org-a", "history-one")
+	one.TeamID = "team-a"
+	one.OccurredAt = one.OccurredAt.Add(time.Second)
+	two := criticaltest.Intent("org-a", "history-two")
+	two.TeamID = "team-b"
+	two.OccurredAt = two.OccurredAt.Add(2 * time.Second)
+	foreign := criticaltest.Intent("org-b", "history-foreign")
+	foreign.TeamID = "team-a"
+	organization := criticaltest.Intent("org-a", "history-organization")
+	organization.TeamID = ""
+	if err := r.AppendIntent(ctx, one); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.AppendOutcome(ctx, criticaltest.Outcome("history-one", audit.CriticalSucceeded)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.AppendIntent(ctx, two); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.AppendOutcome(ctx, criticaltest.Outcome("history-two", audit.CriticalUnknown)); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.AppendIntent(ctx, foreign); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.AppendIntent(ctx, organization); err != nil {
+		t.Fatal(err)
+	}
+	reader, ok := r.(audit.CriticalHistoryReader)
+	if !ok {
+		t.Fatal("PostgreSQL critical recorder does not implement CriticalHistoryReader")
+	}
+	all, err := reader.ListHistory(ctx, "org-a", "", 10)
+	if err != nil || len(all) != 1 || all[0].Intent.EventID != organization.EventID || all[0].Outcome != nil {
+		t.Fatalf("organization scope included a Team record: %+v, %v", all, err)
+	}
+	team, err := reader.ListHistory(ctx, "org-a", "team-a", 10)
+	if err != nil || len(team) != 1 || team[0].Intent.EventID != one.EventID {
+		t.Fatalf("team history crossed scope: %+v, %v", team, err)
+	}
+	otherTeam, err := reader.ListHistory(ctx, "org-a", "team-b", 10)
+	if err != nil || len(otherTeam) != 1 || otherTeam[0].Intent.EventID != two.EventID {
+		t.Fatalf("second team history crossed scope: %+v, %v", otherTeam, err)
+	}
+	pending, err := reader.ListHistory(ctx, "org-b", "team-a", 10)
+	if err != nil || len(pending) != 1 || pending[0].Outcome != nil {
+		t.Fatalf("pending history = %+v, %v", pending, err)
+	}
+}
+
 func TestCriticalRecordsAreImmutableInDB(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t, keyString("k1"))
@@ -119,5 +174,69 @@ func TestCriticalCorruptionAndDriverErrorsFailClosed(t *testing.T) {
 				t.Errorf("%s leaks %q: %v", name, bad, err)
 			}
 		}
+	}
+}
+
+func TestCriticalHistoryPageFiltersAndKeysetCursor(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t, keyString("critical-history-page"))
+	ctx := context.Background()
+	recorder := s.CriticalRecorder()
+	reader, ok := recorder.(audit.CriticalHistoryPageReader)
+	if !ok {
+		t.Fatal("PostgreSQL critical recorder does not implement CriticalHistoryPageReader")
+	}
+	entries := []struct {
+		id, action, resourceType, resourceID, actor string
+		result                                      audit.CriticalResult
+	}{
+		{"page-one", "identity.create", "principal", "principal-a", "user-a", audit.CriticalSucceeded},
+		{"page-two", "target.update", "target_group", "target-a", "user-b", audit.CriticalFailed},
+		{"page-three", "identity.revoke", "principal", "principal-b", "user-a", ""},
+	}
+	for i, entry := range entries {
+		in := criticaltest.Intent("org-page", entry.id)
+		in.TeamID, in.Action, in.ResourceType, in.ResourceID, in.ActorID = "team-page", entry.action, entry.resourceType, entry.resourceID, entry.actor
+		in.OccurredAt = in.OccurredAt.Add(time.Duration(i) * time.Second)
+		if err := recorder.AppendIntent(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+		if entry.result != "" {
+			out := criticaltest.Outcome(entry.id, entry.result)
+			if err := recorder.AppendOutcome(ctx, out); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, foreign := range []struct{ org, team, id string }{
+		{"org-page", "team-other", "foreign-team"},
+		{"org-other", "team-page", "foreign-org"},
+	} {
+		in := criticaltest.Intent(foreign.org, foreign.id)
+		in.TeamID = foreign.team
+		if err := recorder.AppendIntent(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, err := reader.ListHistoryPage(ctx, "org-page", "team-page", audit.CriticalHistoryQuery{}, 0, 2)
+	if err != nil || len(first) != 2 || first[0].Intent.EventID != "ev-page-three" || first[1].Intent.EventID != "ev-page-two" {
+		t.Fatalf("first newest page = %+v, %v", first, err)
+	}
+	second, err := reader.ListHistoryPage(ctx, "org-page", "team-page", audit.CriticalHistoryQuery{}, first[1].Sequence, 2)
+	if err != nil || len(second) != 1 || second[0].Intent.EventID != "ev-page-one" {
+		t.Fatalf("second keyset page = %+v, %v", second, err)
+	}
+	filtered, err := reader.ListHistoryPage(ctx, "org-page", "team-page", audit.CriticalHistoryQuery{
+		Text: "revoke", ResourceType: "principal", ActorKind: "user", Result: "pending",
+	}, 0, 10)
+	if err != nil || len(filtered) != 1 || filtered[0].Intent.EventID != "ev-page-three" || filtered[0].Outcome != nil {
+		t.Fatalf("server-side pending/text filters = %+v, %v", filtered, err)
+	}
+	byResource, err := reader.ListHistoryPage(ctx, "org-page", "team-page", audit.CriticalHistoryQuery{ResourceID: "target-a"}, 0, 10)
+	if err != nil || len(byResource) != 1 || byResource[0].Intent.EventID != "ev-page-two" {
+		t.Fatalf("resource id filter = %+v, %v", byResource, err)
+	}
+	if _, err := reader.ListHistoryPage(ctx, "org-page", "team-page", audit.CriticalHistoryQuery{Result: "success"}, 0, 10); !errors.Is(err, audit.ErrCriticalInvalid) {
+		t.Fatalf("invalid result filter = %v, want ErrCriticalInvalid", err)
 	}
 }

@@ -31,6 +31,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/run/engine"
 	"github.com/24DSO-lab/kubron/internal/run/engine/production"
 	"github.com/24DSO-lab/kubron/internal/run/guardrails"
+	"github.com/24DSO-lab/kubron/internal/secretbox"
 	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/target"
 	"github.com/24DSO-lab/kubron/internal/trigger"
@@ -53,6 +54,7 @@ type autonomousPermissionConnections struct {
 
 type autonomousPermissionFixture struct {
 	pg                 *pgstore.Store
+	keys               *secretbox.Keyring
 	dsn                string
 	owner              plan.OwnerScope
 	catalog            *actioncatalog.Catalog
@@ -221,7 +223,7 @@ func createAutonomousPermissionGrant(t *testing.T, pg *pgstore.Store, principal 
 	}
 }
 
-func newAutonomousPermissionFixture(t *testing.T, localPermissionTTL time.Duration) *autonomousPermissionFixture {
+func newAutonomousPermissionFixture(t *testing.T, localPermissionTTL time.Duration, receiptLease ...time.Duration) *autonomousPermissionFixture {
 	pg, keys, dsn := autonomousCompositionPostgresWithDSN(t)
 	ctx := context.Background()
 	const clusterID = "lane-g-permission-cluster"
@@ -468,7 +470,11 @@ func newAutonomousPermissionFixture(t *testing.T, localPermissionTTL time.Durati
 	}); err != nil {
 		t.Fatalf("persist accepted PostgreSQL Receipt: %v", err)
 	}
-	claimed, err := pg.TriggerBackend().Claim(ctx, pg.OrgID(), source.ID, triggerID, "lane-g-worker", time.Minute)
+	claimLease := time.Minute
+	if len(receiptLease) > 0 {
+		claimLease = receiptLease[0]
+	}
+	claimed, err := pg.TriggerBackend().Claim(ctx, pg.OrgID(), source.ID, triggerID, "lane-g-worker", claimLease)
 	if err != nil {
 		t.Fatalf("claim PostgreSQL Receipt: %v", err)
 	}
@@ -481,10 +487,136 @@ func newAutonomousPermissionFixture(t *testing.T, localPermissionTTL time.Durati
 	if err != nil {
 		t.Fatalf("open production Run repository: %v", err)
 	}
-	return &autonomousPermissionFixture{pg: pg, dsn: dsn, owner: plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: pg.OrgID()},
+	return &autonomousPermissionFixture{pg: pg, keys: keys, dsn: dsn, owner: plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: pg.OrgID()},
 		catalog: catalog, processing: processing, processor: processor, plans: plans, runs: runs, boundary: composition.Boundary,
 		runRepo: runRepo, connections: connections, targets: targets, processorPrincipal: processorPrincipal,
 		source: source, triggerID: triggerID, localPermission: localGrant}
+}
+
+// TestPostgresAutonomousReceiptWorkerRecoversAfterProcessorProcessRestart proves that a
+// process which loses its lease after durable Plan/Run creation can be replaced by a newly
+// composed PostgreSQL-backed Worker without duplicating either record.
+func TestPostgresAutonomousReceiptWorkerRecoversAfterProcessorProcessRestart(t *testing.T) {
+	fx := newAutonomousPermissionFixture(t, time.Hour, 5*time.Second)
+	ctx := context.Background()
+
+	// Simulate the old process completing both durable writes, then crashing before
+	// Worker.Complete can persist the receipt handoff.
+	first := processAutonomousPermissionHandoff(t, fx)
+	if first.Validate() != nil {
+		t.Fatalf("initial handoff is invalid: %+v", first)
+	}
+
+	// Let the real PostgreSQL lease expire naturally. Directly editing LeaseUntil
+	// would bypass the trigger inbox state machine and its fencing constraints.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		pending, listErr := fx.pg.TriggerBackend().ListPending(ctx, 10)
+		if listErr != nil {
+			t.Fatalf("list PostgreSQL receipts while waiting for lease expiry: %v", listErr)
+		}
+		expired := false
+		for _, receipt := range pending {
+			if receipt.ID == fx.processing.Receipt().ID {
+				expired = true
+				break
+			}
+		}
+		if expired {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("PostgreSQL did not expose receipt %q after its lease expired", fx.processing.Receipt().ID)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	// Reopen the store and rebuild every process-owned service. The new Worker has no
+	// in-memory receipt, Plan, Run, or processor state from the first generation.
+	restartedPG, err := pgstore.Open(ctx, fx.dsn, fx.keys)
+	if err != nil {
+		t.Fatalf("reopen PostgreSQL store: %v", err)
+	}
+	defer restartedPG.Close()
+	if err := restartedPG.Init(ctx); err != nil {
+		t.Fatalf("initialize reopened PostgreSQL store scope: %v", err)
+	}
+	if _, err := app.NewWebRunRuntime(restartedPG, fx.catalog, app.RunRuntimeTuning{}); err != nil {
+		t.Fatalf("bind Action Catalog to reopened PostgreSQL store: %v", err)
+	}
+	verifier, err := NewPostgresAutonomousProcessingVerifier(restartedPG,
+		map[string]string{fx.owner.OrganizationID: fx.processorPrincipal.Ref.ID})
+	if err != nil {
+		t.Fatalf("recompose PostgreSQL processing verifier: %v", err)
+	}
+	identities, err := app.NewWebExecutionIdentityService(restartedPG)
+	if err != nil {
+		t.Fatalf("recompose execution identities: %v", err)
+	}
+	broker, err := app.BuildBroker(app.BrokerOptions{
+		Keyring: fx.keys, Store: restartedPG.Credentials(), Challenges: restartedPG.Challenges(),
+		Identities: identities, Audit: restartedPG.CriticalRecorder(),
+	})
+	if err != nil {
+		t.Fatalf("recompose credential broker: %v", err)
+	}
+	defer broker.Close()
+	objectReader, err := NewPlanBoundPrincipalTargetReader(PlanBoundPrincipalTargetReaderDeps{
+		Identities: identities, Credentials: broker, Broker: broker, Connections: fx.connections,
+		BuildPlan: func(context.Context, credential.Broker, identity.PrincipalRef, string, string, uint64) (k8s.ConnPlan, error) {
+			return k8s.ConnPlan{}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("recompose Plan-bound target reader: %v", err)
+	}
+	targets, err := NewAutonomousTargetResolver(AutonomousTargetResolverDeps{
+		Snapshots: restartedPG, Owners: store.NewTargetOwnership(store.FromPostgres(restartedPG)), Objects: objectReader,
+	})
+	if err != nil {
+		t.Fatalf("recompose Autonomous Target Resolver: %v", err)
+	}
+	plans, runs, err := app.NewWebAutonomousServices(restartedPG, fx.catalog, "lane-g-deployment",
+		map[string]string{fx.owner.OrganizationID: fx.processorPrincipal.Ref.ID}, targets, verifier)
+	if err != nil {
+		t.Fatalf("recompose Autonomous Plan/Run services: %v", err)
+	}
+	processor, err := phase6handoff.New(plans, runs, verifier)
+	if err != nil {
+		t.Fatalf("recompose receipt processor: %v", err)
+	}
+	backend := restartedPG.TriggerBackend()
+	ingress := &trigger.Ingress{Registry: backend, Inbox: backend}
+	worker := &trigger.Worker{
+		Ingress: ingress, Pending: backend, Processor: processor,
+		WorkerID: "lane-g-worker-restarted", Lease: time.Minute, BatchSize: 10,
+	}
+	if processed, err := worker.Tick(ctx); err != nil || processed != 1 {
+		t.Fatalf("restarted Worker must reclaim and complete the receipt: processed=%d err=%v", processed, err)
+	}
+
+	stored, err := backend.GetReceiptByID(ctx, fx.owner.OrganizationID, fx.processing.Receipt().ID)
+	if err != nil || stored.State != trigger.ReceiptCompleted || stored.FencingEpoch != fx.processing.FencingEpoch()+1 ||
+		stored.PlanID != first.PlanID || stored.PlanDigest != first.PlanDigest || stored.RunID != first.RunID {
+		t.Fatalf("recovered receipt must point to the original durable handoff: receipt=%+v err=%v", stored, err)
+	}
+	restartedRuns, err := restartedPG.RunRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, _, err := restartedRuns.ListRuns(ctx, run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: fx.owner.OrganizationID},
+		run.RunFilter{}, run.PageCursor{}, 20)
+	if err != nil || len(items) != 1 || string(items[0].ID()) != first.RunID {
+		t.Fatalf("restart recovery must retain exactly one original Run: runs=%d err=%v", len(items), err)
+	}
+	commits, err := restartedPG.PlanRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	committed, err := commits.GetPlan(ctx, fx.owner, first.PlanID)
+	if err != nil || committed.Digest != first.PlanDigest {
+		t.Fatalf("restart recovery must retain the original committed Plan: plan=%+v err=%v", committed, err)
+	}
 }
 
 func autonomousCommitKey(owner plan.OwnerScope, receiptID string) string {

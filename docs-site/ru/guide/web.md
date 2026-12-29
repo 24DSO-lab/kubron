@@ -56,3 +56,20 @@ Web-версия запускает Kubron как собственный сер�
 - [Возможности Kubron](/ru/features/)
 - [Справочник конфигурации](/ru/server/configuration)
 - [Выбрать другую версию](/ru/guide/getting-started)
+
+## Рабочее пространство Autonomous
+
+В Web-навигации доступно организационное рабочее пространство Autonomous. Оно использует существующие Application Core services и PostgreSQL-хранилища; отдельные Policy, Identity, Target, Plan, Approval или Run engines не создаются.
+
+- **Создание Plan:** раздел Plans & runs загружает неизменяемый каталог Operation/Action с сервера, показывает схему входных данных каждого Action, создаёт и обновляет Draft с проверкой ревизии и выполняет Commit только после явного просмотра. Метаданные каталога служат редактору; сервер самостоятельно разрешает доверенные факты и проверяет права при каждой мутации.
+- **Обзор и Policies:** просмотр сохранённого снимка Policies/Profiles/Bindings, создание, изменение и деактивация Policies, Profiles и Bindings. Основные поля формы управляют режимом, риском и evidence; расширенный JSON-редактор предоставляет полную схему constraints. Мутации проходят через существующие аудируемые application services и проверку revision. Политика нижнего уровня может только ограничивать родительскую. Верхний предел режима не является разрешением на исполнение.
+- **Identities и grants:** используется существующий экран Technical identities для организационных ServicePrincipal, Action Grants и credential bindings. Source execution identity отделена. Локальное provisioning Desktop Processor и управление LocalPermissionGrant через Web RPC недоступны.
+- **Targets:** просмотр, создание, изменение и деактивация Target Groups с явными Members или ограниченными декларативными Queries. Доступны read-only preview и публикация неизменяемых Target Snapshots только после полного resolution. Публикация snapshot защищена ревизией Target Group.
+- **Plans и Runs:** создание Plan draft по доверенному snapshot и точному catalog Action input, commit через существующий Plan service, загрузка неизменяемых Plans, запись reviewer decisions и создание Runs через существующий Run Engine. Backend продолжает проверять reviewer separation, повторную проверку revisions, SecurityGate, независимый Kubernetes RBAC и atomic dispatch boundary.
+- **Triggers:** регистрация и изменение подписанных Trigger sources уровня Organization, включение/отключение/отзыв, просмотр durable receipt state и связанных Plan/Run IDs. Source ServicePrincipal, его Action Grant и credential binding настраиваются отдельно в Technical identities. Методы Desktop Processor в Web UI не предоставляются.
+
+**Обработка Trigger:** Web-сервер содержит собственный PostgreSQL-backed receipt Processor с fencing и периодическим inbox job. Он работает fail-closed и запускается только при явной настройке `KUBRON_PHASE6_PROCESSOR_PRINCIPALS` (`organization-id=service-principal-id`) и наличии полной доверенной dispatch/evidence composition. Без этой конфигурации Web Trigger ingress и inbox processing остаются отключёнными; receipt нельзя считать обработанным. Этот серверный Processor не связан с локальным Desktop Processor provisioning. При приёмке deployment необходимо проверить цепочку receipt → Plan → Run, повторные попытки и восстановление после перезапуска.
+
+История Runs ограничена tenant scope и поддерживает постраничный просмотр Runs и Steps, а также проекцию последней Attempt. Credential-данные, lease owners и fencing tokens не возвращаются. В Autonomous Critical Audit фильтры по тексту, ресурсу, исходу, типу ресурса и типу субъекта применяются на сервере; cursor pagination сохраняет выбранную область владельца. Общий Audit view сохраняет собственные проверки доступа и фильтры.
+
+Desktop и Web используют общие доменные и security services, но Desktop Processor остаётся локальной Desktop-only identity. Web не может создать, отозвать или перенастроить её и не требует Desktop или локального Web Server процесса.

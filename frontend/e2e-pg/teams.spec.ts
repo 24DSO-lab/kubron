@@ -206,7 +206,8 @@ test('исключённый участник теряет кластер сра
 test('потеря доступа закрывает уже открытое подключение', async () => {
   test.skip(!HAS_KIND, 'нужен E2E_KUBECONFIG: подключение к настоящему кластеру')
   await ok(alice, 'SetTeamMember', [alphaId, bobId, 'user'])
-  await ok(bob, 'ConnectCluster', [alphaCluster])
+  const connection = await ok<{ status: string; challenge?: { kind: string } }>(bob, 'ConnectCluster', [alphaCluster])
+  expect(connection.status, `ConnectCluster must finish sign-in before the access-revocation check; got ${JSON.stringify(connection)}`).toBe('connected')
   expect(await ok<string>(bob, 'GetActiveContext')).toBe(alphaCluster)
   expect((await ok<{ name: string }[]>(bob, 'GetNamespaces')).map(n => n.name)).toContain('kube-system')
 
