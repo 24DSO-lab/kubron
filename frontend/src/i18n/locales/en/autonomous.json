@@ -54,10 +54,29 @@
     "scopeCluster": "Cluster"
   },
   "profiles": {
-    "title": "Profiles"
+    "create": "Create profile",
+    "edit": "Edit",
+    "deactivate": "Deactivate",
+    "editTitle": "Edit profile",
+    "createTitle": "Create profile",
+    "confirmDeactivate": "Deactivate this profile? The change is audited and cannot be undone.",
+    "deactivated": "Profile deactivated."
   },
   "bindings": {
-    "title": "Profile bindings"
+    "create": "Create binding",
+    "edit": "Edit",
+    "deactivate": "Deactivate",
+    "editTitle": "Edit profile binding",
+    "createTitle": "Create profile binding",
+    "profile": "Profile",
+    "scope": "Binding scope",
+    "scopeCluster": "Cluster",
+    "scopeNamespace": "Namespace",
+    "scopeTargetGroup": "Target Group",
+    "namespace": "Namespace",
+    "targetGroupID": "Target Group ID",
+    "confirmDeactivate": "Deactivate this profile binding? The change is audited and cannot be undone.",
+    "deactivated": "Profile binding deactivated."
   },
   "identities": {
     "title": "Execution identities and Action Grants",

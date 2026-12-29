@@ -139,13 +139,49 @@
       </form>
       <div v-if="configuration" class="autonomous-subsections">
         <h4>{{ t('autonomous.profiles.title') }}</h4>
+        <button class="btn btn-sm" type="button" :disabled="busy || !canManagePolicies" @click="beginProfileCreate">{{ t('autonomous.profiles.create') }}</button>
         <ul class="autonomous-list"><li v-for="profile in configuration.profiles" :key="profile.ID">
-          <strong>{{ profile.ID }}</strong><span>{{ profile.Constraints.ModeCeiling }} · {{ t('autonomous.revision') }} {{ profile.Revision }} · {{ profile.Lifecycle }}</span>
+          <div class="autonomous-policy-row"><div><strong>{{ profile.ID }}</strong><span>{{ profile.Constraints.ModeCeiling }} · {{ t('autonomous.revision') }} {{ profile.Revision }} · {{ profile.Lifecycle }}</span></div>
+            <div class="actions">
+              <button class="btn btn-sm btn-secondary" type="button" :disabled="busy || !canManagePolicies" @click="beginProfileEdit(profile)">{{ t('autonomous.profiles.edit') }}</button>
+              <button v-if="profile.Lifecycle === 'active'" class="btn btn-sm btn-danger" type="button" :disabled="busy || !canManagePolicies" @click="deactivateProfile(profile)">{{ t('autonomous.profiles.deactivate') }}</button>
+            </div>
+          </div>
         </li></ul>
+        <form v-if="profileEditing" class="autonomous-form" @submit.prevent="saveProfile">
+          <h5>{{ profileEditing.id ? t('autonomous.profiles.editTitle') : t('autonomous.profiles.createTitle') }}</h5>
+          <label><span>{{ t('autonomous.policies.modeCeiling') }}</span><select v-model="profileForm.modeCeiling" class="form-input">
+            <option value="observe">{{ t('autonomous.modes.observe') }}</option><option value="assisted">{{ t('autonomous.modes.assisted') }}</option><option value="autonomous">{{ t('autonomous.modes.autonomous') }}</option>
+          </select></label>
+          <label><span>{{ t('autonomous.policies.maxRisk') }}</span><input v-model.number="profileForm.maxRisk" class="form-input" type="number" min="0" max="100" required /></label>
+          <label class="autonomous-check"><input v-model="profileForm.requireVerification" type="checkbox" /><span>{{ t('autonomous.policies.requireVerification') }}</span></label>
+          <label class="autonomous-check"><input v-model="profileForm.requireRecovery" type="checkbox" /><span>{{ t('autonomous.policies.requireRecovery') }}</span></label>
+          <label class="autonomous-check"><input v-model="profileForm.requireAudit" type="checkbox" /><span>{{ t('autonomous.policies.requireAudit') }}</span></label>
+          <div class="actions"><button class="btn" type="submit" :disabled="busy || !canManagePolicies">{{ t('autonomous.save') }}</button><button class="btn btn-secondary" type="button" @click="profileEditing = null">{{ t('autonomous.cancel') }}</button></div>
+        </form>
         <h4>{{ t('autonomous.bindings.title') }}</h4>
+        <button class="btn btn-sm" type="button" :disabled="busy || !canManagePolicies || !configuration.profiles.some(p => p.Lifecycle === 'active')" @click="beginBindingCreate">{{ t('autonomous.bindings.create') }}</button>
         <ul class="autonomous-list"><li v-for="binding in configuration.bindings" :key="binding.ID">
-          <strong>{{ binding.ID }}</strong><span>{{ binding.ProfileID }} → {{ binding.Scope.Kind }} · {{ t('autonomous.revision') }} {{ binding.Revision }} · {{ binding.Lifecycle }}</span>
+          <div class="autonomous-policy-row"><div><strong>{{ binding.ID }}</strong><span>{{ binding.ProfileID }} → {{ binding.Scope.Kind }} · {{ t('autonomous.revision') }} {{ binding.Revision }} · {{ binding.Lifecycle }}</span></div>
+            <div class="actions">
+              <button class="btn btn-sm btn-secondary" type="button" :disabled="busy || !canManagePolicies" @click="beginBindingEdit(binding)">{{ t('autonomous.bindings.edit') }}</button>
+              <button v-if="binding.Lifecycle === 'active'" class="btn btn-sm btn-danger" type="button" :disabled="busy || !canManagePolicies" @click="deactivateBinding(binding)">{{ t('autonomous.bindings.deactivate') }}</button>
+            </div>
+          </div>
         </li></ul>
+        <form v-if="bindingEditing" class="autonomous-form" @submit.prevent="saveBinding">
+          <h5>{{ bindingEditing.id ? t('autonomous.bindings.editTitle') : t('autonomous.bindings.createTitle') }}</h5>
+          <label><span>{{ t('autonomous.bindings.profile') }}</span><select v-model="bindingForm.profileID" class="form-input" required>
+            <option v-for="profile in configuration.profiles.filter(p => p.Lifecycle === 'active')" :key="profile.ID" :value="profile.ID">{{ profile.ID }}</option>
+          </select></label>
+          <label><span>{{ t('autonomous.bindings.scope') }}</span><select v-model="bindingForm.scopeKind" class="form-input">
+            <option value="organization">{{ t('autonomous.policies.scopeOrganization') }}</option><option value="cluster">{{ t('autonomous.bindings.scopeCluster') }}</option><option value="namespace">{{ t('autonomous.bindings.scopeNamespace') }}</option><option value="target_group">{{ t('autonomous.bindings.scopeTargetGroup') }}</option>
+          </select></label>
+          <label v-if="['cluster','namespace'].includes(bindingForm.scopeKind)"><span>{{ t('autonomous.policies.clusterId') }}</span><input v-model.trim="bindingForm.clusterID" class="form-input" required /></label>
+          <label v-if="bindingForm.scopeKind === 'namespace'"><span>{{ t('autonomous.bindings.namespace') }}</span><input v-model.trim="bindingForm.namespace" class="form-input" required /></label>
+          <label v-if="bindingForm.scopeKind === 'target_group'"><span>{{ t('autonomous.bindings.targetGroupID') }}</span><input v-model.trim="bindingForm.targetGroupID" class="form-input" required /></label>
+          <div class="actions"><button class="btn" type="submit" :disabled="busy || !canManagePolicies">{{ t('autonomous.save') }}</button><button class="btn btn-secondary" type="button" @click="bindingEditing = null">{{ t('autonomous.cancel') }}</button></div>
+        </form>
       </div>
     </section>
 
@@ -313,6 +349,10 @@ const selectedOwnerKey = ref('')
 const configuration = ref<Configuration | null>(null)
 const editing = ref<{ id?: string; revision?: number } | null>(null)
 const form = reactive({ scopeKind: 'organization', clusterId: '', modeCeiling: 'observe', maxRisk: 0, requireVerification: true, requireRecovery: true, requireAudit: true })
+const profileEditing = ref<{ id?: string; revision?: number } | null>(null)
+const profileForm = reactive({ modeCeiling: 'observe', maxRisk: 0, requireVerification: true, requireRecovery: true, requireAudit: true })
+const bindingEditing = ref<{ id?: string; revision?: number } | null>(null)
+const bindingForm = reactive({ profileID: '', scopeKind: 'organization', clusterID: '', namespace: '', targetGroupID: '' })
 const planID = ref('')
 const planData = ref<PlanView | null>(null)
 const approvalState = ref<Record<string, any> | null>(null)
@@ -575,6 +615,73 @@ async function deactivate(policy: PolicyRow) {
     await callApp('DeactivateAutonomyPolicy', ownerPayload(selectedOwner.value!), policy.ID, policy.Revision)
     notice.value = t('autonomous.policies.deactivated'); await loadConfiguration()
   } catch (e) { error.value = errorText(e) }
+  finally { busy.value = false }
+}
+function profileInput() {
+  return { Constraints: { ModeCeiling: profileForm.modeCeiling, DeniedActions: [], MaxRisk: profileForm.maxRisk,
+    RequiredApprovals: [], Budgets: [], AllowedTimeWindows: [], RequireVerification: profileForm.requireVerification,
+    RequireRecovery: profileForm.requireRecovery, RequireAudit: profileForm.requireAudit } }
+}
+function beginProfileCreate() {
+  Object.assign(profileForm, { modeCeiling: 'observe', maxRisk: 0, requireVerification: true, requireRecovery: true, requireAudit: true })
+  profileEditing.value = {}
+}
+function beginProfileEdit(profile: Record<string, any>) {
+  Object.assign(profileForm, { modeCeiling: profile.Constraints.ModeCeiling, maxRisk: profile.Constraints.MaxRisk,
+    requireVerification: profile.Constraints.RequireVerification, requireRecovery: profile.Constraints.RequireRecovery, requireAudit: profile.Constraints.RequireAudit })
+  profileEditing.value = { id: profile.ID, revision: profile.Revision }
+}
+async function saveProfile() {
+  if (!selectedOwner.value || !profileEditing.value) return
+  busy.value = true; error.value = ''
+  try {
+    if (profileEditing.value.id) await callApp('UpdateAutonomyProfile', ownerPayload(selectedOwner.value), profileEditing.value.id, profileEditing.value.revision!, profileInput())
+    else await callApp('CreateAutonomyProfile', ownerPayload(selectedOwner.value), profileInput())
+    profileEditing.value = null; notice.value = t('autonomous.saved'); await loadConfiguration()
+  } catch (e) { error.value = errorText(e) }
+  finally { busy.value = false }
+}
+async function deactivateProfile(profile: Record<string, any>) {
+  if (!window.confirm(t('autonomous.profiles.confirmDeactivate'))) return
+  busy.value = true; error.value = ''
+  try { await callApp('DeactivateAutonomyProfile', ownerPayload(selectedOwner.value!), profile.ID, profile.Revision); notice.value = t('autonomous.profiles.deactivated'); await loadConfiguration() }
+  catch (e) { error.value = errorText(e) }
+  finally { busy.value = false }
+}
+function bindingInput() {
+  const owner = selectedOwner.value!
+  const scope: Record<string, unknown> = { Kind: bindingForm.scopeKind, OrganizationID: owner.orgId, TeamID: owner.teamId ?? '' }
+  if (['cluster','namespace'].includes(bindingForm.scopeKind)) scope.ClusterID = bindingForm.clusterID
+  if (bindingForm.scopeKind === 'namespace') scope.Namespace = bindingForm.namespace
+  if (bindingForm.scopeKind === 'target_group') scope.TargetGroupID = bindingForm.targetGroupID
+  return { ProfileID: bindingForm.profileID, Scope: scope }
+}
+function beginBindingCreate() {
+  const profile = configuration.value?.profiles.find(p => p.Lifecycle === 'active')
+  Object.assign(bindingForm, { profileID: profile?.ID ?? '', scopeKind: 'organization', clusterID: '', namespace: '', targetGroupID: '' })
+  bindingEditing.value = {}
+}
+function beginBindingEdit(binding: Record<string, any>) {
+  const scope = binding.Scope
+  Object.assign(bindingForm, { profileID: binding.ProfileID, scopeKind: scope.Kind, clusterID: scope.ClusterID ?? '',
+    namespace: scope.Namespace ?? '', targetGroupID: scope.TargetGroupID ?? '' })
+  bindingEditing.value = { id: binding.ID, revision: binding.Revision }
+}
+async function saveBinding() {
+  if (!selectedOwner.value || !bindingEditing.value) return
+  busy.value = true; error.value = ''
+  try {
+    if (bindingEditing.value.id) await callApp('UpdateAutonomyBinding', ownerPayload(selectedOwner.value), bindingEditing.value.id, bindingEditing.value.revision!, bindingInput())
+    else await callApp('CreateAutonomyBinding', ownerPayload(selectedOwner.value), bindingInput())
+    bindingEditing.value = null; notice.value = t('autonomous.saved'); await loadConfiguration()
+  } catch (e) { error.value = errorText(e) }
+  finally { busy.value = false }
+}
+async function deactivateBinding(binding: Record<string, any>) {
+  if (!window.confirm(t('autonomous.bindings.confirmDeactivate'))) return
+  busy.value = true; error.value = ''
+  try { await callApp('DeactivateAutonomyBinding', ownerPayload(selectedOwner.value!), binding.ID, binding.Revision); notice.value = t('autonomous.bindings.deactivated'); await loadConfiguration() }
+  catch (e) { error.value = errorText(e) }
   finally { busy.value = false }
 }
 async function loadPlan() {

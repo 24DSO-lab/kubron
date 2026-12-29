@@ -54,10 +54,29 @@
     "scopeCluster": "Кластер"
   },
   "profiles": {
-    "title": "Профили"
+    "create": "Создать профиль",
+    "edit": "Изменить",
+    "deactivate": "Деактивировать",
+    "editTitle": "Изменение профиля",
+    "createTitle": "Создание профиля",
+    "confirmDeactivate": "Деактивировать профиль? Изменение аудируется и не может быть отменено.",
+    "deactivated": "Профиль деактивирован."
   },
   "bindings": {
-    "title": "Привязки профилей"
+    "create": "Создать привязку",
+    "edit": "Изменить",
+    "deactivate": "Деактивировать",
+    "editTitle": "Изменение привязки профиля",
+    "createTitle": "Создание привязки профиля",
+    "profile": "Профиль",
+    "scope": "Область привязки",
+    "scopeCluster": "Кластер",
+    "scopeNamespace": "Namespace",
+    "scopeTargetGroup": "Target Group",
+    "namespace": "Namespace",
+    "targetGroupID": "ID Target Group",
+    "confirmDeactivate": "Деактивировать привязку профиля? Изменение аудируется и не может быть отменено.",
+    "deactivated": "Привязка профиля деактивирована."
   },
   "identities": {
     "title": "Execution identities и Action Grants",
