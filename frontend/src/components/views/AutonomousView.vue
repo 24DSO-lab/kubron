@@ -553,6 +553,7 @@ const selectedOwnerKey = ref('')
 // Invalidate in-flight reads and mutations whenever the selected tenant scope changes.
 const ownerScopeGeneration = ref(0)
 const runDetailGeneration = ref(0)
+const criticalAuditRequestGeneration = ref(0)
 function ownerScopeIsCurrent(generation = ownerScopeGeneration.value, key = selectedOwnerKey.value) {
   return () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value
 }
@@ -901,11 +902,11 @@ function criticalAuditResultLabel(result: string) {
 
 async function loadCriticalAudit(cursor = '', append = false) {
   const generation = ownerScopeGeneration.value
+  const request = ++criticalAuditRequestGeneration.value
   const owner = selectedOwner.value
   const key = owner ? ownerKey(owner) : ''
-  const filterSnapshot = JSON.stringify([criticalAuditFilter.value, criticalAuditResourceFilter.value, criticalAuditResultFilter.value, criticalAuditResourceTypeFilter.value, criticalAuditActorKindFilter.value])
   const isCurrent = () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value &&
-    filterSnapshot === JSON.stringify([criticalAuditFilter.value, criticalAuditResourceFilter.value, criticalAuditResultFilter.value, criticalAuditResourceTypeFilter.value, criticalAuditActorKindFilter.value])
+    request === criticalAuditRequestGeneration.value
   if (!owner) { criticalAuditPage.value = null; return }
   criticalAuditBusy.value = true
   try {
