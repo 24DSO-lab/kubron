@@ -171,14 +171,22 @@ func TestDesktopProcessorProvisioningUsesAuditedServicesAndStrictResourceScope(t
 	}
 	found := false
 	for _, item := range state.ProcessorIdentities {
-		if item.ID == processor.ID { found = true }
+		if item.ID == processor.ID {
+			found = true
+		}
 	}
-	if !found { t.Fatal("Processor identity is absent from provisioning state") }
+	if !found {
+		t.Fatal("Processor identity is absent from provisioning state")
+	}
 	found = false
 	for _, item := range state.ProcessingGrants {
-		if item.ID == grant.ID { found = true }
+		if item.ID == grant.ID {
+			found = true
+		}
 	}
-	if !found { t.Fatal("processing Grant is absent from provisioning state") }
+	if !found {
+		t.Fatal("processing Grant is absent from provisioning state")
+	}
 
 	// Revocation is compare-and-swap: a stale revision must not mutate the Grant.
 	if _, err := f.app.RevokeDesktopTriggerProcessingGrant(grant.ID, grant.Revision+1, "d3-processor-grant-stale"); err == nil {
