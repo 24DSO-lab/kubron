@@ -17,48 +17,48 @@ import (
 )
 
 type WebTriggerSourceInput struct {
-	ID                 string                           `json:"id"`
-	SourceType         string                           `json:"sourceType"`
-	Principal          identity.PrincipalRef            `json:"principal"`
-	KeyID              string                           `json:"keyId"`
-	PublicKey          []byte                           `json:"publicKey"`
-	AllowedEvents      []trigger.EventVersion           `json:"allowedEvents"`
+	ID                 string                               `json:"id"`
+	SourceType         string                               `json:"sourceType"`
+	Principal          identity.PrincipalRef                `json:"principal"`
+	KeyID              string                               `json:"keyId"`
+	PublicKey          []byte                               `json:"publicKey"`
+	AllowedEvents      []trigger.EventVersion               `json:"allowedEvents"`
 	Mappings           map[string][]trigger.ActionCandidate `json:"mappings"`
-	TargetBindings     map[string]trigger.TargetBinding `json:"targetBindings"`
-	MaxEventAgeSeconds int64                            `json:"maxEventAgeSeconds"`
-	RateLimitPerMinute int                              `json:"rateLimitPerMinute"`
-	State              trigger.SourceState              `json:"state"`
+	TargetBindings     map[string]trigger.TargetBinding     `json:"targetBindings"`
+	MaxEventAgeSeconds int64                                `json:"maxEventAgeSeconds"`
+	RateLimitPerMinute int                                  `json:"rateLimitPerMinute"`
+	State              trigger.SourceState                  `json:"state"`
 }
 
 type WebTriggerReceiptView struct {
-	ID string `json:"id"`
-	SourceID string `json:"sourceId"`
-	TriggerID string `json:"triggerId"`
-	EventType string `json:"eventType"`
+	ID           string `json:"id"`
+	SourceID     string `json:"sourceId"`
+	TriggerID    string `json:"triggerId"`
+	EventType    string `json:"eventType"`
 	EventVersion string `json:"eventVersion"`
-	State string `json:"state"`
-	ReasonCode string `json:"reasonCode,omitempty"`
-	PlanID string `json:"planId,omitempty"`
-	RunID string `json:"runId,omitempty"`
-	CreatedAt string `json:"createdAt"`
-	UpdatedAt string `json:"updatedAt"`
+	State        string `json:"state"`
+	ReasonCode   string `json:"reasonCode,omitempty"`
+	PlanID       string `json:"planId,omitempty"`
+	RunID        string `json:"runId,omitempty"`
+	CreatedAt    string `json:"createdAt"`
+	UpdatedAt    string `json:"updatedAt"`
 }
 
 type WebTriggerSourceView struct {
-	ID                 string                           `json:"id"`
-	SourceType         string                           `json:"sourceType"`
-	Principal          identity.PrincipalRef            `json:"principal"`
-	KeyID              string                           `json:"keyId"`
-	PublicKey          []byte                           `json:"publicKey"`
-	AllowedEvents      []trigger.EventVersion           `json:"allowedEvents"`
+	ID                 string                               `json:"id"`
+	SourceType         string                               `json:"sourceType"`
+	Principal          identity.PrincipalRef                `json:"principal"`
+	KeyID              string                               `json:"keyId"`
+	PublicKey          []byte                               `json:"publicKey"`
+	AllowedEvents      []trigger.EventVersion               `json:"allowedEvents"`
 	Mappings           map[string][]trigger.ActionCandidate `json:"mappings"`
-	TargetBindings     map[string]trigger.TargetBinding `json:"targetBindings"`
-	MaxEventAgeSeconds int64                            `json:"maxEventAgeSeconds"`
-	RateLimitPerMinute int                              `json:"rateLimitPerMinute"`
-	State              trigger.SourceState              `json:"state"`
+	TargetBindings     map[string]trigger.TargetBinding     `json:"targetBindings"`
+	MaxEventAgeSeconds int64                                `json:"maxEventAgeSeconds"`
+	RateLimitPerMinute int                                  `json:"rateLimitPerMinute"`
+	State              trigger.SourceState                  `json:"state"`
 	Revision           uint64                           `json:"revision"`
-	CreatedAt          string                           `json:"createdAt"`
-	UpdatedAt          string                           `json:"updatedAt"`
+	CreatedAt          string                               `json:"createdAt"`
+	UpdatedAt          string                               `json:"updatedAt"`
 }
 
 type webTriggerSourceAccess struct{ app *App }
@@ -161,7 +161,9 @@ func (a *App) putWebTriggerSource(ctx context.Context, pg *pgstore.Store, backen
 			return WebTriggerSourceView{}, trigger.ErrConflict
 		}
 		createdAt = current.CreatedAt
-		if len(input.PublicKey) == 0 { input.PublicKey = append([]byte(nil), current.PublicKey...) }
+		if len(input.PublicKey) == 0 {
+			input.PublicKey = append([]byte(nil), current.PublicKey...)
+		}
 	} else if input.State != trigger.SourceDisabled {
 		// New sources start disabled. Enabling is a separate, revision-fenced operation.
 		return WebTriggerSourceView{}, trigger.ErrInvalid
@@ -188,8 +190,8 @@ func (a *App) putWebTriggerSource(ctx context.Context, pg *pgstore.Store, backen
 		ID: input.ID, OrganizationID: pg.OrgID(), SourceType: input.SourceType, Principal: input.Principal,
 		KeyID: input.KeyID, PublicKey: append([]byte(nil), input.PublicKey...),
 		AllowedEvents: append([]trigger.EventVersion(nil), input.AllowedEvents...),
-		Mappings: input.Mappings, TargetBindings: input.TargetBindings,
-		MaxEventAge: time.Duration(input.MaxEventAgeSeconds) * time.Second,
+		Mappings:      input.Mappings, TargetBindings: input.TargetBindings,
+		MaxEventAge:        time.Duration(input.MaxEventAgeSeconds) * time.Second,
 		RateLimitPerMinute: input.RateLimitPerMinute, State: input.State,
 		Revision: expectedRevision + 1, CreatedAt: createdAt, UpdatedAt: now,
 		MutationID: mutationID, LastAuditEventID: auditEventID,
