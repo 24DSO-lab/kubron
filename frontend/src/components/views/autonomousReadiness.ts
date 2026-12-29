@@ -44,7 +44,7 @@ export function summarizeAuthorizationGrants(grants: Array<Record<string, unknow
     const expiry = Date.parse(rawExpiry)
     const state = String(field(grant, 'State', 'state') ?? 'unknown')
     const principalState = String(grant.principalState ?? 'unknown')
-    let status: AuthorizationGrantDiagnostic['status'] = 'unknown'
+    let status: AuthorizationGrantDiagnostic['status']
     if (state === 'revoked') status = 'revoked'
     else if (state !== 'active' || !Number.isFinite(expiry)) status = 'unknown'
     else if (principalState !== 'active') status = 'principal-inactive'

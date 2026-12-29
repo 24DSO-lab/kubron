@@ -66,7 +66,7 @@
             </div>
             <ul v-if="grantSummary.items.length" class="autonomous-list">
               <li v-for="grant in grantSummary.items" :key="grant.id">
-                <strong>{{ grant.id }} · {{ t('autonomous.overview.grantStatus.' + grant.status) }}</strong>
+                <strong>{{ grant.id }} · {{ grantStatusLabel(grant.status) }}</strong>
                 <span>{{ grant.principalID }} · {{ t('autonomous.overview.expiresAt') }}: {{ grant.expiresAt ? (formatDateTime(grant.expiresAt) || t('autonomous.unknown')) : t('autonomous.unknown') }}</span>
               </li>
             </ul>
@@ -496,6 +496,17 @@ interface CatalogOperation { id: string; version: number; actions: CatalogRef[] 
 interface PlanCatalogView { version: string; operations: CatalogOperation[]; actions: CatalogAction[] }
 interface PlanDraftView { ID: string; Revision: number; Payload: Record<string, unknown>; InputPayload: Record<string, unknown> }
 const { t } = useI18n()
+function grantStatusLabel(status: string): string {
+  switch (status) {
+    case 'unexpired': return t('autonomous.overview.grantStatus.unexpired')
+    case 'expiring-soon': return t('autonomous.overview.grantStatus.expiring-soon')
+    case 'expired': return t('autonomous.overview.grantStatus.expired')
+    case 'revoked': return t('autonomous.overview.grantStatus.revoked')
+    case 'principal-inactive': return t('autonomous.overview.grantStatus.principal-inactive')
+    case 'principal-stale': return t('autonomous.overview.grantStatus.principal-stale')
+    default: return t('autonomous.overview.grantStatus.unknown')
+  }
+}
 const emit = defineEmits<{ (e: 'navigate', view: string): void }>()
 const tabs = [
   { id: 'overview', label: 'autonomous.tabs.overview' },
