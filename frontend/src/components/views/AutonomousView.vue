@@ -279,6 +279,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import { encodeTechnicalPrincipalSelector } from './autonomousPrincipalSelector'
 import { useI18n } from 'vue-i18n'
 import { callApp } from '../../platform/api'
 import { errorText } from '../../composables/errorText'
@@ -348,11 +349,6 @@ const organizationOwner = computed(() => owners.value.find(x => x.kind === 'orga
 function ownerKey(owner: OwnerOption) { return [owner.kind, owner.orgId, owner.teamId ?? ''].join('|') }
 function ownerLabel(owner: OwnerOption) { return owner.kind === 'team' ? `${owner.orgId} / ${owner.teamId}` : owner.orgId }
 function ownerPayload(owner: OwnerOption) { return { Kind: owner.kind, OrganizationID: owner.orgId, TeamID: owner.teamId ?? '' } }
-function principalSelector(id: string) {
-  const bytes = new TextEncoder().encode('service\u0000' + id)
-  const binary = Array.from(bytes, value => String.fromCharCode(value)).join('')
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-}
 function idempotencyKey(kind: string, id: string) {
   const storageKey = 'kubron.autonomous.' + kind + '.' + id
   let value = mutationKeys.get(storageKey) ?? ''
