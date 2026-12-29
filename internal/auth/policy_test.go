@@ -342,7 +342,6 @@ func firstStmtScopedGuard(stmt ast.Stmt) bool {
 	allowed := map[string]bool{
 		"autonomyAdminCall": true, "autonomousTargetContext": true,
 		"autonomousRunReader": true, "webTriggerSourceDependencies": true,
-		"SetWebTriggerSourceState": true, "SetWebTriggerSource": true,
 	}
 	for _, node := range nodes {
 		found := false
