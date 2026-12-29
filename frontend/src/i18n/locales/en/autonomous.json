@@ -102,7 +102,7 @@
     "sourceType": "Source type",
     "principalID": "Organization ServicePrincipal ID",
     "keyID": "Signing key ID",
-    "publicKey": "Ed25519 public key (base64)",
+    "publicKey": "Public key",
     "eventType": "Event type",
     "eventVersion": "Event version",
     "actionID": "Catalog Action ID",
@@ -119,12 +119,24 @@
     "identityNotice": "The selected ServicePrincipal must be active and Organization-owned. Configure its Action Grant and credential binding separately in Technical identities.",
     "saved": "Trigger source saved with Critical Audit and revision fencing.",
     "confirmRevoke": "Revoke this Trigger source? New events will be rejected and the change is audited.",
-    "receipts": "Recent events",
+    "receipts": "Recent Trigger events",
     "receiptHistory": "Recent Trigger events · {id}",
     "plan": "Plan",
     "run": "Run",
     "openPlan": "Open Plan",
-    "noReceipts": "No receipts were recorded for this source."
+    "noReceipts": "No Trigger receipts found for this source.",
+    "description": "Configure organization-owned Trigger sources. Source principal, Action Grant and credential binding remain separate.",
+    "id": "Source ID",
+    "principal": "Organization ServicePrincipal ID",
+    "keyId": "Signing key ID",
+    "publicKeyHint": "Base64-encoded Ed25519 public key",
+    "allowedEvents": "Allowed event versions (JSON)",
+    "mappings": "Static Action mappings (JSON)",
+    "targetBindings": "Target bindings (JSON)",
+    "enabled": "Enabled",
+    "disabled": "Disabled",
+    "securityNote": "Only a public key is stored. The ServicePrincipal must be active and Organization-owned. Configure its Action Grant and credential binding separately. Create the source disabled, verify configuration, then enable it.",
+    "revoked": "Trigger source revoked."
   },
   "loading": "Loading…",
   "yes": "Yes",
@@ -169,6 +181,9 @@
     "clusterIDs": "Cluster IDs (comma-separated)",
     "namespace": "Namespace",
     "clusterRequired": "At least one cluster ID is required.",
-    "snapshotHasNoTargets": "Snapshot contains no targets."
+    "snapshotHasNoTargets": "Snapshot contains no targets.",
+    "clusterID": "Cluster ID",
+    "deploymentName": "Deployment name",
+    "requiresSingleTarget": "A Scale Plan requires exactly one resolved Deployment target."
   }
 }

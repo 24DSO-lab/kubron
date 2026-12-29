@@ -391,7 +391,7 @@ function beginSourceCreate() {
   sourceEditing.value = true
 }
 function beginSourceEdit(source: Record<string, any>) {
-  Object.assign(sourceForm, { id: source.id, sourceType: source.sourceType, principalID: source.principal.id, keyId: source.keyId,
+  Object.assign(sourceForm, { id: source.id, sourceType: source.sourceType, principalID: source.principal.ID, keyId: source.keyId,
     publicKeyBase64: '', allowedEvents: JSON.stringify(source.allowedEvents, null, 2),
     mappings: JSON.stringify(source.mappings, null, 2), targetBindings: JSON.stringify(source.targetBindings, null, 2),
     maxEventAgeSeconds: source.maxEventAgeSeconds, rateLimitPerMinute: source.rateLimitPerMinute,

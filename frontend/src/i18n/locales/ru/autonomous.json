@@ -102,7 +102,7 @@
     "sourceType": "Тип source",
     "principalID": "ID ServicePrincipal организации",
     "keyID": "ID ключа подписи",
-    "publicKey": "Публичный ключ Ed25519 (base64)",
+    "publicKey": "Публичный ключ",
     "eventType": "Тип события",
     "eventVersion": "Версия события",
     "actionID": "ID Action в каталоге",
@@ -119,12 +119,24 @@
     "identityNotice": "Выбранный ServicePrincipal должен быть активным и принадлежать Organization. Action Grant и credential binding настраиваются отдельно в Technical identities.",
     "saved": "Trigger source сохранён с Critical Audit и проверкой ревизии.",
     "confirmRevoke": "Отозвать Trigger source? Новые события будут отклоняться, изменение аудируется.",
-    "receipts": "События",
+    "receipts": "Последние события Trigger",
     "receiptHistory": "Последние Trigger events · {id}",
     "plan": "Plan",
     "run": "Run",
     "openPlan": "Открыть Plan",
-    "noReceipts": "Для этого source нет зарегистрированных receipts."
+    "noReceipts": "Для этого source receipts не найдены.",
+    "description": "Настройка Trigger sources организации. Source principal, Action Grant и credential binding разделены и настраиваются отдельно.",
+    "id": "ID Source",
+    "principal": "ID ServicePrincipal организации",
+    "keyId": "ID ключа подписи",
+    "publicKeyHint": "Публичный ключ Ed25519 в base64",
+    "allowedEvents": "Разрешённые версии событий (JSON)",
+    "mappings": "Статические Action mappings (JSON)",
+    "targetBindings": "Привязки целей (JSON)",
+    "enabled": "Включён",
+    "disabled": "Отключён",
+    "securityNote": "Хранится только публичный ключ. ServicePrincipal должен быть активным и принадлежать Organization. Action Grant и credential binding настраиваются отдельно. Создайте source отключённым, проверьте конфигурацию и только затем включите.",
+    "revoked": "Trigger source отозван."
   },
   "loading": "Загрузка…",
   "yes": "Да",
@@ -169,6 +181,9 @@
     "clusterIDs": "ID кластеров (через запятую)",
     "namespace": "Namespace",
     "clusterRequired": "Укажите хотя бы один ID кластера.",
-    "snapshotHasNoTargets": "Snapshot не содержит целей."
+    "snapshotHasNoTargets": "Snapshot не содержит целей.",
+    "clusterID": "ID кластера",
+    "deploymentName": "Имя Deployment",
+    "requiresSingleTarget": "Для Scale Plan требуется ровно одна разрешённая цель Deployment."
   }
 }
