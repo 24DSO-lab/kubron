@@ -78,7 +78,6 @@
           <h5>{{ t('autonomous.overview.localPermissionTitle') }}</h5>
           <p class="hint">{{ t('autonomous.overview.localPermissionScope') }}</p>
           <div v-if="localPermissionDiagnosticsBusy" class="hint">{{ t('autonomous.loading') }}</div>
-          <p v-else-if="selectedOwner?.kind !== 'organization'" class="hint">{{ t('autonomous.overview.localPermissionTeamScopeUnavailable') }}</p>
           <template v-else-if="!localPermissionDiagnosticsError">
             <div class="autonomous-summary">
               <div class="autonomous-stat"><strong>{{ localPermissionSummary.unexpired }}</strong><span>{{ t('autonomous.overview.localPermissionUnexpired') }}</span></div>
@@ -695,25 +694,15 @@ async function loadAuthorizationDiagnostics() {
   } finally {
     authorizationDiagnosticsBusy.value = false
   }
-  if (owner.kind !== 'organization') return
   localPermissionDiagnosticsBusy.value = true
   try {
-    const servicePrincipals = principals.filter(principal => String(principal.Kind ?? principal.kind ?? '').toLowerCase() === 'service')
-    const batches = await Promise.all(servicePrincipals.map(async principal => {
-      const grants = await callApp('ListTechnicalIdentityLocalPermissionGrants', {
-        Kind: principal.Kind ?? principal.kind,
-        ID: principal.ID ?? principal.id,
-        OrgID: principal.OrgID ?? principal.orgId,
-        TeamID: principal.TeamID ?? principal.teamId ?? '',
-      }, '') as Array<Record<string, any>>
-      return grants.map(grant => ({
-        ...grant,
-        principalID: principal.ID ?? principal.id ?? '',
-        principalState: principal.State ?? principal.state ?? 'unknown',
-        principalRevision: principal.Revision ?? principal.revision ?? 0,
-      }))
+    const grants = await callApp('ListTechnicalIdentityLocalPermissionGrantsForOwnerScope', owner.teamId ?? '') as Array<Record<string, any>>
+    localPermissionGrants.value = grants.map(grant => ({
+      ...grant,
+      principalID: grant.PrincipalID ?? grant.principalId ?? '',
+      principalState: grant.PrincipalState ?? grant.principalState ?? 'unknown',
+      principalRevision: grant.CurrentPrincipalRevision ?? grant.currentPrincipalRevision ?? 0,
     }))
-    localPermissionGrants.value = batches.flat()
   } catch (e) {
     localPermissionGrants.value = []
     localPermissionDiagnosticsError.value = errorText(e)
