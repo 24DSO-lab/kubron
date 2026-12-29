@@ -1,0 +1,87 @@
+{
+  "title": "Autonomous",
+  "subtitle": "Organization-scoped policy and execution workflow. Decisions and permissions are enforced by the server.",
+  "refresh": "Refresh",
+  "sections": "Autonomous sections",
+  "owner": "Owner scope",
+  "noOwnerScopes": "No Organization or Team scope is available to this account.",
+  "unknown": "Unknown",
+  "revision": "Revision",
+  "save": "Save",
+  "cancel": "Cancel",
+  "saved": "Policy saved. Refresh the snapshot before making another change.",
+  "tabs": {
+    "overview": "Overview",
+    "policies": "Policies",
+    "identities": "Identities & grants",
+    "plans": "Plans & runs",
+    "triggers": "Triggers"
+  },
+  "overview": {
+    "title": "Autonomous overview",
+    "explanation": "This view shows persisted configuration only. Effective decisions are calculated by the trusted backend for each Plan and target.",
+    "policies": "Policies",
+    "profiles": "Profiles",
+    "bindings": "Bindings",
+    "policyCeilings": "Policy ceilings",
+    "noPolicies": "No policy is configured for this owner scope. The backend treats missing policy as Observe/deny for mutating execution.",
+    "noExecutionClaim": "A configured mode ceiling is not an execution grant. Identity grants, credentials, approvals, Kubernetes RBAC, budgets and dispatch checks remain independent."
+  },
+  "policies": {
+    "title": "Policies",
+    "restrictive": "A lower scope can only restrict its parent. This form changes policy constraints, not identity grants or Kubernetes permissions.",
+    "create": "Create policy",
+    "permissionRequired": "Your current capabilities do not allow policy administration. The server independently checks owner scope on every request.",
+    "edit": "Edit",
+    "deactivate": "Deactivate",
+    "empty": "No policies found.",
+    "editTitle": "Edit policy",
+    "createTitle": "Create policy",
+    "scope": "Policy scope",
+    "clusterId": "Cluster ID",
+    "modeCeiling": "Mode ceiling",
+    "maxRisk": "Maximum risk (0–100)",
+    "requireVerification": "Require postcondition verification",
+    "requireRecovery": "Require recovery evidence",
+    "requireAudit": "Require critical audit",
+    "modeIsCeiling": "Autonomous is only a policy ceiling; it does not grant permission to execute an Action.",
+    "confirmDeactivate": "Deactivate this policy? The change is audited and cannot be undone.",
+    "deactivated": "Policy deactivated."
+  },
+  "profiles": {
+    "title": "Profiles"
+  },
+  "bindings": {
+    "title": "Profile bindings"
+  },
+  "identities": {
+    "title": "Execution identities and Action Grants",
+    "description": "Manage supported organizational ServicePrincipals and Action Grants in the existing Technical identities screen. Desktop-local Processor provisioning is never exposed here.",
+    "open": "Open Technical identities"
+  },
+  "plans": {
+    "title": "Plan review and Run creation",
+    "lookupHelp": "Load a committed Plan by its exact ID. Plan contents are immutable; the server verifies approval separation, revisions and execution permissions.",
+    "planId": "Committed Plan ID",
+    "load": "Load Plan",
+    "immutablePlan": "Committed Plan",
+    "digest": "Digest",
+    "owner": "Owner",
+    "committedAt": "Committed at",
+    "approval": "Reviewer approval",
+    "approve": "Approve",
+    "reject": "Reject",
+    "approvalPermission": "The current account does not have the operate capability.",
+    "details": "Immutable Plan facts",
+    "createRun": "Create Run from approved Plan",
+    "runNotice": "Creating a Run does not bypass the Run Engine, SecurityGate, independent Kubernetes RBAC or dispatch boundary.",
+    "approvalRecorded": "Approval decision recorded. State refreshed from the server.",
+    "resolveBeforeRetry": "The mutation outcome may be unknown. Refresh the Plan/approval state and audit history before attempting another mutation.",
+    "runCreated": "Run creation receipt received."
+  },
+  "triggers": {
+    "title": "Trusted Triggers",
+    "unavailable": "Trigger source registration and mapping management are not currently exposed as Web application methods. No Desktop bridge or local Processor API is used as a fallback.",
+    "boundary": "Web trigger ingress and the server-owned receipt/Plan pipeline remain separate from Desktop-local Processor provisioning."
+  }
+}

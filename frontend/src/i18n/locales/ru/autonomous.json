@@ -1,0 +1,87 @@
+{
+  "title": "Autonomous",
+  "subtitle": "Политики организации и сценарии исполнения. Решения и полномочия проверяются сервером.",
+  "refresh": "Обновить",
+  "sections": "Разделы Autonomous",
+  "owner": "Область владельца",
+  "noOwnerScopes": "Для этой учётной записи нет доступной области Organization или Team.",
+  "unknown": "Неизвестно",
+  "revision": "Ревизия",
+  "save": "Сохранить",
+  "cancel": "Отмена",
+  "saved": "Политика сохранена. Перед следующими изменениями обновите снимок.",
+  "tabs": {
+    "overview": "Обзор",
+    "policies": "Политики",
+    "identities": "Identity и grants",
+    "plans": "Plans и Runs",
+    "triggers": "Triggers"
+  },
+  "overview": {
+    "title": "Обзор Autonomous",
+    "explanation": "Здесь показана только сохранённая конфигурация. Эффективное решение доверенный backend вычисляет отдельно для каждого Plan и target.",
+    "policies": "Политики",
+    "profiles": "Профили",
+    "bindings": "Привязки",
+    "policyCeilings": "Ограничения политик",
+    "noPolicies": "Для этой области владельца политики не найдены. При отсутствии политики backend использует Observe/deny для изменяющего исполнения.",
+    "noExecutionClaim": "Режим политики не выдаёт право на исполнение. Grants, credentials, approvals, Kubernetes RBAC, budgets и dispatch checks остаются независимыми."
+  },
+  "policies": {
+    "title": "Политики",
+    "restrictive": "Политика нижнего уровня может только ограничивать родительскую. Форма меняет ограничения, но не права identity или Kubernetes.",
+    "create": "Создать политику",
+    "permissionRequired": "Текущих полномочий недостаточно для управления политиками. Сервер отдельно проверяет область владельца при каждом запросе.",
+    "edit": "Изменить",
+    "deactivate": "Деактивировать",
+    "empty": "Политики не найдены.",
+    "editTitle": "Изменение политики",
+    "createTitle": "Создание политики",
+    "scope": "Область политики",
+    "clusterId": "ID кластера",
+    "modeCeiling": "Верхний предел режима",
+    "maxRisk": "Максимальный риск (0–100)",
+    "requireVerification": "Требовать проверку postcondition",
+    "requireRecovery": "Требовать evidence восстановления",
+    "requireAudit": "Требовать Critical Audit",
+    "modeIsCeiling": "Autonomous задаёт только предел политики и не выдаёт разрешение на выполнение Action.",
+    "confirmDeactivate": "Деактивировать политику? Изменение аудируется, отменить его нельзя.",
+    "deactivated": "Политика деактивирована."
+  },
+  "profiles": {
+    "title": "Профили"
+  },
+  "bindings": {
+    "title": "Привязки профилей"
+  },
+  "identities": {
+    "title": "Execution identities и Action Grants",
+    "description": "Управление поддерживаемыми организационными ServicePrincipal и Action Grants доступно на существующем экране Technical identities. Локальный Desktop Processor здесь не настраивается.",
+    "open": "Открыть Technical identities"
+  },
+  "plans": {
+    "title": "Согласование Plan и создание Run",
+    "lookupHelp": "Загрузите committed Plan по точному ID. Plan неизменяем; сервер проверяет разделение полномочий, ревизии и права исполнения.",
+    "planId": "ID committed Plan",
+    "load": "Загрузить Plan",
+    "immutablePlan": "Committed Plan",
+    "digest": "Digest",
+    "owner": "Владелец",
+    "committedAt": "Создан",
+    "approval": "Согласование reviewer",
+    "approve": "Одобрить",
+    "reject": "Отклонить",
+    "approvalPermission": "У текущей учётной записи нет права operate.",
+    "details": "Неизменяемые факты Plan",
+    "createRun": "Создать Run по одобренному Plan",
+    "runNotice": "Создание Run не обходит Run Engine, SecurityGate, независимый Kubernetes RBAC и dispatch boundary.",
+    "approvalRecorded": "Решение reviewer записано. Состояние обновлено с сервера.",
+    "resolveBeforeRetry": "Результат мутации может быть неизвестен. Обновите Plan/approval и историю аудита до повторной операции.",
+    "runCreated": "Получен receipt создания Run."
+  },
+  "triggers": {
+    "title": "Trusted Triggers",
+    "unavailable": "Регистрация Trigger source и настройка mappings пока не доступны через Web application methods. Desktop bridge и локальный Processor API не используются как обходной путь.",
+    "boundary": "Web trigger ingress и серверный receipt/Plan pipeline отделены от локального Desktop Processor."
+  }
+}

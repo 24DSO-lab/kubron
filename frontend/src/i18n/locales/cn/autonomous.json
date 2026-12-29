@@ -1,0 +1,87 @@
+{
+  "title": "Autonomous",
+  "subtitle": "组织级策略与执行工作流。决策和权限由服务器强制检查。",
+  "refresh": "刷新",
+  "sections": "Autonomous 分区",
+  "owner": "所有者范围",
+  "noOwnerScopes": "此账户没有可用的 Organization 或 Team 范围。",
+  "unknown": "未知",
+  "revision": "修订版本",
+  "save": "保存",
+  "cancel": "取消",
+  "saved": "策略已保存。再次修改前请刷新快照。",
+  "tabs": {
+    "overview": "概览",
+    "policies": "策略",
+    "identities": "身份与授权",
+    "plans": "计划与运行",
+    "triggers": "触发器"
+  },
+  "overview": {
+    "title": "Autonomous 概览",
+    "explanation": "此处仅显示已持久化配置。可信后端会针对每个 Plan 和目标计算有效决策。",
+    "policies": "策略",
+    "profiles": "配置档案",
+    "bindings": "绑定",
+    "policyCeilings": "策略上限",
+    "noPolicies": "此所有者范围没有策略。缺少策略时，后端对变更执行采用 Observe/deny。",
+    "noExecutionClaim": "策略模式上限不等于执行授权。身份授权、凭据、审批、Kubernetes RBAC、预算和 dispatch 检查仍然独立。"
+  },
+  "policies": {
+    "title": "策略",
+    "restrictive": "较低层级只能收紧父级策略。此表单修改策略约束，不会授予身份或 Kubernetes 权限。",
+    "create": "创建策略",
+    "permissionRequired": "当前权限不允许管理策略。服务器会在每次请求时独立检查所有者范围。",
+    "edit": "编辑",
+    "deactivate": "停用",
+    "empty": "未找到策略。",
+    "editTitle": "编辑策略",
+    "createTitle": "创建策略",
+    "scope": "策略范围",
+    "clusterId": "集群 ID",
+    "modeCeiling": "模式上限",
+    "maxRisk": "最大风险 (0–100)",
+    "requireVerification": "要求验证执行结果",
+    "requireRecovery": "要求恢复证据",
+    "requireAudit": "要求关键审计",
+    "modeIsCeiling": "Autonomous 仅是策略上限，不会授予 Action 执行权限。",
+    "confirmDeactivate": "停用此策略？该更改会被审计且无法撤销。",
+    "deactivated": "策略已停用。"
+  },
+  "profiles": {
+    "title": "配置档案"
+  },
+  "bindings": {
+    "title": "配置档案绑定"
+  },
+  "identities": {
+    "title": "执行身份与 Action Grants",
+    "description": "请在现有 Technical identities 页面管理组织 ServicePrincipal 和 Action Grants。此处不会配置本地 Desktop Processor。",
+    "open": "打开 Technical identities"
+  },
+  "plans": {
+    "title": "Plan 审批与 Run 创建",
+    "lookupHelp": "通过准确 ID 加载已提交 Plan。Plan 不可变；服务器会检查审批分离、修订版本和执行权限。",
+    "planId": "已提交 Plan ID",
+    "load": "加载 Plan",
+    "immutablePlan": "已提交 Plan",
+    "digest": "摘要",
+    "owner": "所有者",
+    "committedAt": "提交时间",
+    "approval": "Reviewer 审批",
+    "approve": "批准",
+    "reject": "拒绝",
+    "approvalPermission": "当前账户没有 operate 权限。",
+    "details": "不可变 Plan 事实",
+    "createRun": "从已批准 Plan 创建 Run",
+    "runNotice": "创建 Run 不会绕过 Run Engine、SecurityGate、独立 Kubernetes RBAC 或 dispatch boundary。",
+    "approvalRecorded": "审批决定已记录。状态已从服务器刷新。",
+    "resolveBeforeRetry": "变更结果可能未知。再次操作前请刷新 Plan/审批状态和审计历史。",
+    "runCreated": "已收到 Run 创建回执。"
+  },
+  "triggers": {
+    "title": "Trusted Triggers",
+    "unavailable": "当前 Web application methods 尚未提供 Trigger source 注册和 mapping 管理。不会使用 Desktop bridge 或本地 Processor API 作为后备路径。",
+    "boundary": "Web trigger ingress 与服务器端 receipt/Plan pipeline 独立于本地 Desktop Processor。"
+  }
+}

@@ -1,0 +1,316 @@
+<!-- Copyright 2026 The Kubron Authors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<template>
+  <div class="autonomous-view">
+    <header class="autonomous-header">
+      <div>
+        <h2>{{ t('autonomous.title') }}</h2>
+        <p class="muted">{{ t('autonomous.subtitle') }}</p>
+      </div>
+      <button class="btn btn-secondary" type="button" :disabled="loading" @click="refresh">
+        {{ t('autonomous.refresh') }}
+      </button>
+    </header>
+
+    <p v-if="error" class="notice notice-bad" role="alert">{{ error }}</p>
+    <p v-if="notice" class="notice notice-pending" role="status">{{ notice }}</p>
+
+    <nav class="autonomous-tabs" :aria-label="t('autonomous.sections')">
+      <button v-for="item in tabs" :key="item.id" type="button"
+        :class="['btn', tab === item.id ? 'btn-primary' : 'btn-secondary']"
+        :aria-current="tab === item.id ? 'page' : undefined" @click="tab = item.id">
+        {{ t(item.label) }}
+      </button>
+    </nav>
+
+    <section v-if="tab === 'overview'" class="panel">
+      <h3>{{ t('autonomous.overview.title') }}</h3>
+      <p class="hint">{{ t('autonomous.overview.explanation') }}</p>
+      <label class="autonomous-field">
+        <span>{{ t('autonomous.owner') }}</span>
+        <select v-model="selectedOwnerKey" class="form-input" :disabled="loading || !owners.length" @change="loadConfiguration">
+          <option v-for="owner in owners" :key="ownerKey(owner)" :value="ownerKey(owner)">{{ ownerLabel(owner) }}</option>
+        </select>
+      </label>
+      <p v-if="!owners.length && !loading" class="hint">{{ t('autonomous.noOwnerScopes') }}</p>
+      <div v-if="configuration" class="autonomous-summary">
+        <div class="autonomous-stat"><strong>{{ configuration.Policies.length }}</strong><span>{{ t('autonomous.overview.policies') }}</span></div>
+        <div class="autonomous-stat"><strong>{{ configuration.Profiles.length }}</strong><span>{{ t('autonomous.overview.profiles') }}</span></div>
+        <div class="autonomous-stat"><strong>{{ configuration.Bindings.length }}</strong><span>{{ t('autonomous.overview.bindings') }}</span></div>
+      </div>
+      <h4>{{ t('autonomous.overview.policyCeilings') }}</h4>
+      <ul v-if="configuration?.Policies.length" class="autonomous-list">
+        <li v-for="policy in configuration.Policies" :key="policy.ID">
+          <strong>{{ policy.ID }}</strong>
+          <span>{{ policy.Scope.Kind }} · {{ policy.Constraints.ModeCeiling }}</span>
+          <span>{{ t('autonomous.revision') }} {{ policy.Revision }}</span>
+          <span>{{ policy.Lifecycle }}</span>
+        </li>
+      </ul>
+      <p v-else-if="configuration" class="hint">{{ t('autonomous.overview.noPolicies') }}</p>
+      <p class="notice notice-pending">{{ t('autonomous.overview.noExecutionClaim') }}</p>
+    </section>
+
+    <section v-else-if="tab === 'policies'" class="panel">
+      <div class="autonomous-section-head">
+        <div><h3>{{ t('autonomous.policies.title') }}</h3><p class="hint">{{ t('autonomous.policies.restrictive') }}</p></div>
+        <button class="btn btn-secondary" type="button" :disabled="!canManagePolicies || !selectedOwner"
+          @click="beginCreate">{{ t('autonomous.policies.create') }}</button>
+      </div>
+      <p v-if="!canManagePolicies" class="notice notice-pending">{{ t('autonomous.policies.permissionRequired') }}</p>
+      <ul v-if="configuration?.Policies.length" class="autonomous-list">
+        <li v-for="policy in configuration.Policies" :key="policy.ID">
+          <div class="autonomous-policy-row">
+            <div><strong>{{ policy.ID }}</strong><span>{{ policy.Scope.Kind }} · {{ policy.Constraints.ModeCeiling }} · {{ t('autonomous.revision') }} {{ policy.Revision }}</span></div>
+            <div class="actions">
+              <button class="btn btn-sm btn-secondary" type="button" :disabled="busy || !canManagePolicies" @click="beginEdit(policy)">{{ t('autonomous.policies.edit') }}</button>
+              <button v-if="policy.Lifecycle === 'active'" class="btn btn-sm btn-danger" type="button"
+                :disabled="busy || !canManagePolicies" @click="deactivate(policy)">{{ t('autonomous.policies.deactivate') }}</button>
+            </div>
+          </div>
+        </li>
+      </ul>
+      <p v-else-if="configuration" class="hint">{{ t('autonomous.policies.empty') }}</p>
+
+      <form v-if="editing" class="autonomous-form" @submit.prevent="savePolicy">
+        <h4>{{ editing.id ? t('autonomous.policies.editTitle') : t('autonomous.policies.createTitle') }}</h4>
+        <label><span>{{ t('autonomous.policies.scope') }}</span>
+          <select v-model="form.scopeKind" class="form-input">
+            <option value="organization">Organization</option>
+            <option value="cluster">Cluster</option>
+          </select>
+        </label>
+        <label v-if="form.scopeKind === 'cluster'"><span>{{ t('autonomous.policies.clusterId') }}</span>
+          <input v-model.trim="form.clusterId" class="form-input" required />
+        </label>
+        <label><span>{{ t('autonomous.policies.modeCeiling') }}</span>
+          <select v-model="form.modeCeiling" class="form-input">
+            <option value="observe">Observe</option><option value="assisted">Assisted</option><option value="autonomous">Autonomous</option>
+          </select>
+        </label>
+        <label><span>{{ t('autonomous.policies.maxRisk') }}</span>
+          <input v-model.number="form.maxRisk" class="form-input" type="number" min="0" max="100" required />
+        </label>
+        <label class="autonomous-check"><input v-model="form.requireVerification" type="checkbox" /><span>{{ t('autonomous.policies.requireVerification') }}</span></label>
+        <label class="autonomous-check"><input v-model="form.requireRecovery" type="checkbox" /><span>{{ t('autonomous.policies.requireRecovery') }}</span></label>
+        <label class="autonomous-check"><input v-model="form.requireAudit" type="checkbox" /><span>{{ t('autonomous.policies.requireAudit') }}</span></label>
+        <p class="hint">{{ t('autonomous.policies.modeIsCeiling') }}</p>
+        <div class="actions">
+          <button class="btn" type="submit" :disabled="busy || !canManagePolicies">{{ t('autonomous.save') }}</button>
+          <button class="btn btn-secondary" type="button" :disabled="busy" @click="editing = null">{{ t('autonomous.cancel') }}</button>
+        </div>
+      </form>
+      <div v-if="configuration" class="autonomous-subsections">
+        <h4>{{ t('autonomous.profiles.title') }}</h4>
+        <ul class="autonomous-list"><li v-for="profile in configuration.Profiles" :key="profile.ID">
+          <strong>{{ profile.ID }}</strong><span>{{ profile.Constraints.ModeCeiling }} · {{ t('autonomous.revision') }} {{ profile.Revision }} · {{ profile.Lifecycle }}</span>
+        </li></ul>
+        <h4>{{ t('autonomous.bindings.title') }}</h4>
+        <ul class="autonomous-list"><li v-for="binding in configuration.Bindings" :key="binding.ID">
+          <strong>{{ binding.ID }}</strong><span>{{ binding.ProfileID }} → {{ binding.Scope.Kind }} · {{ t('autonomous.revision') }} {{ binding.Revision }} · {{ binding.Lifecycle }}</span>
+        </li></ul>
+      </div>
+    </section>
+
+    <section v-else-if="tab === 'identities'" class="panel">
+      <h3>{{ t('autonomous.identities.title') }}</h3>
+      <p>{{ t('autonomous.identities.description') }}</p>
+      <button class="btn" type="button" @click="emit('navigate', 'technical-identities')">{{ t('autonomous.identities.open') }}</button>
+    </section>
+
+    <section v-else-if="tab === 'plans'" class="panel">
+      <h3>{{ t('autonomous.plans.title') }}</h3>
+      <p class="hint">{{ t('autonomous.plans.lookupHelp') }}</p>
+      <form class="autonomous-inline-form" @submit.prevent="loadPlan">
+        <input v-model.trim="planID" class="form-input" :placeholder="t('autonomous.plans.planId')" required />
+        <button class="btn" type="submit" :disabled="planBusy">{{ t('autonomous.plans.load') }}</button>
+      </form>
+      <div v-if="planData" class="autonomous-plan">
+        <h4>{{ t('autonomous.plans.immutablePlan') }} · {{ planData.id }}</h4>
+        <dl><dt>{{ t('autonomous.plans.digest') }}</dt><dd class="mono">{{ planData.digest }}</dd>
+          <dt>{{ t('autonomous.plans.owner') }}</dt><dd>{{ planData.owner?.kind }} · {{ planData.owner?.organization_id }}</dd>
+          <dt>{{ t('autonomous.plans.committedAt') }}</dt><dd>{{ planData.committed_at }}</dd>
+        </dl>
+        <h4>{{ t('autonomous.plans.approval') }}</h4>
+        <p>{{ approvalState?.State ?? t('autonomous.unknown') }} · {{ approvalState?.ApprovedCount ?? 0 }} / {{ approvalState?.Required ?? 0 }}</p>
+        <div v-if="approvalState?.State === 'pending'" class="actions">
+          <button class="btn" type="button" :disabled="planBusy || !canOperate" @click="recordApproval('approve')">{{ t('autonomous.plans.approve') }}</button>
+          <button class="btn btn-danger" type="button" :disabled="planBusy || !canOperate" @click="recordApproval('reject')">{{ t('autonomous.plans.reject') }}</button>
+        </div>
+        <p v-if="!canOperate" class="hint">{{ t('autonomous.plans.approvalPermission') }}</p>
+        <h4>{{ t('autonomous.plans.details') }}</h4>
+        <pre class="autonomous-json">{{ JSON.stringify(planData.payload, null, 2) }}</pre>
+        <button class="btn" type="button" :disabled="planBusy || !canOperate || !['approved', 'not_required'].includes(approvalState?.State ?? '')"
+          @click="createRun">{{ t('autonomous.plans.createRun') }}</button>
+        <p class="hint">{{ t('autonomous.plans.runNotice') }}</p>
+        <pre v-if="runReceipt" class="autonomous-json">{{ JSON.stringify(runReceipt, null, 2) }}</pre>
+      </div>
+    </section>
+
+    <section v-else class="panel">
+      <h3>{{ t('autonomous.triggers.title') }}</h3>
+      <p class="notice notice-pending">{{ t('autonomous.triggers.unavailable') }}</p>
+      <p class="hint">{{ t('autonomous.triggers.boundary') }}</p>
+    </section>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, reactive, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { callApp } from '../../platform/api'
+import { errorText } from '../../composables/errorText'
+import { can } from '../../composables/useAuth'
+import { Perm } from '../../types/auth'
+
+interface OwnerOption { kind: string; orgId: string; teamId?: string }
+interface PolicyRow { ID: string; Owner: Record<string, unknown>; Scope: Record<string, unknown>; Constraints: Record<string, unknown>; Revision: number; Lifecycle: string }
+interface Configuration { Policies: PolicyRow[]; Profiles: Array<Record<string, any>>; Bindings: Array<Record<string, any>> }
+interface PlanView { id: string; digest: string; owner: { kind: string; organization_id: string }; committed_at: string; payload: Record<string, unknown> }
+const { t } = useI18n()
+const emit = defineEmits<{ (e: 'navigate', view: string): void }>()
+const tabs = [
+  { id: 'overview', label: 'autonomous.tabs.overview' },
+  { id: 'policies', label: 'autonomous.tabs.policies' },
+  { id: 'identities', label: 'autonomous.tabs.identities' },
+  { id: 'plans', label: 'autonomous.tabs.plans' },
+  { id: 'triggers', label: 'autonomous.tabs.triggers' },
+] as const
+const tab = ref<(typeof tabs)[number]['id']>('overview')
+const loading = ref(false)
+const busy = ref(false)
+const planBusy = ref(false)
+const error = ref('')
+const notice = ref('')
+const owners = ref<OwnerOption[]>([])
+const selectedOwnerKey = ref('')
+const configuration = ref<Configuration | null>(null)
+const editing = ref<{ id?: string; revision?: number } | null>(null)
+const form = reactive({ scopeKind: 'organization', clusterId: '', modeCeiling: 'observe', maxRisk: 0, requireVerification: true, requireRecovery: true, requireAudit: true })
+const planID = ref('')
+const planData = ref<PlanView | null>(null)
+const approvalState = ref<Record<string, any> | null>(null)
+const runReceipt = ref<unknown>(null)
+const canManagePolicies = computed(() => can(Perm.UsersManage) || can(Perm.ClusterManage))
+const canOperate = computed(() => can(Perm.Operate))
+const selectedOwner = computed(() => owners.value.find(x => ownerKey(x) === selectedOwnerKey.value) ?? null)
+function ownerKey(owner: OwnerOption) { return [owner.kind, owner.orgId, owner.teamId ?? ''].join('|') }
+function ownerLabel(owner: OwnerOption) { return owner.kind === 'team' ? `${owner.orgId} / ${owner.teamId}` : owner.orgId }
+function ownerPayload(owner: OwnerOption) { return { Kind: owner.kind, OrganizationID: owner.orgId, TeamID: owner.teamId ?? '' } }
+async function loadOwners() {
+  const values = await callApp('ListTechnicalIdentityOwnerScopes') as OwnerOption[]
+  owners.value = values
+  if (!selectedOwnerKey.value && values.length) selectedOwnerKey.value = ownerKey(values[0])
+}
+async function loadConfiguration() {
+  if (!selectedOwner.value) { configuration.value = null; return }
+  loading.value = true; error.value = ''
+  try {
+    configuration.value = await callApp('GetAutonomyConfiguration', ownerPayload(selectedOwner.value), false) as Configuration
+  } catch (e) { error.value = errorText(e); configuration.value = null }
+  finally { loading.value = false }
+}
+async function refresh() {
+  loading.value = true; error.value = ''
+  try { await loadOwners(); await loadConfiguration() } catch (e) { error.value = errorText(e) }
+  finally { loading.value = false }
+}
+function beginCreate() {
+  form.scopeKind = 'organization'; form.clusterId = ''; form.modeCeiling = 'observe'; form.maxRisk = 0
+  form.requireVerification = true; form.requireRecovery = true; form.requireAudit = true
+  editing.value = {}
+}
+function beginEdit(policy: PolicyRow) {
+  const scope = policy.Scope as Record<string, any>, constraints = policy.Constraints as Record<string, any>
+  form.scopeKind = String(scope.Kind ?? 'organization'); form.clusterId = String(scope.ClusterID ?? '')
+  form.modeCeiling = String(constraints.ModeCeiling ?? 'observe'); form.maxRisk = Number(constraints.MaxRisk ?? 0)
+  form.requireVerification = Boolean(constraints.RequireVerification); form.requireRecovery = Boolean(constraints.RequireRecovery)
+  form.requireAudit = Boolean(constraints.RequireAudit); editing.value = { id: policy.ID, revision: policy.Revision }
+}
+function policyInput() {
+  const owner = selectedOwner.value!
+  return {
+    Scope: { Kind: form.scopeKind, OrganizationID: owner.orgId, TeamID: owner.teamId ?? '', ClusterID: form.scopeKind === 'cluster' ? form.clusterId : '' },
+    Constraints: { ModeCeiling: form.modeCeiling, AllowedActions: null, DeniedActions: [], MaxRisk: form.maxRisk,
+      RequiredApprovals: [], Budgets: [], AllowedTimeWindows: [], RequireVerification: form.requireVerification,
+      RequireRecovery: form.requireRecovery, RequireAudit: form.requireAudit },
+  }
+}
+async function savePolicy() {
+  if (!selectedOwner.value || !editing.value) return
+  busy.value = true; error.value = ''; notice.value = ''
+  try {
+    if (editing.value.id) await callApp('UpdateAutonomyPolicy', ownerPayload(selectedOwner.value), editing.value.id, editing.value.revision!, policyInput())
+    else await callApp('CreateAutonomyPolicy', ownerPayload(selectedOwner.value), policyInput())
+    editing.value = null; notice.value = t('autonomous.saved'); await loadConfiguration()
+  } catch (e) { error.value = errorText(e) }
+  finally { busy.value = false }
+}
+async function deactivate(policy: PolicyRow) {
+  if (!window.confirm(t('autonomous.policies.confirmDeactivate'))) return
+  busy.value = true; error.value = ''
+  try {
+    await callApp('DeactivateAutonomyPolicy', ownerPayload(selectedOwner.value!), policy.ID, policy.Revision)
+    notice.value = t('autonomous.policies.deactivated'); await loadConfiguration()
+  } catch (e) { error.value = errorText(e) }
+  finally { busy.value = false }
+}
+async function loadPlan() {
+  if (!planID.value) return
+  planBusy.value = true; error.value = ''; runReceipt.value = null
+  try {
+    planData.value = await callApp('GetPlan', planID.value) as PlanView
+    approvalState.value = await callApp('GetPlanApprovalState', planID.value) as Record<string, any>
+  } catch (e) { planData.value = null; approvalState.value = null; error.value = errorText(e) }
+  finally { planBusy.value = false }
+}
+async function recordApproval(decision: 'approve' | 'reject') {
+  if (!planData.value) return
+  planBusy.value = true; error.value = ''; notice.value = ''
+  try {
+    await callApp('AppendPlanApproval', { plan_id: planData.value.id, decision, scope: [], expires_at: '', idempotency_key: crypto.randomUUID() })
+    notice.value = t('autonomous.plans.approvalRecorded')
+    await loadPlan()
+  } catch (e) {
+    // An audit/commit outcome may be unknown. Never replay a mutation automatically.
+    error.value = errorText(e); notice.value = t('autonomous.plans.resolveBeforeRetry')
+  } finally { planBusy.value = false }
+}
+async function createRun() {
+  if (!planData.value) return
+  planBusy.value = true; error.value = ''; notice.value = ''; runReceipt.value = null
+  try {
+    runReceipt.value = await callApp('CreateRun', planData.value.id, planData.value.digest, crypto.randomUUID(), '')
+    notice.value = t('autonomous.plans.runCreated')
+  } catch (e) {
+    error.value = errorText(e); notice.value = t('autonomous.plans.resolveBeforeRetry')
+  } finally { planBusy.value = false }
+}
+onMounted(refresh)
+</script>
+
+<style scoped>
+.autonomous-view { display: grid; gap: 1rem; max-width: 1120px; }
+.autonomous-header, .autonomous-section-head, .autonomous-policy-row, .autonomous-inline-form { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }
+.autonomous-header h2, .autonomous-section-head h3 { margin: 0; }
+.autonomous-tabs { display: flex; flex-wrap: wrap; gap: .5rem; }
+.autonomous-field, .autonomous-form label { display: grid; gap: .35rem; max-width: 520px; margin: .75rem 0; }
+.autonomous-summary { display: flex; gap: 1rem; flex-wrap: wrap; margin: 1rem 0; }
+.autonomous-stat { display: grid; min-width: 120px; padding: .8rem; border: 1px solid var(--border-color); border-radius: .5rem; }
+.autonomous-stat strong { font-size: 1.4rem; }
+.autonomous-list { list-style: none; padding: 0; display: grid; gap: .5rem; }
+.autonomous-list li { padding: .65rem; border: 1px solid var(--border-color); border-radius: .4rem; display: grid; gap: .35rem; }
+.autonomous-list li span { color: var(--text-muted); font-size: .9rem; }
+.autonomous-policy-row { align-items: flex-start; }
+.autonomous-policy-row > div:first-child { display: grid; gap: .25rem; }
+.autonomous-form { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--border-color); }
+.autonomous-check { display: flex !important; align-items: center; gap: .5rem !important; }
+.autonomous-subsections { margin-top: 1.5rem; }
+.autonomous-inline-form input { flex: 1; min-width: 200px; }
+.autonomous-plan { margin-top: 1rem; }
+.autonomous-plan dl { display: grid; grid-template-columns: minmax(120px, 180px) minmax(0, 1fr); gap: .35rem .75rem; overflow-wrap: anywhere; }
+.autonomous-plan dd { margin: 0; }
+.autonomous-json { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 28rem; overflow: auto; padding: .8rem; background: var(--surface-secondary); border-radius: .4rem; }
+.mono { font-family: monospace; }
+@media (max-width: 640px) { .autonomous-plan dl { grid-template-columns: 1fr; } }
+</style>

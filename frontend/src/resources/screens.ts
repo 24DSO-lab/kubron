@@ -21,7 +21,7 @@ import type { ScreenDefinition } from './types'
  *
  * Порядок внутри группы бокового меню — порядок в этом списке (см. navigation.ts).
  */
-export const screens: ScreenDefinition[] = [
+export const screens: ScreenDefinition[] = [\n  ...(import.meta.env.VITE_TARGET === 'web' ? [{\n    view: 'autonomous',\n    component: defineAsyncComponent(() => import('../components/views/AutonomousView.vue')),\n    sidebar: { slot: 'bottom' as const, label: 'nav.autonomous', testid: 'nav-autonomous' },\n    navigates: true,\n  }] : []),
   {
     view: 'overview',
     component: defineAsyncComponent(() => import('../components/views/OverviewView.vue')),
