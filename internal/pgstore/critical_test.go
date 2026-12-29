@@ -177,7 +177,6 @@ func TestCriticalCorruptionAndDriverErrorsFailClosed(t *testing.T) {
 	}
 }
 
-
 func TestCriticalHistoryPageFiltersAndKeysetCursor(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t, keyString("critical-history-page"))
@@ -189,7 +188,7 @@ func TestCriticalHistoryPageFiltersAndKeysetCursor(t *testing.T) {
 	}
 	entries := []struct {
 		id, action, resourceType, resourceID, actor string
-		result audit.CriticalResult
+		result                                      audit.CriticalResult
 	}{
 		{"page-one", "identity.create", "principal", "principal-a", "user-a", audit.CriticalSucceeded},
 		{"page-two", "target.update", "target_group", "target-a", "user-b", audit.CriticalFailed},
