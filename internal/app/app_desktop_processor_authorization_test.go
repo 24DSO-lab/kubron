@@ -171,6 +171,12 @@ func TestDesktopProcessorProvisioningUsesAuditedServicesAndStrictResourceScope(t
 	}
 
 	expires := time.Now().UTC().Add(24 * time.Hour).Format(time.RFC3339)
+	if _, err := f.app.CreateDesktopTriggerProcessingGrant(processor.ID, "missing-local-cluster", expires, "d3-processor-invalid-cluster"); err == nil {
+		t.Fatal("processing Grant was created for a cluster that does not exist")
+	}
+	if _, err := f.app.CreateDesktopTriggerProcessingGrant(processor.ID, d3ClusterID, "not-an-expiry", "d3-processor-invalid-expiry"); err == nil {
+		t.Fatal("processing Grant was created without a valid mandatory expiry")
+	}
 	sourceLocalGrant, err := f.app.CreateDesktopLocalPermissionGrant(f.principal.Ref.ID, d3ClusterID,
 		time.Now().UTC().Add(time.Hour).Format(time.RFC3339), "d3-source-local-grant")
 	if err != nil {
