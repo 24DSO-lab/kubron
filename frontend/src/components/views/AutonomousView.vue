@@ -58,7 +58,7 @@
           @click="beginCreate">{{ t('autonomous.policies.create') }}</button>
       </div>
       <p v-if="!canManagePolicies" class="notice notice-pending">{{ t('autonomous.policies.permissionRequired') }}</p>
-      <ul v-if="configuration?.Policies.length" class="autonomous-list">
+      <ul v-if="configuration?.policies.length" class="autonomous-list">
         <li v-for="policy in configuration.policies" :key="policy.ID">
           <div class="autonomous-policy-row">
             <div><strong>{{ policy.ID }}</strong><span>{{ policy.Scope.Kind }} · {{ policy.Constraints.ModeCeiling }} · {{ t('autonomous.revision') }} {{ policy.Revision }}</span></div>
