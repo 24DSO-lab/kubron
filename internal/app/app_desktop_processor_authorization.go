@@ -292,6 +292,30 @@ func (a *App) RevokeDesktopTriggerProcessingGrant(id string, expectedRevision ui
 	return authorizationGrantView(grant), nil
 }
 
+// desktopSourceExecutionPrincipal resolves only an active local Organization Source principal.
+// The reserved Processor identity is deliberately excluded from every Source-only permission flow.
+func (a *App) desktopSourceExecutionPrincipal(ctx context.Context, principalID string) (identity.PrincipalRef, error) {
+	ref := identity.PrincipalRef{Kind: identity.PrincipalService, ID: principalID, OrgID: target.LocalOrgID}
+	if ref.Validate() != nil {
+		return identity.PrincipalRef{}, authorization.ErrInvalid
+	}
+	graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store })
+	if !ok || graphStore.Phase3Graph() == nil {
+		return identity.PrincipalRef{}, authorization.ErrUnavailable
+	}
+	ids, err := a.newDesktopIdentityService(graphStore.Phase3Graph(), a.criticalAudit)
+	if err != nil {
+		return identity.PrincipalRef{}, err
+	}
+	principal, err := ids.Resolve(ctx, ref)
+	if err != nil || principal.Ref != ref ||
+		principal.Owner != (identity.OwnerScope{Kind: identity.OwnerOrganization, OrgID: target.LocalOrgID}) ||
+		principal.State != identity.IdentityActive || principal.DisplayName == desktopTriggerProcessorDisplayName {
+		return identity.PrincipalRef{}, authorization.ErrForbidden
+	}
+	return ref, nil
+}
+
 // CreateDesktopLocalPermissionGrant issues a short-lived operate grant through the existing LocalPermissionGrant service.
 func (a *App) CreateDesktopLocalPermissionGrant(principalID, clusterID string, expiresAt string, mutationID string) (DesktopLocalPermissionGrantView, error) {
 	if err := a.authz(auth.PermClusterManage); err != nil {
@@ -303,12 +327,16 @@ func (a *App) CreateDesktopLocalPermissionGrant(principalID, clusterID string, e
 	if err != nil {
 		return DesktopLocalPermissionGrantView{}, err
 	}
+	principal, err := a.desktopSourceExecutionPrincipal(ctx, principalID)
+	if err != nil {
+		return DesktopLocalPermissionGrantView{}, err
+	}
 	expiry, err := time.Parse(time.RFC3339, expiresAt)
 	if err != nil {
 		return DesktopLocalPermissionGrantView{}, authorization.ErrInvalid
 	}
 	grant, err := svc.CreateLocalPermissionGrant(ctx, authorization.CreateLocalPermissionGrantRequest{
-		Actor: actor, Principal: identity.PrincipalRef{Kind: identity.PrincipalService, ID: principalID, OrgID: target.LocalOrgID},
+		Actor: actor, Principal: principal,
 		ClusterID: clusterID, ExpiresAt: expiry, MutationID: mutationID,
 	})
 	if err != nil {
@@ -318,7 +346,7 @@ func (a *App) CreateDesktopLocalPermissionGrant(principalID, clusterID string, e
 }
 
 // RevokeDesktopLocalPermissionGrant revokes one exact grant using the existing durable CAS and Critical Audit lifecycle.
-func (a *App) RevokeDesktopLocalPermissionGrant(id string, expectedRevision uint64, mutationID string) (DesktopLocalPermissionGrantView, error) {
+func (a *App) RevokeDesktopLocalPermissionGrant(principalID, id string, expectedRevision uint64, mutationID string) (DesktopLocalPermissionGrantView, error) {
 	if err := a.authz(auth.PermClusterManage); err != nil {
 		return DesktopLocalPermissionGrantView{}, authorization.ErrForbidden
 	}
@@ -327,6 +355,28 @@ func (a *App) RevokeDesktopLocalPermissionGrant(id string, expectedRevision uint
 	svc, actor, err := a.desktopProcessorAuthorizationService(ctx)
 	if err != nil {
 		return DesktopLocalPermissionGrantView{}, err
+	}
+	principal, err := a.desktopSourceExecutionPrincipal(ctx, principalID)
+	if err != nil {
+		return DesktopLocalPermissionGrantView{}, err
+	}
+	graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store })
+	if !ok || graphStore.Phase3Graph() == nil || graphStore.Phase3Graph().Authorization == nil {
+		return DesktopLocalPermissionGrantView{}, authorization.ErrUnavailable
+	}
+	items, err := graphStore.Phase3Graph().Authorization.ListLocalPermissionGrants(ctx, principal)
+	if err != nil {
+		return DesktopLocalPermissionGrantView{}, err
+	}
+	found := false
+	for _, item := range items {
+		if item.ID == id && item.Principal == principal && item.Permission == auth.PermOperate && item.TeamID == "" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return DesktopLocalPermissionGrantView{}, authorization.ErrForbidden
 	}
 	grant, err := svc.RevokeLocalPermissionGrant(ctx, authorization.RevokeLocalPermissionGrantRequest{
 		Actor: actor, ID: id, ExpectedRevision: expectedRevision, MutationID: mutationID,
@@ -490,9 +540,9 @@ func (a *App) ListDesktopLocalPermissionGrants(principalID string) ([]DesktopLoc
 	if !ok || graphStore.Phase3Graph() == nil || graphStore.Phase3Graph().Authorization == nil {
 		return nil, authorization.ErrUnavailable
 	}
-	principal := identity.PrincipalRef{Kind: identity.PrincipalService, ID: principalID, OrgID: target.LocalOrgID}
-	if principal.Validate() != nil {
-		return nil, authorization.ErrInvalid
+	principal, err := a.desktopSourceExecutionPrincipal(ctx, principalID)
+	if err != nil {
+		return nil, err
 	}
 	items, err := graphStore.Phase3Graph().Authorization.ListLocalPermissionGrants(ctx, principal)
 	if err != nil {
