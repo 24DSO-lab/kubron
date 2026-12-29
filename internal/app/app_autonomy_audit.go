@@ -98,7 +98,6 @@ func (a *App) ListAutonomousCriticalAudit(owner autonomy.OwnerScope, limit int) 
 	return page, nil
 }
 
-
 // AutonomousCriticalAuditCursorPage is a bounded keyset page. The cursor is opaque to Web clients.
 type AutonomousCriticalAuditCursorPage struct {
 	Items      []AutonomousCriticalAuditEntry `json:"items"`
