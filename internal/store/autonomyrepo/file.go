@@ -416,6 +416,45 @@ func (f *File) bindingProfileCheck(b autonomy.Binding) error {
 	return CheckBindingProfile(b, p)
 }
 
+// listBounded returns a complete owner-scoped collection only when it fits within limit.
+// The File backend is already decoded and held in memory; it stops cloning as soon as the
+// extra row proves the response would exceed the public API cap.
+func listBounded[T any](ctx context.Context, f *File, t *table[T], owner autonomy.OwnerScope, includeDeactivated bool, limit int) ([]T, bool, error) {
+	if limit < 1 {
+		return nil, false, autonomy.ErrInvalid
+	}
+	if f.coord == nil {
+		return nil, false, autonomy.ErrUnavailable
+	}
+	if !f.coord.Held(ctx) {
+		var out []T
+		var complete bool
+		err := f.withCoordinator(ctx, func(locked context.Context) error {
+			var err error
+			out, complete, err = listBounded(locked, f, t, owner, includeDeactivated, limit)
+			return err
+		})
+		return out, complete, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.enter(ctx); err != nil {
+		return nil, false, err
+	}
+	out := make([]T, 0, min(limit, len(t.hist)))
+	for _, history := range t.flat() {
+		value := history[len(history)-1]
+		if t.ops.Owner(value) != owner || (!includeDeactivated && t.ops.Lifecycle(value) != autonomy.Active) {
+			continue
+		}
+		if len(out) == limit {
+			return nil, false, nil
+		}
+		out = append(out, t.ops.Clone(value))
+	}
+	return out, true, nil
+}
+
 // ---------- PolicyRepository ----------
 
 // CreatePolicy реализует autonomy.PolicyRepository.
@@ -510,4 +549,19 @@ func (f *File) DeactivateBinding(ctx context.Context, o autonomy.OwnerScope, id 
 // ListBindings возвращает текущие версии Binding owner'а, упорядоченные по ID.
 func (f *File) ListBindings(ctx context.Context, o autonomy.OwnerScope, includeDeactivated bool) ([]autonomy.Binding, error) {
 	return list(ctx, f, &f.bind, o, includeDeactivated)
+}
+
+// ListPoliciesBounded implements autonomy.BoundedReader without returning partial collections.
+func (f *File) ListPoliciesBounded(ctx context.Context, o autonomy.OwnerScope, includeDeactivated bool, limit int) ([]autonomy.Policy, bool, error) {
+	return listBounded(ctx, f, &f.pol, o, includeDeactivated, limit)
+}
+
+// ListProfilesBounded implements autonomy.BoundedReader without returning partial collections.
+func (f *File) ListProfilesBounded(ctx context.Context, o autonomy.OwnerScope, includeDeactivated bool, limit int) ([]autonomy.Profile, bool, error) {
+	return listBounded(ctx, f, &f.prof, o, includeDeactivated, limit)
+}
+
+// ListBindingsBounded implements autonomy.BoundedReader without returning partial collections.
+func (f *File) ListBindingsBounded(ctx context.Context, o autonomy.OwnerScope, includeDeactivated bool, limit int) ([]autonomy.Binding, bool, error) {
+	return listBounded(ctx, f, &f.bind, o, includeDeactivated, limit)
 }
