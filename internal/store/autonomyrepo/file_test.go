@@ -142,6 +142,43 @@ func TestList(t *testing.T) {
 	}
 }
 
+func TestListBounded(t *testing.T) {
+	f := open(t, t.TempDir())
+	for _, id := range []string{"p1", "p2"} {
+		if err := f.CreatePolicy(ctx, pol(id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"pr1", "pr2"} {
+		if err := f.CreateProfile(ctx, prf(id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, item := range []struct{ id, profile string }{{"b1", "pr1"}, {"b2", "pr2"}} {
+		if err := f.CreateBinding(ctx, bnd(item.id, item.profile)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertBounded := func(name string, got int, complete bool, err error, want int, wantComplete bool) {
+		t.Helper()
+		if err != nil || got != want || complete != wantComplete {
+			t.Fatalf("%s: got count=%d complete=%v err=%v; want count=%d complete=%v", name, got, complete, err, want, wantComplete)
+		}
+	}
+	policies, complete, err := f.ListPoliciesBounded(ctx, orgA, false, 1)
+	assertBounded("policies over limit", len(policies), complete, err, 0, false)
+	policies, complete, err = f.ListPoliciesBounded(ctx, orgA, false, 2)
+	assertBounded("policies exact limit", len(policies), complete, err, 2, true)
+	profiles, complete, err := f.ListProfilesBounded(ctx, orgA, false, 1)
+	assertBounded("profiles over limit", len(profiles), complete, err, 0, false)
+	profiles, complete, err = f.ListProfilesBounded(ctx, orgA, false, 2)
+	assertBounded("profiles exact limit", len(profiles), complete, err, 2, true)
+	bindings, complete, err := f.ListBindingsBounded(ctx, orgA, false, 1)
+	assertBounded("bindings over limit", len(bindings), complete, err, 0, false)
+	bindings, complete, err = f.ListBindingsBounded(ctx, orgA, false, 2)
+	assertBounded("bindings exact limit", len(bindings), complete, err, 2, true)
+}
+
 func TestFilesArePrivate(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX permissions")
