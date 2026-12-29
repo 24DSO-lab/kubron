@@ -641,6 +641,13 @@ async function ownerChanged() {
   selectedRun.value = null
   selectedSteps.value = []
   attemptDetail.value = null
+  planData.value = null
+  approvalState.value = null
+  runReceipt.value = null
+  pendingDraft.value = null
+  planID.value = ''
+  planSnapshotID.value = ''
+  planPrincipalID.value = ''
   criticalAuditPage.value = null
   targetGroups.value = []
   targetReport.value = null
