@@ -22,7 +22,7 @@ type AutonomousRunFilter struct {
 // AutonomousPageCursor is an opaque pagination position for a stable backend ordering.
 type AutonomousPageCursor struct {
 	CreatedAt string `json:"createdAt,omitempty"`
-	ID        string    `json:"id,omitempty"`
+	ID        string `json:"id,omitempty"`
 }
 
 type AutonomousRunView struct {
