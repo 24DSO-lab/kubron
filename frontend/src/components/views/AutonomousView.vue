@@ -759,9 +759,9 @@ async function loadAuthorizationDiagnostics() {
     if (!isCurrent()) return
     localPermissionGrants.value = grants.map(grant => ({
       ...grant,
-      principalID: grant.PrincipalID ?? grant.principalId ?? '',
-      principalState: grant.PrincipalState ?? grant.principalState ?? 'unknown',
-      principalRevision: grant.CurrentPrincipalRevision ?? grant.currentPrincipalRevision ?? 0,
+      principalID: grant.principalID ?? grant.principalId ?? '',
+      principalState: grant.principalState ?? 'unknown',
+      currentPrincipalRevision: grant.currentPrincipalRevision,
     }))
   } catch (e) {
     if (isCurrent()) {

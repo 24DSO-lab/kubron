@@ -40,18 +40,25 @@ describe('summarizeAuthorizationGrants', () => {
 })
 
 describe('summarizeLocalPermissionGrants', () => {
-  it('classifies expiry and principal revision using current owner-scoped metadata', () => {
+  it('classifies the Web payload revisions without replacing the grant revision', () => {
     const now = Date.parse('2026-12-29T00:00:00Z')
     const result = summarizeLocalPermissionGrants([
-      { ID: 'grant-active', PrincipalID: 'service-a', State: 'active', ExpiresAt: '2027-01-20T00:00:00Z', PrincipalRevision: 3, principalRevision: 3, principalState: 'active' },
-      { ID: 'grant-expiring', PrincipalID: 'service-a', State: 'active', ExpiresAt: '2026-12-31T00:00:00Z', PrincipalRevision: 3, principalRevision: 3, principalState: 'active' },
-      { ID: 'grant-stale', PrincipalID: 'service-a', State: 'active', ExpiresAt: '2027-01-20T00:00:00Z', PrincipalRevision: 2, principalRevision: 3, principalState: 'active' },
-      { ID: 'grant-revoked', PrincipalID: 'service-a', State: 'revoked', ExpiresAt: '2027-01-20T00:00:00Z', PrincipalRevision: 3, principalRevision: 3, principalState: 'active' },
+      { id: 'grant-active', principalID: 'service-a', state: 'active', expiresAt: '2027-01-20T00:00:00Z', principalRevision: 3, currentPrincipalRevision: 3, principalState: 'active' },
+      { id: 'grant-expiring', principalID: 'service-a', state: 'active', expiresAt: '2026-12-31T00:00:00Z', principalRevision: 3, currentPrincipalRevision: 3, principalState: 'active' },
+      { id: 'grant-stale', principalID: 'service-a', state: 'active', expiresAt: '2027-01-20T00:00:00Z', principalRevision: 2, currentPrincipalRevision: 3, principalState: 'active' },
+      { id: 'grant-no-current-revision', principalID: 'service-a', state: 'active', expiresAt: '2027-01-20T00:00:00Z', principalRevision: 3, principalState: 'active' },
+      { id: 'grant-no-original-revision', principalID: 'service-a', state: 'active', expiresAt: '2027-01-20T00:00:00Z', currentPrincipalRevision: 3, principalState: 'active' },
+      { id: 'grant-revoked', principalID: 'service-a', state: 'revoked', expiresAt: '2027-01-20T00:00:00Z', principalState: 'active' },
+      { id: 'grant-inactive-principal', principalID: 'service-a', state: 'active', expiresAt: '2027-01-20T00:00:00Z', principalRevision: 3, currentPrincipalRevision: 3, principalState: 'revoked' },
+      { id: 'grant-expired', principalID: 'service-a', state: 'active', expiresAt: '2026-12-28T00:00:00Z', principalRevision: 3, currentPrincipalRevision: 3, principalState: 'active' },
     ], now)
     expect(result.unexpired).toBe(1)
     expect(result.expiringSoon).toBe(1)
+    expect(result.expired).toBe(1)
     expect(result.revoked).toBe(1)
-    expect(result.unknown).toBe(1)
-    expect(result.items.find(item => item.id === 'grant-stale')?.status).toBe('principal-stale')
+    expect(result.unknown).toBe(4)
+    expect(result.items.map(item => item.status)).toEqual([
+      'unexpired', 'expiring-soon', 'principal-stale', 'unknown', 'unknown', 'revoked', 'principal-inactive', 'expired',
+    ])
   })
 })

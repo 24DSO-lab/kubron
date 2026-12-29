@@ -75,11 +75,42 @@ export function summarizeAuthorizationGrants(grants: Array<Record<string, unknow
 }
 
 export function summarizeLocalPermissionGrants(grants: Array<Record<string, unknown>>, nowMs: number): AuthorizationGrantSummary {
-  const normalized = grants.map(grant => ({
-    ...grant,
-    principalID: String(field(grant, 'PrincipalID', 'principalId') ?? grant.principalID ?? ''),
-    principalState: String(grant.principalState ?? 'unknown'),
-    principalRevision: Number(grant.principalRevision ?? 0),
-  }))
-  return summarizeAuthorizationGrants(normalized, nowMs)
+  const items = grants.map(grant => {
+    const rawExpiry = String(grant.expiresAt ?? '')
+    const expiry = Date.parse(rawExpiry)
+    const state = String(grant.state ?? 'unknown')
+    const principalState = String(grant.principalState ?? 'unknown')
+    const originalRevision = Number(grant.principalRevision)
+    const currentRevision = Number(grant.currentPrincipalRevision)
+    const revisionsKnown = grant.principalRevision !== undefined && grant.principalRevision !== null &&
+      grant.currentPrincipalRevision !== undefined && grant.currentPrincipalRevision !== null &&
+      Number.isFinite(originalRevision) && originalRevision > 0 &&
+      Number.isFinite(currentRevision) && currentRevision > 0
+    let status: AuthorizationGrantDiagnostic['status']
+    if (state === 'revoked') status = 'revoked'
+    else if (state !== 'active' || !Number.isFinite(expiry)) status = 'unknown'
+    else if (principalState !== 'active') status = 'principal-inactive'
+    else if (!revisionsKnown) status = 'unknown'
+    else if (originalRevision !== currentRevision) status = 'principal-stale'
+    else if (nowMs >= expiry) status = 'expired'
+    else if (expiry - nowMs <= 7 * 24 * 60 * 60 * 1000) status = 'expiring-soon'
+    else status = 'unexpired'
+    return {
+      id: String(grant.id ?? ''),
+      principalID: String(grant.principalID ?? ''),
+      clusterID: String(grant.clusterId ?? ''),
+      principalState,
+      state,
+      expiresAt: rawExpiry,
+      status,
+    }
+  })
+  return {
+    unexpired: items.filter(item => item.status === 'unexpired').length,
+    expiringSoon: items.filter(item => item.status === 'expiring-soon').length,
+    expired: items.filter(item => item.status === 'expired').length,
+    revoked: items.filter(item => item.status === 'revoked').length,
+    unknown: items.filter(item => item.status === 'unknown' || item.status === 'principal-inactive' || item.status === 'principal-stale').length,
+    items,
+  }
 }
