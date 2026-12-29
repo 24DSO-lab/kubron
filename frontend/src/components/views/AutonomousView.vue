@@ -34,13 +34,13 @@
       </label>
       <p v-if="!owners.length && !loading" class="hint">{{ t('autonomous.noOwnerScopes') }}</p>
       <div v-if="configuration" class="autonomous-summary">
-        <div class="autonomous-stat"><strong>{{ configuration.Policies.length }}</strong><span>{{ t('autonomous.overview.policies') }}</span></div>
-        <div class="autonomous-stat"><strong>{{ configuration.Profiles.length }}</strong><span>{{ t('autonomous.overview.profiles') }}</span></div>
-        <div class="autonomous-stat"><strong>{{ configuration.Bindings.length }}</strong><span>{{ t('autonomous.overview.bindings') }}</span></div>
+        <div class="autonomous-stat"><strong>{{ configuration.policies.length }}</strong><span>{{ t('autonomous.overview.policies') }}</span></div>
+        <div class="autonomous-stat"><strong>{{ configuration.profiles.length }}</strong><span>{{ t('autonomous.overview.profiles') }}</span></div>
+        <div class="autonomous-stat"><strong>{{ configuration.bindings.length }}</strong><span>{{ t('autonomous.overview.bindings') }}</span></div>
       </div>
       <h4>{{ t('autonomous.overview.policyCeilings') }}</h4>
       <ul v-if="configuration?.Policies.length" class="autonomous-list">
-        <li v-for="policy in configuration.Policies" :key="policy.ID">
+        <li v-for="policy in configuration.policies" :key="policy.ID">
           <strong>{{ policy.ID }}</strong>
           <span>{{ policy.Scope.Kind }} · {{ policy.Constraints.ModeCeiling }}</span>
           <span>{{ t('autonomous.revision') }} {{ policy.Revision }}</span>
@@ -59,7 +59,7 @@
       </div>
       <p v-if="!canManagePolicies" class="notice notice-pending">{{ t('autonomous.policies.permissionRequired') }}</p>
       <ul v-if="configuration?.Policies.length" class="autonomous-list">
-        <li v-for="policy in configuration.Policies" :key="policy.ID">
+        <li v-for="policy in configuration.policies" :key="policy.ID">
           <div class="autonomous-policy-row">
             <div><strong>{{ policy.ID }}</strong><span>{{ policy.Scope.Kind }} · {{ policy.Constraints.ModeCeiling }} · {{ t('autonomous.revision') }} {{ policy.Revision }}</span></div>
             <div class="actions">
@@ -102,11 +102,11 @@
       </form>
       <div v-if="configuration" class="autonomous-subsections">
         <h4>{{ t('autonomous.profiles.title') }}</h4>
-        <ul class="autonomous-list"><li v-for="profile in configuration.Profiles" :key="profile.ID">
+        <ul class="autonomous-list"><li v-for="profile in configuration.profiles" :key="profile.ID">
           <strong>{{ profile.ID }}</strong><span>{{ profile.Constraints.ModeCeiling }} · {{ t('autonomous.revision') }} {{ profile.Revision }} · {{ profile.Lifecycle }}</span>
         </li></ul>
         <h4>{{ t('autonomous.bindings.title') }}</h4>
-        <ul class="autonomous-list"><li v-for="binding in configuration.Bindings" :key="binding.ID">
+        <ul class="autonomous-list"><li v-for="binding in configuration.bindings" :key="binding.ID">
           <strong>{{ binding.ID }}</strong><span>{{ binding.ProfileID }} → {{ binding.Scope.Kind }} · {{ t('autonomous.revision') }} {{ binding.Revision }} · {{ binding.Lifecycle }}</span>
         </li></ul>
       </div>
@@ -231,7 +231,7 @@ function policyInput() {
   const owner = selectedOwner.value!
   return {
     Scope: { Kind: form.scopeKind, OrganizationID: owner.orgId, TeamID: owner.teamId ?? '', ClusterID: form.scopeKind === 'cluster' ? form.clusterId : '' },
-    Constraints: { ModeCeiling: form.modeCeiling, AllowedActions: null, DeniedActions: [], MaxRisk: form.maxRisk,
+    Constraints: { ModeCeiling: form.modeCeiling, DeniedActions: [], MaxRisk: form.maxRisk,
       RequiredApprovals: [], Budgets: [], AllowedTimeWindows: [], RequireVerification: form.requireVerification,
       RequireRecovery: form.requireRecovery, RequireAudit: form.requireAudit },
   }
@@ -268,7 +268,7 @@ async function recordApproval(decision: 'approve' | 'reject') {
   if (!planData.value) return
   planBusy.value = true; error.value = ''; notice.value = ''
   try {
-    await callApp('AppendPlanApproval', { plan_id: planData.value.id, decision, scope: [], expires_at: '', idempotency_key: crypto.randomUUID() })
+    await callApp('AppendPlanApproval', { plan_id: planData.value.id, decision, scope: [], idempotency_key: crypto.randomUUID() })
     notice.value = t('autonomous.plans.approvalRecorded')
     await loadPlan()
   } catch (e) {

@@ -9,7 +9,6 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
-	"github.com/24DSO-lab/kubron/internal/pgstore"
 	"github.com/24DSO-lab/kubron/internal/target"
 )
 
@@ -160,6 +159,3 @@ func (a *App) DeactivateAutonomyBinding(owner autonomy.OwnerScope, id string, ex
 	return svc.DeactivateBinding(ctx, actor, owner, id, expectedRevision)
 }
 
-// Keep pgstore in this file's compile-time dependency list: Web administration is only
-// available for a PostgreSQL-backed session view, never via the Desktop bridge.
-var _ *pgstore.Store
