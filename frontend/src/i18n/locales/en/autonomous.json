@@ -208,7 +208,16 @@
     "snapshotHasNoTargets": "Snapshot contains no targets.",
     "clusterID": "Cluster ID",
     "deploymentName": "Deployment name",
-    "requiresSingleTarget": "A Scale Plan requires exactly one resolved Deployment target."
+    "requiresSingleTarget": "A Scale Plan requires exactly one resolved Deployment target.",
+    "editGroup": "Edit group",
+    "deactivateGroup": "Deactivate",
+    "editGroupTitle": "Edit target group",
+    "selectorDefinition": "Selector definition (JSON)",
+    "selectorHelp": "Use the Target selector schema: Members is an explicit list of Kubernetes objects; Queries is a bounded list of cluster-scoped GVK selectors with optional namespaces, labels and allowed metadata field filters. At least one member or query is required. The server validates limits and permissions.",
+    "selectorInvalid": "Enter a valid selector JSON object with at least one member or query.",
+    "groupSaved": "Target group saved with revision checks.",
+    "confirmDeactivateGroup": "Deactivate this target group? The change is audited and cannot be undone.",
+    "groupDeactivated": "Target group deactivated."
   },
   "modes": {
     "observe": "Observe",

@@ -208,7 +208,16 @@
     "snapshotHasNoTargets": "Snapshot не содержит целей.",
     "clusterID": "ID кластера",
     "deploymentName": "Имя Deployment",
-    "requiresSingleTarget": "Для Scale Plan требуется ровно одна разрешённая цель Deployment."
+    "requiresSingleTarget": "Для Scale Plan требуется ровно одна разрешённая цель Deployment.",
+    "editGroup": "Изменить группу",
+    "deactivateGroup": "Деактивировать",
+    "editGroupTitle": "Изменение группы целей",
+    "selectorDefinition": "Определение selector (JSON)",
+    "selectorHelp": "Используйте схему Target selector: Members — явный список Kubernetes-объектов; Queries — ограниченный список GVK-запросов по кластерам с необязательными namespace, labels и разрешёнными фильтрами полей metadata. Нужен хотя бы один member или query. Сервер проверяет лимиты и права.",
+    "selectorInvalid": "Укажите корректный JSON selector с хотя бы одним member или query.",
+    "groupSaved": "Группа целей сохранена с проверкой ревизии.",
+    "confirmDeactivateGroup": "Деактивировать эту группу целей? Изменение аудируется и не может быть отменено.",
+    "groupDeactivated": "Группа целей деактивирована."
   },
   "modes": {
     "observe": "Наблюдение",

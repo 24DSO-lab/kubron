@@ -208,7 +208,16 @@
     "snapshotHasNoTargets": "Snapshot 不包含目标。",
     "clusterID": "集群 ID",
     "deploymentName": "Deployment 名称",
-    "requiresSingleTarget": "Scale Plan 必须恰好解析出一个 Deployment 目标。"
+    "requiresSingleTarget": "Scale Plan 必须恰好解析出一个 Deployment 目标。",
+    "editGroup": "编辑目标组",
+    "deactivateGroup": "停用",
+    "editGroupTitle": "编辑目标组",
+    "selectorDefinition": "Selector 定义（JSON）",
+    "selectorHelp": "使用 Target selector 架构：Members 是 Kubernetes 对象的显式列表；Queries 是有界的集群 GVK 查询列表，可选 namespace、labels 和允许的 metadata 字段过滤器。至少需要一个 member 或 query。服务器负责验证限制和权限。",
+    "selectorInvalid": "请输入至少包含一个 member 或 query 的有效 selector JSON 对象。",
+    "groupSaved": "目标组已保存，并通过修订版本检查。",
+    "confirmDeactivateGroup": "停用此目标组？此更改会被审计且无法撤销。",
+    "groupDeactivated": "目标组已停用。"
   },
   "modes": {
     "observe": "观察",

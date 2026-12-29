@@ -57,8 +57,10 @@
       <ul v-if="targetGroups.length" class="autonomous-list"><li v-for="group in targetGroups" :key="group.ID">
         <strong>{{ group.Name }} · {{ group.ID }}</strong><span>{{ group.Owner.Kind }} · {{ group.State }} · {{ t('autonomous.revision') }} {{ group.Revision }}</span>
         <div class="actions">
+          <button class="btn btn-sm btn-secondary" type="button" :disabled="targetBusy" @click="beginTargetGroupEdit(group)">{{ t('autonomous.targets.editGroup') }}</button>
+          <button v-if="group.State === 'active'" class="btn btn-sm btn-danger" type="button" :disabled="targetBusy" @click="deactivateTargetGroup(group)">{{ t('autonomous.targets.deactivateGroup') }}</button>
           <button class="btn btn-sm btn-secondary" type="button" :disabled="targetBusy" @click="previewTargetGroup(group)">{{ t('autonomous.targets.preview') }}</button>
-          <button class="btn btn-sm btn-secondary" type="button" :disabled="targetBusy" @click="createTargetSnapshot(group)">{{ t('autonomous.targets.snapshot') }}</button>
+          <button class="btn btn-sm btn-secondary" type="button" :disabled="targetBusy || group.State !== 'active'" @click="createTargetSnapshot(group)">{{ t('autonomous.targets.snapshot') }}</button>
         </div>
       </li></ul>
       <p v-else class="hint">{{ t('autonomous.targets.empty') }}</p>
@@ -79,13 +81,17 @@
         </div>
         <p v-if="pendingDraft" class="notice notice-pending">{{ t('autonomous.targets.pendingDraft', { id: pendingDraft.ID }) }}</p>
       </section>
-      <form class="autonomous-form" @submit.prevent="createTargetGroup">
-        <h4>{{ t('autonomous.targets.createGroup') }}</h4>
+      <form v-if="selectedOwner" class="autonomous-form" @submit.prevent="saveTargetGroup">
+        <h4>{{ targetGroupEditing ? t('autonomous.targets.editGroupTitle') : t('autonomous.targets.createGroup') }}</h4>
         <label><span>{{ t('autonomous.targets.groupName') }}</span><input v-model.trim="targetGroupForm.name" class="form-input" required /></label>
-        <label><span>{{ t('autonomous.targets.clusterID') }}</span><input v-model.trim="targetGroupForm.clusterID" class="form-input" required /></label>
-        <label><span>{{ t('autonomous.targets.deploymentName') }}</span><input v-model.trim="targetGroupForm.deploymentName" class="form-input" required /></label>
-        <label><span>{{ t('autonomous.targets.namespace') }}</span><input v-model.trim="targetGroupForm.namespace" class="form-input" required /></label>
-        <div class="actions"><button class="btn" type="submit" :disabled="targetBusy || !selectedOwner">{{ t('autonomous.targets.createGroup') }}</button></div>
+        <label><span>{{ t('autonomous.targets.selectorDefinition') }}</span>
+          <textarea v-model="targetGroupForm.selectorJSON" class="form-input autonomous-selector-editor" rows="12" spellcheck="false" required />
+        </label>
+        <p class="hint">{{ t('autonomous.targets.selectorHelp') }}</p>
+        <div class="actions">
+          <button class="btn" type="submit" :disabled="targetBusy || !selectedOwner">{{ targetGroupEditing ? t('autonomous.save') : t('autonomous.targets.createGroup') }}</button>
+          <button v-if="targetGroupEditing" class="btn btn-secondary" type="button" :disabled="targetBusy" @click="beginTargetGroupCreate">{{ t('autonomous.cancel') }}</button>
+        </div>
       </form>
     </section>
     <section v-else-if="tab === 'policies'" class="panel">
@@ -376,7 +382,8 @@ const targetGroups = ref<Array<Record<string, any>>>([])
 const targetReport = ref<unknown>(null)
 const targetSnapshot = ref<Record<string, any> | null>(null)
 const snapshotLookupID = ref('')
-const targetGroupForm = reactive({ name: '', clusterID: '', namespace: '', deploymentName: '' })
+const targetGroupEditing = ref<{ id: string; revision: number; sharing: Record<string, unknown> } | null>(null)
+const targetGroupForm = reactive({ name: '', selectorJSON: '{\n  "Members": [],\n  "Queries": []\n}' })
 const planPrincipalID = ref('')
 const expectedReplicas = ref(1)
 const desiredReplicas = ref(2)
@@ -525,18 +532,51 @@ async function loadTargetGroups() {
   } catch (e) { error.value = errorText(e) }
   finally { targetBusy.value = false }
 }
-async function createTargetGroup() {
+function beginTargetGroupCreate() {
+  targetGroupEditing.value = null
+  Object.assign(targetGroupForm, { name: '', selectorJSON: '{\n  "Members": [],\n  "Queries": []\n}' })
+}
+function beginTargetGroupEdit(group: Record<string, any>) {
+  targetGroupEditing.value = { id: String(group.ID), revision: Number(group.Revision), sharing: group.Sharing ?? { SharedWith: [] } }
+  Object.assign(targetGroupForm, { name: String(group.Name ?? ''), selectorJSON: JSON.stringify(group.Selector ?? { Members: [], Queries: [] }, null, 2) })
+}
+async function saveTargetGroup() {
   if (!selectedOwner.value) return
-  const clusterID = targetGroupForm.clusterID.trim()
-  if (!clusterID || !targetGroupForm.deploymentName.trim()) { error.value = t('autonomous.targets.clusterRequired'); return }
-  targetBusy.value = true; error.value = ''
+  targetBusy.value = true; error.value = ''; notice.value = ''
   try {
-    await callApp('CreateAutonomousTargetGroup', targetOwnerPayload(selectedOwner.value), {
-      Name: targetGroupForm.name,
-      Selector: { Members: [{ ClusterID: clusterID, Group: 'apps', Version: 'v1', Kind: 'Deployment', Resource: 'deployments', Namespace: targetGroupForm.namespace, Name: targetGroupForm.deploymentName }], Queries: [] },
-      Sharing: { SharedWith: [] },
-    } as unknown as AppMethodArgs<'CreateAutonomousTargetGroup'>[1])
-    targetGroupForm.name = ''; targetGroupForm.deploymentName = ''; await loadTargetGroups()
+    const selector = JSON.parse(targetGroupForm.selectorJSON) as { Members?: unknown[]; Queries?: unknown[] }
+    if (!selector || typeof selector !== 'object' ||
+      (!Array.isArray(selector.Members) && !Array.isArray(selector.Queries)) ||
+      (!(selector.Members?.length) && !(selector.Queries?.length))) {
+      throw new Error(t('autonomous.targets.selectorInvalid'))
+    }
+    const content = {
+      Name: targetGroupForm.name.trim(),
+      Selector: selector,
+      Sharing: targetGroupEditing.value?.sharing ?? { SharedWith: [] },
+    }
+    if (targetGroupEditing.value) {
+      await callApp('UpdateAutonomousTargetGroup', targetGroupEditing.value.id, targetGroupEditing.value.revision,
+        content as unknown as AppMethodArgs<'UpdateAutonomousTargetGroup'>[2])
+    } else {
+      await callApp('CreateAutonomousTargetGroup', targetOwnerPayload(selectedOwner.value),
+        content as unknown as AppMethodArgs<'CreateAutonomousTargetGroup'>[1])
+    }
+    targetGroupEditing.value = null
+    Object.assign(targetGroupForm, { name: '', selectorJSON: '{\n  "Members": [],\n  "Queries": []\n}' })
+    notice.value = t('autonomous.targets.groupSaved')
+    await loadTargetGroups()
+  } catch (e) { error.value = errorText(e) }
+  finally { targetBusy.value = false }
+}
+async function deactivateTargetGroup(group: Record<string, any>) {
+  if (!window.confirm(t('autonomous.targets.confirmDeactivateGroup'))) return
+  targetBusy.value = true; error.value = ''; notice.value = ''
+  try {
+    await callApp('DeactivateAutonomousTargetGroup', group.ID, group.Revision)
+    if (targetGroupEditing.value?.id === group.ID) targetGroupEditing.value = null
+    notice.value = t('autonomous.targets.groupDeactivated')
+    await loadTargetGroups()
   } catch (e) { error.value = errorText(e) }
   finally { targetBusy.value = false }
 }
@@ -755,6 +795,7 @@ onMounted(refresh)
 .autonomous-plan { margin-top: 1rem; }
 .autonomous-plan dl { display: grid; grid-template-columns: minmax(120px, 180px) minmax(0, 1fr); gap: .35rem .75rem; overflow-wrap: anywhere; }
 .autonomous-plan dd { margin: 0; }
+.autonomous-selector-editor { font-family: monospace; min-height: 12rem; white-space: pre; }
 .autonomous-json { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 28rem; overflow: auto; padding: .8rem; background: var(--surface-secondary); border-radius: .4rem; }
 .mono { font-family: monospace; }
 @media (max-width: 640px) { .autonomous-plan dl { grid-template-columns: 1fr; } }
