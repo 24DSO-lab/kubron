@@ -498,10 +498,7 @@ func TestPostgresAutonomousReceiptWorkerRecoversAfterProcessorProcessRestart(t *
 
 	// Simulate the old process completing both durable writes, then crashing before
 	// Worker.Complete can persist the receipt handoff.
-	first, err := processAutonomousPermissionHandoff(t, fx)
-	if err != nil {
-		t.Fatalf("initial durable handoff: %v", err)
-	}
+	first := processAutonomousPermissionHandoff(t, fx)
 	if first.Validate() != nil {
 		t.Fatalf("initial handoff is invalid: %+v", first)
 	}
