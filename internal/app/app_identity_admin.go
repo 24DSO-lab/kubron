@@ -68,6 +68,31 @@ func technicalIdentityBindingView(v identity.CredentialBinding) TechnicalIdentit
 	}
 }
 
+func rejectDesktopProcessorPrincipal(ctx context.Context, svc *identity.Service, ref identity.PrincipalRef) error {
+	if ref.Kind != identity.PrincipalService || ref.OrgID != target.LocalOrgID {
+		return nil
+	}
+	if svc == nil || ctx == nil || ctx.Err() != nil {
+		return identity.ErrUnavailable
+	}
+	principal, err := svc.Resolve(ctx, ref)
+	if err != nil {
+		return err
+	}
+	if principal.DisplayName == desktopTriggerProcessorDisplayName {
+		return identity.ErrForbidden
+	}
+	return nil
+}
+
+func (a *App) rejectDesktopProcessorPrincipal(ctx context.Context, ref identity.PrincipalRef) error {
+	svc, _, err := a.technicalIdentityAdmin(ctx)
+	if err != nil {
+		return err
+	}
+	return rejectDesktopProcessorPrincipal(ctx, svc, ref)
+}
+
 func (a *App) technicalIdentityAdmin(ctx context.Context) (*identity.Service, identity.ActorRef, error) {
 	if a == nil || ctx == nil || ctx.Err() != nil || a.auth == nil || a.criticalAudit == nil {
 		return nil, identity.ActorRef{}, identity.ErrUnavailable
@@ -238,6 +263,9 @@ func (a *App) CreateTechnicalIdentity(kind, orgID, teamID, displayName, mutation
 	}
 	ctx, cancel := a.planOpCtx(15 * time.Second)
 	defer cancel()
+	if displayName == desktopTriggerProcessorDisplayName {
+		return TechnicalIdentityView{}, identity.ErrForbidden
+	}
 	svc, actor, err := a.technicalIdentityAdmin(ctx)
 	if err != nil {
 		return TechnicalIdentityView{}, err
@@ -263,6 +291,12 @@ func (a *App) UpdateTechnicalIdentityDisplayName(ref identity.PrincipalRef, expe
 	if err != nil {
 		return TechnicalIdentityView{}, err
 	}
+	if displayName == desktopTriggerProcessorDisplayName {
+		return TechnicalIdentityView{}, identity.ErrForbidden
+	}
+	if err := rejectDesktopProcessorPrincipal(ctx, svc, ref); err != nil {
+		return TechnicalIdentityView{}, err
+	}
 	item, err := svc.UpdateDisplayName(ctx, actor, ref, expectedRevision, displayName, mutationID)
 	if err != nil {
 		return TechnicalIdentityView{}, err
@@ -275,6 +309,9 @@ func (a *App) transitionTechnicalIdentity(ref identity.PrincipalRef, expectedRev
 	defer cancel()
 	svc, actor, err := a.technicalIdentityAdmin(ctx)
 	if err != nil {
+		return TechnicalIdentityView{}, err
+	}
+	if err := rejectDesktopProcessorPrincipal(ctx, svc, ref); err != nil {
 		return TechnicalIdentityView{}, err
 	}
 	item, err := transition(ctx, svc, identity.TransitionRequest{Actor: actor, Ref: ref, ExpectedRevision: expectedRevision, MutationID: mutationID})
@@ -350,6 +387,9 @@ func (a *App) AssignTechnicalIdentityCredentialBinding(ref identity.PrincipalRef
 	if err != nil {
 		return TechnicalIdentityBindingView{}, err
 	}
+	if err := rejectDesktopProcessorPrincipal(ctx, svc, ref); err != nil {
+		return TechnicalIdentityBindingView{}, err
+	}
 	item, err := svc.AssignBinding(ctx, identity.AssignBindingRequest{Actor: actor, Principal: ref, ClusterID: clusterID, MutationID: mutationID})
 	if err != nil {
 		return TechnicalIdentityBindingView{}, err
@@ -362,6 +402,9 @@ func (a *App) transitionTechnicalIdentityBinding(ref identity.PrincipalRef, clus
 	defer cancel()
 	svc, actor, err := a.technicalIdentityAdmin(ctx)
 	if err != nil {
+		return TechnicalIdentityBindingView{}, err
+	}
+	if err := rejectDesktopProcessorPrincipal(ctx, svc, ref); err != nil {
 		return TechnicalIdentityBindingView{}, err
 	}
 	item, err := transition(ctx, svc, identity.BindingTransitionRequest{
