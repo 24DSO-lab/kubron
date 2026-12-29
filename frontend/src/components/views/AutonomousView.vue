@@ -1349,16 +1349,19 @@ async function loadPlan() {
   finally { if (isCurrent()) planBusy.value = false }
 }
 async function recordApproval(decision: 'approve' | 'reject') {
-  if (!planData.value || !window.confirm(t(decision === 'approve' ? 'autonomous.plans.confirmApprove' : 'autonomous.plans.confirmReject'))) return
+  const plan = planData.value
+  if (!plan || !window.confirm(t(decision === 'approve' ? 'autonomous.plans.confirmApprove' : 'autonomous.plans.confirmReject'))) return
+  const isCurrent = ownerScopeIsCurrent()
   planBusy.value = true; error.value = ''; notice.value = ''
   try {
-    await callApp('AppendPlanApproval', { plan_id: planData.value.id, decision, scope: [], idempotency_key: idempotencyKey('approval.' + decision, planData.value.id) } as unknown as AppMethodArgs<'AppendPlanApproval'>[0])
+    await callApp('AppendPlanApproval', { plan_id: plan.id, decision, scope: [], idempotency_key: idempotencyKey('approval.' + decision, plan.id) } as unknown as AppMethodArgs<'AppendPlanApproval'>[0])
+    if (!isCurrent()) return
     notice.value = t('autonomous.plans.approvalRecorded')
     await loadPlan()
   } catch (e) {
     // An audit/commit outcome may be unknown. Never replay a mutation automatically.
-    error.value = errorText(e); notice.value = t('autonomous.plans.resolveBeforeRetry')
-  } finally { planBusy.value = false }
+    if (isCurrent()) { error.value = errorText(e); notice.value = t('autonomous.plans.resolveBeforeRetry') }
+  } finally { if (isCurrent()) planBusy.value = false }
 }
 async function createRun() {
   if (!planData.value || !window.confirm(t('autonomous.plans.confirmRun'))) return
