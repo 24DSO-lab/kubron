@@ -208,6 +208,16 @@ func TestCriticalHistoryPageFiltersAndKeysetCursor(t *testing.T) {
 			}
 		}
 	}
+	for _, foreign := range []struct{ org, team, id string }{
+		{"org-page", "team-other", "foreign-team"},
+		{"org-other", "team-page", "foreign-org"},
+	} {
+		in := criticaltest.Intent(foreign.org, foreign.id)
+		in.TeamID = foreign.team
+		if err := recorder.AppendIntent(ctx, in); err != nil {
+			t.Fatal(err)
+		}
+	}
 	first, err := reader.ListHistoryPage(ctx, "org-page", "team-page", audit.CriticalHistoryQuery{}, 0, 2)
 	if err != nil || len(first) != 2 || first[0].Intent.EventID != "ev-page-three" || first[1].Intent.EventID != "ev-page-two" {
 		t.Fatalf("first newest page = %+v, %v", first, err)
