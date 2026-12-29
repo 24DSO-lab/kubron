@@ -1,5 +1,11 @@
 {
   "title": "Overview",
+  "layout": {
+    "button": "Cards",
+    "title": "Visible cards",
+    "summary": "Summary stats",
+    "helm": "Helm"
+  },
   "updated": "Updated {time}",
   "staleData": "Update failed, showing last data",
   "refreshing": "Refreshing…",

@@ -8,6 +8,16 @@
         <ClusterHealthChip v-if="data" :health="data.health" />
         <span v-if="data && error" class="ov-stale" :title="error">{{ $t('overview.staleData') }}</span>
         <span v-else-if="updatedAt" class="ov-updated">{{ $t('overview.updated', { time: formatTime(updatedAt) }) }}</span>
+        <details class="ov-layout-menu">
+          <summary class="ov-btn">{{ $t('overview.layout.button') }}</summary>
+          <div class="ov-layout-popover">
+            <h2>{{ $t('overview.layout.title') }}</h2>
+            <label v-for="card in cardDefinitions" v-show="card.id !== 'expiring-certs' || can(Perm.SecretsRead)" :key="card.id" class="ov-layout-option">
+              <input v-model="cardVisibility[card.id]" type="checkbox" />
+              <span>{{ $t(card.label) }}</span>
+            </label>
+          </div>
+        </details>
         <button type="button" class="ov-btn" :disabled="refreshing" @click="refresh">
           {{ refreshing ? $t('overview.refreshing') : $t('common.refresh') }}
         </button>
@@ -23,7 +33,7 @@
     </div>
 
     <template v-else>
-      <div class="ov-stats">
+      <div v-show="cardVisibility.stats" class="ov-stats">
         <StatCard
           v-for="s in stats"
           :key="s.title"
@@ -36,47 +46,47 @@
       </div>
 
       <div ref="canvas" class="ov-canvas" :style="{ minHeight: `${canvasHeight}px` }">
-        <div class="ov-widget" data-overview-card="resource-usage" tabindex="0" :style="widgetStyle('resource-usage')" @pointerdown="startDrag($event, 'resource-usage')" @keydown="onCardKeydown($event, 'resource-usage')">
+        <div v-show="cardVisibility['resource-usage']" class="ov-widget" data-overview-card="resource-usage" tabindex="0" :style="widgetStyle('resource-usage')" @pointerdown="startDrag($event, 'resource-usage')" @keydown="onCardKeydown($event, 'resource-usage')">
           <ResourceUsageCard :cluster-name="clusterName" :requests="data.requests" @open-settings="emit('navigate', 'settings')" />
           <span class="ov-resize" aria-hidden="true" @pointerdown.stop="startResize($event, 'resource-usage')" />
         </div>
-        <div class="ov-widget" data-overview-card="top-pods" tabindex="0" :style="widgetStyle('top-pods')" @pointerdown="startDrag($event, 'top-pods')" @keydown="onCardKeydown($event, 'top-pods')">
+        <div v-show="cardVisibility['top-pods']" class="ov-widget" data-overview-card="top-pods" tabindex="0" :style="widgetStyle('top-pods')" @pointerdown="startDrag($event, 'top-pods')" @keydown="onCardKeydown($event, 'top-pods')">
           <TopPodsCard :data="hot" :state="hotState" @open="openHotPod" />
           <span class="ov-resize" aria-hidden="true" @pointerdown.stop="startResize($event, 'top-pods')" />
         </div>
-        <div class="ov-widget" data-overview-card="storage" tabindex="0" :style="widgetStyle('storage')" @pointerdown="startDrag($event, 'storage')" @keydown="onCardKeydown($event, 'storage')">
+        <div v-show="cardVisibility.storage" class="ov-widget" data-overview-card="storage" tabindex="0" :style="widgetStyle('storage')" @pointerdown="startDrag($event, 'storage')" @keydown="onCardKeydown($event, 'storage')">
           <StorageCard :data="hot" :state="hotState" />
           <span class="ov-resize" aria-hidden="true" @pointerdown.stop="startResize($event, 'storage')" />
         </div>
-        <div class="ov-widget" data-overview-card="workloads" tabindex="0" :style="widgetStyle('workloads')" @pointerdown="startDrag($event, 'workloads')" @keydown="onCardKeydown($event, 'workloads')">
+        <div v-show="cardVisibility.workloads" class="ov-widget" data-overview-card="workloads" tabindex="0" :style="widgetStyle('workloads')" @pointerdown="startDrag($event, 'workloads')" @keydown="onCardKeydown($event, 'workloads')">
           <WorkloadsCard :workloads="data.workloads" @open="openWorkload" />
           <span class="ov-resize" aria-hidden="true" @pointerdown.stop="startResize($event, 'workloads')" />
         </div>
-        <div class="ov-widget" data-overview-card="problem-pods" tabindex="0" :style="widgetStyle('problem-pods')" @pointerdown="startDrag($event, 'problem-pods')" @keydown="onCardKeydown($event, 'problem-pods')">
+        <div v-show="cardVisibility['problem-pods']" class="ov-widget" data-overview-card="problem-pods" tabindex="0" :style="widgetStyle('problem-pods')" @pointerdown="startDrag($event, 'problem-pods')" @keydown="onCardKeydown($event, 'problem-pods')">
           <ProblemPodsCard :pods="data.problemPods ?? []" :total="data.problemPodsTotal" @open="openPod" @view-all="emit('navigate', 'pods')" />
           <span class="ov-resize" aria-hidden="true" @pointerdown.stop="startResize($event, 'problem-pods')" />
         </div>
-        <div class="ov-widget" data-overview-card="warnings" tabindex="0" :style="widgetStyle('warnings')" @pointerdown="startDrag($event, 'warnings')" @keydown="onCardKeydown($event, 'warnings')">
+        <div v-show="cardVisibility.warnings" class="ov-widget" data-overview-card="warnings" tabindex="0" :style="widgetStyle('warnings')" @pointerdown="startDrag($event, 'warnings')" @keydown="onCardKeydown($event, 'warnings')">
           <WarningsCard :reasons="data.warningReasons ?? []" @view-all="emit('navigate', 'events')" />
           <span class="ov-resize" aria-hidden="true" @pointerdown.stop="startResize($event, 'warnings')" />
         </div>
-        <div class="ov-widget" data-overview-card="recent-changes" tabindex="0" :style="widgetStyle('recent-changes')" @pointerdown="startDrag($event, 'recent-changes')" @keydown="onCardKeydown($event, 'recent-changes')">
+        <div v-show="cardVisibility['recent-changes']" class="ov-widget" data-overview-card="recent-changes" tabindex="0" :style="widgetStyle('recent-changes')" @pointerdown="startDrag($event, 'recent-changes')" @keydown="onCardKeydown($event, 'recent-changes')">
           <RecentChangesCard :changes="changes" :window-minutes="windowMinutes" @update:window-minutes="windowMinutes = $event" @open="openChange" />
           <span class="ov-resize" aria-hidden="true" @pointerdown.stop="startResize($event, 'recent-changes')" />
         </div>
-        <div class="ov-widget" data-overview-card="capacity" tabindex="0" :style="widgetStyle('capacity')" @pointerdown="startDrag($event, 'capacity')" @keydown="onCardKeydown($event, 'capacity')">
+        <div v-show="cardVisibility.capacity" class="ov-widget" data-overview-card="capacity" tabindex="0" :style="widgetStyle('capacity')" @pointerdown="startDrag($event, 'capacity')" @keydown="onCardKeydown($event, 'capacity')">
           <CapacityCard :nodes="risks?.nodes ?? null" />
           <span class="ov-resize" aria-hidden="true" @pointerdown.stop="startResize($event, 'capacity')" />
         </div>
-        <div class="ov-widget" data-overview-card="blockers" tabindex="0" :style="widgetStyle('blockers')" @pointerdown="startDrag($event, 'blockers')" @keydown="onCardKeydown($event, 'blockers')">
+        <div v-show="cardVisibility.blockers" class="ov-widget" data-overview-card="blockers" tabindex="0" :style="widgetStyle('blockers')" @pointerdown="startDrag($event, 'blockers')" @keydown="onCardKeydown($event, 'blockers')">
           <BlockersCard :risks="risks" />
           <span class="ov-resize" aria-hidden="true" @pointerdown.stop="startResize($event, 'blockers')" />
         </div>
-        <div v-if="can(Perm.SecretsRead)" class="ov-widget" data-overview-card="expiring-certs" tabindex="0" :style="widgetStyle('expiring-certs')" @pointerdown="startDrag($event, 'expiring-certs')" @keydown="onCardKeydown($event, 'expiring-certs')">
+        <div v-if="can(Perm.SecretsRead)" v-show="cardVisibility['expiring-certs']" class="ov-widget" data-overview-card="expiring-certs" tabindex="0" :style="widgetStyle('expiring-certs')" @pointerdown="startDrag($event, 'expiring-certs')" @keydown="onCardKeydown($event, 'expiring-certs')">
           <ExpiringCertsCard :scan="certs" />
           <span class="ov-resize" aria-hidden="true" @pointerdown.stop="startResize($event, 'expiring-certs')" />
         </div>
-        <div v-show="hasHelmReleases" class="ov-widget" data-overview-card="helm" tabindex="0" :style="widgetStyle('helm')" @pointerdown="startDrag($event, 'helm')" @keydown="onCardKeydown($event, 'helm')">
+        <div v-show="hasHelmReleases && cardVisibility.helm" class="ov-widget" data-overview-card="helm" tabindex="0" :style="widgetStyle('helm')" @pointerdown="startDrag($event, 'helm')" @keydown="onCardKeydown($event, 'helm')">
           <HelmCard @navigate="emit('navigate', $event)" @visibility="hasHelmReleases = $event" />
           <span class="ov-resize" aria-hidden="true" @pointerdown.stop="startResize($event, 'helm')" />
         </div>
@@ -129,6 +139,20 @@ useViewHotkeys(view => emit('navigate', view))
 
 type WidgetLayout = { x: number; y: number; w: number; h: number }
 type WidgetLayouts = Record<string, WidgetLayout>
+const cardDefinitions = [
+  { id: 'stats', label: 'overview.layout.summary' },
+  { id: 'resource-usage', label: 'overview.usage.title' },
+  { id: 'top-pods', label: 'overview.topPods.title' },
+  { id: 'storage', label: 'overview.storage.title' },
+  { id: 'workloads', label: 'overview.workloads.title' },
+  { id: 'problem-pods', label: 'overview.problems.title' },
+  { id: 'warnings', label: 'overview.warnings.title' },
+  { id: 'recent-changes', label: 'overview.changes.title' },
+  { id: 'capacity', label: 'overview.capacity.title' },
+  { id: 'blockers', label: 'overview.blockers.title' },
+  { id: 'expiring-certs', label: 'overview.certs.title' },
+  { id: 'helm', label: 'overview.layout.helm' },
+] as const
 const widgetIds = ['resource-usage', 'top-pods', 'storage', 'workloads', 'problem-pods', 'warnings', 'recent-changes', 'capacity', 'blockers', 'expiring-certs', 'helm']
 const defaultLayouts: WidgetLayouts = {
   'resource-usage': { x: 0, y: 0, w: 0.32, h: 330 }, 'top-pods': { x: 0.34, y: 0, w: 0.32, h: 330 }, storage: { x: 0.68, y: 0, w: 0.32, h: 330 },
@@ -137,28 +161,38 @@ const defaultLayouts: WidgetLayouts = {
   'expiring-certs': { x: 0, y: 1210, w: 0.32, h: 300 }, helm: { x: 0.34, y: 1210, w: 0.32, h: 300 },
 }
 const LAYOUT_KEY = 'kubron.overview.free-layout.v1'
+const defaultVisibility = Object.fromEntries(cardDefinitions.map(card => [card.id, true])) as Record<string, boolean>
 const canvas = ref<HTMLElement | null>(null)
 const layouts = ref<WidgetLayouts>({ ...defaultLayouts })
+const cardVisibility = ref({ ...defaultVisibility })
 const hasHelmReleases = ref(false)
 const canvasHeight = computed(() => Math.max(900, ...Object.values(layouts.value).map(item => item.y + item.h + 30)))
 let pointerAction: { id: string; type: 'move' | 'resize'; x: number; y: number; initial: WidgetLayout } | null = null
 
 onMounted(() => {
   try {
-    const stored = JSON.parse(localStorage.getItem(LAYOUT_KEY) || 'null') as Partial<WidgetLayouts> | null
+    const stored = JSON.parse(localStorage.getItem(LAYOUT_KEY) || 'null') as (Partial<WidgetLayouts> & { positions?: Partial<WidgetLayouts>; visibility?: Record<string, unknown> }) | null
     if (!stored) return
+    const savedPositions = stored.positions ?? stored
     const next = { ...defaultLayouts }
     for (const id of widgetIds) {
-      const item = stored[id]
+      const item = savedPositions[id]
       if (item && [item.x, item.y, item.w, item.h].every(Number.isFinite)) {
         next[id] = { x: Math.max(0, Math.min(0.99, item.x)), y: Math.max(0, item.y), w: Math.max(0.18, Math.min(1, item.w)), h: Math.max(140, item.h) }
       }
     }
     layouts.value = next
+    if (stored.visibility) {
+      const visibility = { ...defaultVisibility }
+      for (const card of cardDefinitions) {
+        if (typeof stored.visibility[card.id] === 'boolean') visibility[card.id] = stored.visibility[card.id] as boolean
+      }
+      cardVisibility.value = visibility
+    }
   } catch { /* Invalid saved layout falls back to defaults. */ }
 })
-watch(layouts, value => {
-  try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(value)) } catch { /* Layout is a best-effort preference. */ }
+watch([layouts, cardVisibility], ([positions, visibility]) => {
+  try { localStorage.setItem(LAYOUT_KEY, JSON.stringify({ positions, visibility })) } catch { /* Layout is a best-effort preference. */ }
 }, { deep: true })
 
 function widgetStyle(id: string): CSSProperties {
@@ -253,6 +287,13 @@ function openChange(c: ChangeEvent) {
 .ov-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
 .ov-header h1 { font-size: 20px; font-weight: 600; margin: 0; }
 .ov-header-right { display: flex; align-items: center; gap: 12px; }
+.ov-layout-menu { position: relative; }
+.ov-layout-menu > summary { display: inline-flex; align-items: center; justify-content: center; list-style: none; user-select: none; }
+.ov-layout-menu > summary::-webkit-details-marker { display: none; }
+.ov-layout-popover { position: absolute; z-index: 20; top: calc(100% + 8px); right: 0; width: 260px; max-height: min(70vh, 480px); overflow: auto; padding: 14px; background: var(--ov-card); border: 1px solid var(--ov-border); border-radius: 10px; box-shadow: 0 12px 32px #0006; }
+.ov-layout-popover h2 { margin: 0 0 10px; font-size: 13px; font-weight: 600; }
+.ov-layout-option { display: flex; align-items: center; gap: 9px; padding: 7px 4px; color: var(--ov-text); font-size: 12px; cursor: pointer; }
+.ov-layout-option input { width: 15px; height: 15px; margin: 0; accent-color: var(--ov-accent); }
 .ov-updated { font-size: 12px; color: var(--ov-muted); }
 .ov-stale { font-size: 12px; color: var(--ov-warn); }
 
