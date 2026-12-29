@@ -28,7 +28,7 @@
       <p class="hint">{{ t('autonomous.overview.explanation') }}</p>
       <label class="autonomous-field">
         <span>{{ t('autonomous.owner') }}</span>
-        <select v-model="selectedOwnerKey" class="form-input" :disabled="loading || !owners.length" @change="loadConfiguration">
+        <select v-model="selectedOwnerKey" class="form-input" :disabled="loading || !owners.length" @change="ownerChanged">
           <option v-for="owner in owners" :key="ownerKey(owner)" :value="ownerKey(owner)">{{ ownerLabel(owner) }}</option>
         </select>
       </label>
@@ -51,6 +51,42 @@
       <p class="notice notice-pending">{{ t('autonomous.overview.noExecutionClaim') }}</p>
     </section>
 
+    <section v-else-if="tab === 'targets'" class="panel">
+      <div class="autonomous-section-head"><div><h3>{{ t('autonomous.targets.title') }}</h3><p class="hint">{{ t('autonomous.targets.explanation') }}</p></div>
+        <button class="btn btn-secondary" type="button" :disabled="targetBusy" @click="loadTargetGroups">{{ t('autonomous.refresh') }}</button></div>
+      <ul v-if="targetGroups.length" class="autonomous-list"><li v-for="group in targetGroups" :key="group.ID">
+        <strong>{{ group.Name }} · {{ group.ID }}</strong><span>{{ group.Owner.Kind }} · {{ group.State }} · {{ t('autonomous.revision') }} {{ group.Revision }}</span>
+        <div class="actions">
+          <button class="btn btn-sm btn-secondary" type="button" :disabled="targetBusy" @click="previewTargetGroup(group)">{{ t('autonomous.targets.preview') }}</button>
+          <button class="btn btn-sm btn-secondary" type="button" :disabled="targetBusy" @click="createTargetSnapshot(group)">{{ t('autonomous.targets.snapshot') }}</button>
+        </div>
+      </li></ul>
+      <p v-else class="hint">{{ t('autonomous.targets.empty') }}</p>
+      <pre v-if="targetReport" class="autonomous-json">{{ JSON.stringify(targetReport, null, 2) }}</pre>
+      <section v-if="targetSnapshot" class="autonomous-subsections">
+        <h4>{{ t('autonomous.targets.snapshotReady') }}</h4><p class="mono">{{ targetSnapshot.ID }}</p>
+        <p>{{ t('autonomous.targets.targetCount', { count: targetSnapshot.Targets.length }) }}</p>
+        <label><span>{{ t('autonomous.targets.loadSnapshot') }}</span><input v-model.trim="snapshotLookupID" class="form-input" /></label>
+        <button class="btn btn-secondary" type="button" :disabled="targetBusy || !snapshotLookupID" @click="loadTargetSnapshot">{{ t('autonomous.targets.load') }}</button>
+        <h4>{{ t('autonomous.targets.createPlan') }}</h4>
+        <p class="hint">{{ t('autonomous.targets.planHelp') }}</p>
+        <label><span>{{ t('autonomous.targets.sourcePrincipal') }}</span><input v-model.trim="planPrincipalID" class="form-input" required /></label>
+        <label><span>{{ t('autonomous.targets.expectedReplicas') }}</span><input v-model.number="expectedReplicas" class="form-input" type="number" min="1" max="10" /></label>
+        <label><span>{{ t('autonomous.targets.desiredReplicas') }}</span><input v-model.number="desiredReplicas" class="form-input" type="number" min="1" max="10" /></label>
+        <div class="actions">
+          <button class="btn" type="button" :disabled="targetBusy || !planPrincipalID" @click="createOrCommitPlan">{{ pendingDraft ? t('autonomous.targets.retryCommit') : t('autonomous.targets.createAndCommitPlan') }}</button>
+          <button v-if="pendingDraft" class="btn btn-secondary" type="button" :disabled="targetBusy" @click="pendingDraft = null">{{ t('autonomous.cancel') }}</button>
+        </div>
+        <p v-if="pendingDraft" class="notice notice-pending">{{ t('autonomous.targets.pendingDraft', { id: pendingDraft.ID }) }}</p>
+      </section>
+      <form class="autonomous-form" @submit.prevent="createTargetGroup">
+        <h4>{{ t('autonomous.targets.createGroup') }}</h4>
+        <label><span>{{ t('autonomous.targets.groupName') }}</span><input v-model.trim="targetGroupForm.name" class="form-input" required /></label>
+        <label><span>{{ t('autonomous.targets.clusterIDs') }}</span><input v-model.trim="targetGroupForm.clusterIDs" class="form-input" required /></label>
+        <label><span>{{ t('autonomous.targets.namespace') }}</span><input v-model.trim="targetGroupForm.namespace" class="form-input" required /></label>
+        <div class="actions"><button class="btn" type="submit" :disabled="targetBusy || !selectedOwner">{{ t('autonomous.targets.createGroup') }}</button></div>
+      </form>
+    </section>
     <section v-else-if="tab === 'policies'" class="panel">
       <div class="autonomous-section-head">
         <div><h3>{{ t('autonomous.policies.title') }}</h3><p class="hint">{{ t('autonomous.policies.restrictive') }}</p></div>
@@ -240,6 +276,7 @@ const { t } = useI18n()
 const emit = defineEmits<{ (e: 'navigate', view: string): void }>()
 const tabs = [
   { id: 'overview', label: 'autonomous.tabs.overview' },
+  { id: 'targets', label: 'autonomous.tabs.targets' },
   { id: 'policies', label: 'autonomous.tabs.policies' },
   { id: 'identities', label: 'autonomous.tabs.identities' },
   { id: 'plans', label: 'autonomous.tabs.plans' },
@@ -272,7 +309,23 @@ const runPage = ref<{ items: Array<Record<string, any>>; nextCursor: { createdAt
 const selectedRun = ref<Record<string, any> | null>(null)
 const selectedSteps = ref<Array<Record<string, any>>>([])
 const attemptDetail = ref<unknown>(null)
-const canManagePolicies = computed(() => can(Perm.UsersManage) || can(Perm.ClusterManage))
+
+const targetBusy = ref(false)
+const targetGroups = ref<Array<Record<string, any>>>([])
+const targetReport = ref<unknown>(null)
+const targetSnapshot = ref<Record<string, any> | null>(null)
+const snapshotLookupID = ref('')
+const targetGroupForm = reactive({ name: '', clusterIDs: '', namespace: '' })
+const planPrincipalID = ref('')
+const expectedReplicas = ref(1)
+const desiredReplicas = ref(2)
+const pendingDraft = ref<{ ID: string; Revision: number } | null>(null)
+const triggerBusy = ref(false)
+const triggerSources = ref<Array<Record<string, any>>>([])
+const triggerEditing = ref<{ revision?: number; keyID?: string } | null>(null)
+const triggerForm = reactive({ id: '', sourceType: 'webhook', principalID: '', keyID: '', publicKey: '', eventType: '', eventVersion: '1', actionID: '', actionVersion: 1, operationID: '', operationVersion: 1, inputTemplate: '{}', targetReference: '', snapshotRef: '', maxEventAgeSeconds: 300, rateLimitPerMinute: 60, state: 'disabled' })
+function targetOwnerPayload(owner: OwnerOption) { return { Kind: owner.kind, OrgID: owner.orgId, TeamID: owner.teamId ?? '' } }
+\nconst canManagePolicies = computed(() => can(Perm.UsersManage) || can(Perm.ClusterManage))
 const canOperate = computed(() => can(Perm.Operate))
 const selectedOwner = computed(() => owners.value.find(x => ownerKey(x) === selectedOwnerKey.value) ?? null)
 const organizationOwner = computed(() => owners.value.find(x => x.kind === 'organization') ?? null)
@@ -293,6 +346,7 @@ async function loadOwners() {
   owners.value = values
   if (!selectedOwnerKey.value && values.length) selectedOwnerKey.value = ownerKey(values[0])
 }
+async function ownerChanged() { await loadConfiguration(); await loadRuns(); await loadTargetGroups(); await loadTriggerSources() }
 async function loadConfiguration() {
   if (!selectedOwner.value) { configuration.value = null; return }
   loading.value = true; error.value = ''
@@ -303,7 +357,7 @@ async function loadConfiguration() {
 }
 async function refresh() {
   loading.value = true; error.value = ''
-  try { await loadOwners(); await loadConfiguration(); await loadRuns() } catch (e) { error.value = errorText(e) }
+  try { await loadOwners(); await loadConfiguration(); await loadRuns(); await loadTargetGroups(); await loadTriggerSources() } catch (e) { error.value = errorText(e) }
   finally { loading.value = false }
 }
 function selectTab(next: (typeof tabs)[number]['id']) {
@@ -389,6 +443,130 @@ async function loadAttempt(step: Record<string, any>) {
   } catch (e) { error.value = errorText(e) }
   finally { runBusy.value = false }
 }
+
+async function loadTargetGroups() {
+  targetBusy.value = true
+  try {
+    const page = await callApp('ListAutonomousTargetGroups', 100, '', false) as { Groups: Array<Record<string, any>> }
+    targetGroups.value = page.Groups ?? []
+  } catch (e) { error.value = errorText(e) }
+  finally { targetBusy.value = false }
+}
+async function createTargetGroup() {
+  if (!selectedOwner.value) return
+  const clusterIDs = targetGroupForm.clusterIDs.split(',').map(x => x.trim()).filter(Boolean)
+  if (!clusterIDs.length) { error.value = t('autonomous.targets.clusterRequired'); return }
+  targetBusy.value = true; error.value = ''
+  try {
+    await callApp('CreateAutonomousTargetGroup', targetOwnerPayload(selectedOwner.value), {
+      Name: targetGroupForm.name,
+      Selector: { Members: [], Queries: [{ ClusterIDs: clusterIDs, Group: 'apps', Version: 'v1', Kind: 'Deployment', Namespaces: [targetGroupForm.namespace], Labels: { MatchLabels: {}, MatchExpressions: [] }, Fields: [] }] },
+      Sharing: { SharedWith: [] },
+    })
+    targetGroupForm.name = ''; await loadTargetGroups()
+  } catch (e) { error.value = errorText(e) }
+  finally { targetBusy.value = false }
+}
+async function previewTargetGroup(group: Record<string, any>) {
+  targetBusy.value = true; error.value = ''; targetReport.value = null
+  try { targetReport.value = await callApp('PreviewAutonomousTargetGroup', group.ID, group.Revision) }
+  catch (e) { error.value = errorText(e) }
+  finally { targetBusy.value = false }
+}
+async function createTargetSnapshot(group: Record<string, any>) {
+  targetBusy.value = true; error.value = ''; targetSnapshot.value = null
+  try { targetSnapshot.value = await callApp('CreateAutonomousTargetSnapshot', group.ID, group.Revision) as Record<string, any>; snapshotLookupID.value = String(targetSnapshot.value.ID ?? '') }
+  catch (e) { error.value = errorText(e) }
+  finally { targetBusy.value = false }
+}
+async function loadTargetSnapshot() {
+  targetBusy.value = true; error.value = ''
+  try { targetSnapshot.value = await callApp('GetAutonomousTargetSnapshot', snapshotLookupID.value) as Record<string, any> }
+  catch (e) { targetSnapshot.value = null; error.value = errorText(e) }
+  finally { targetBusy.value = false }
+}
+async function createOrCommitPlan() {
+  if (!targetSnapshot.value || !planPrincipalID.value) return
+  targetBusy.value = true; error.value = ''; notice.value = ''
+  try {
+    if (!pendingDraft.value) {
+      const clusterIDs = [...new Set((targetSnapshot.value.Targets ?? []).map((item: any) => item.Identity?.ClusterID).filter(Boolean))]
+      if (!clusterIDs.length) throw new Error(t('autonomous.targets.snapshotHasNoTargets'))
+      const draft = await callApp('CreatePlanDraft', {
+        Target: { SnapshotRef: targetSnapshot.value.ID },
+        Operation: { Operation: { ID: 'kubernetes.deployment.scale', Version: 1 }, Actions: [{ Action: { ID: 'kubernetes.deployment.scale', Version: 1 }, CanonicalInputs: { expectedReplicas: expectedReplicas.value, replicas: desiredReplicas.value } }] },
+        Identities: clusterIDs.map((clusterID: string) => ({ ClusterID: clusterID, PrincipalRef: planPrincipalID.value })),
+      }) as Record<string, any>
+      pendingDraft.value = { ID: draft.ID ?? draft.id, Revision: draft.Revision ?? draft.revision }
+    }
+    const committed = await callApp('CommitPlanDraft', pendingDraft.value.ID, pendingDraft.value.Revision, idempotencyKey('plan.commit', pendingDraft.value.ID)) as Record<string, any>
+    const committedID = String(committed.ID ?? committed.id ?? '')
+    if (!committedID) throw new Error(t('autonomous.plans.commitIDUnavailable'))
+    pendingDraft.value = null; planID.value = committedID; tab.value = 'plans'; await loadPlan()
+  } catch (e) { error.value = errorText(e); notice.value = t('autonomous.plans.resolveBeforeRetry') }
+  finally { targetBusy.value = false }
+}
+async function loadTriggerSources() {
+  if (selectedOwner.value?.kind !== 'organization') { triggerSources.value = []; return }
+  triggerBusy.value = true
+  try { triggerSources.value = await callApp('ListWebTriggerSources') as Array<Record<string, any>> }
+  catch (e) { error.value = errorText(e); triggerSources.value = [] }
+  finally { triggerBusy.value = false }
+}
+function newTriggerSource() {
+  triggerForm.id = ''; triggerForm.sourceType = 'webhook'; triggerForm.principalID = ''; triggerForm.keyID = ''; triggerForm.publicKey = ''
+  triggerForm.eventType = ''; triggerForm.eventVersion = '1'; triggerForm.actionID = ''; triggerForm.actionVersion = 1
+  triggerForm.operationID = ''; triggerForm.operationVersion = 1; triggerForm.inputTemplate = '{}'; triggerForm.targetReference = ''
+  triggerForm.snapshotRef = targetSnapshot.value?.ID ?? ''; triggerForm.maxEventAgeSeconds = 300; triggerForm.rateLimitPerMinute = 60; triggerForm.state = 'disabled'
+  triggerEditing.value = {}
+}
+function editTriggerSource(source: Record<string, any>) {
+  const event = source.allowedEvents?.[0] ?? {}
+  const mapKey = String(event.type ?? '') + '@' + String(event.version ?? '')
+  const candidate = source.mappings?.[mapKey]?.[0] ?? {}
+  const targetEntry = Object.entries(source.targetBindings ?? {})[0] ?? ['', {}]
+  triggerForm.id = source.id; triggerForm.sourceType = source.sourceType; triggerForm.principalID = source.principal?.id ?? ''
+  triggerForm.keyID = source.keyId; triggerForm.publicKey = source.publicKey; triggerForm.eventType = event.type ?? ''
+  triggerForm.eventVersion = event.version ?? '1'; triggerForm.actionID = candidate.catalogId ?? ''
+  triggerForm.actionVersion = candidate.version ?? 1; triggerForm.operationID = candidate.operationId ?? ''
+  triggerForm.operationVersion = candidate.operationVersion ?? 1; triggerForm.inputTemplate = JSON.stringify(candidate.inputTemplate ?? {}, null, 2)
+  triggerForm.targetReference = String(targetEntry[0]); triggerForm.snapshotRef = String((targetEntry[1] as any).snapshotRef ?? '')
+  triggerForm.maxEventAgeSeconds = source.maxEventAgeSeconds; triggerForm.rateLimitPerMinute = source.rateLimitPerMinute
+  triggerForm.state = source.state; triggerEditing.value = { revision: source.revision, keyID: source.keyId }
+}
+async function saveTriggerSource() {
+  if (selectedOwner.value?.kind !== 'organization') return
+  triggerBusy.value = true; error.value = ''
+  try {
+    const inputTemplate = JSON.parse(triggerForm.inputTemplate)
+    const key = triggerForm.eventType + '@' + triggerForm.eventVersion
+    await callApp('SetWebTriggerSource', {
+      id: triggerForm.id, sourceType: triggerForm.sourceType,
+      principal: { Kind: 'service', ID: triggerForm.principalID, OrgID: selectedOwner.value.orgId, TeamID: '' },
+      keyId: triggerForm.keyID, publicKey: triggerForm.publicKey,
+      allowedEvents: [{ type: triggerForm.eventType, version: triggerForm.eventVersion }],
+      mappings: { [key]: [{ catalogId: triggerForm.actionID, version: triggerForm.actionVersion, operationId: triggerForm.operationID, operationVersion: triggerForm.operationVersion, inputTemplate }] },
+      targetBindings: { [triggerForm.targetReference]: { snapshotRef: triggerForm.snapshotRef } },
+      maxEventAgeSeconds: triggerForm.maxEventAgeSeconds, rateLimitPerMinute: triggerForm.rateLimitPerMinute, state: triggerForm.state,
+    }, triggerEditing.value?.revision ?? 0)
+    triggerEditing.value = null; notice.value = t('autonomous.triggers.saved'); await loadTriggerSources()
+  } catch (e) { error.value = errorText(e) }
+  finally { triggerBusy.value = false }
+}
+async function setTriggerState(source: Record<string, any>, state: string) {
+  triggerBusy.value = true; error.value = ''
+  try { await callApp('SetWebTriggerSourceState', source.keyId, source.revision, state); await loadTriggerSources() }
+  catch (e) { error.value = errorText(e) }
+  finally { triggerBusy.value = false }
+}
+async function revokeTriggerSource(source: Record<string, any>) {
+  if (!window.confirm(t('autonomous.triggers.confirmRevoke'))) return
+  triggerBusy.value = true; error.value = ''
+  try { await callApp('RevokeWebTriggerSource', source.keyId, source.revision); await loadTriggerSources() }
+  catch (e) { error.value = errorText(e) }
+  finally { triggerBusy.value = false }
+}
+
 function beginCreate() {
   form.scopeKind = 'organization'; form.clusterId = ''; form.modeCeiling = 'observe'; form.maxRisk = 0
   form.requireVerification = true; form.requireRecovery = true; form.requireAudit = true
