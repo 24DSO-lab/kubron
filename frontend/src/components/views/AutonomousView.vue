@@ -18,7 +18,7 @@
     <nav class="autonomous-tabs" :aria-label="t('autonomous.sections')">
       <button v-for="item in tabs" :key="item.id" type="button"
         :class="['btn', tab === item.id ? 'btn-primary' : 'btn-secondary']"
-        :aria-current="tab === item.id ? 'page' : undefined" @click="tab = item.id">
+        :aria-current="tab === item.id ? 'page' : undefined" @click="selectTab(item.id)">
         {{ t(item.label) }}
       </button>
     </nav>
@@ -180,11 +180,47 @@
       <p>{{ t('autonomous.audit.description') }}</p>
       <button class="btn" type="button" @click="emit('navigate', 'audit')">{{ t('autonomous.audit.open') }}</button>
     </section>
-    <section v-else class="panel">
-      <h3>{{ t('autonomous.triggers.title') }}</h3>
-      <p class="notice notice-pending">{{ t('autonomous.triggers.unavailable') }}</p>
-      <p class="hint">{{ t('autonomous.triggers.boundary') }}</p>
+    <section v-else-if="tab === 'triggers'" class="panel">
+      <div class="autonomous-section-head">
+        <div><h3>{{ t('autonomous.triggers.title') }}</h3><p class="hint">{{ t('autonomous.triggers.description') }}</p></div>
+        <button class="btn btn-secondary" type="button" :disabled="sourceBusy" @click="loadTriggerSources">{{ t('autonomous.refresh') }}</button>
+      </div>
+      <p v-if="sourceBusy" class="hint">{{ t('autonomous.loading') }}</p>
+      <ul v-if="triggerSources.length" class="autonomous-list">
+        <li v-for="source in triggerSources" :key="source.id">
+          <div class="autonomous-policy-row">
+            <div><strong>{{ source.id }}</strong><span>{{ source.state }} · {{ source.sourceType }} · {{ source.principal.id }}</span>
+              <span>{{ source.keyId }} · {{ t('autonomous.revision') }} {{ source.revision }} · {{ source.allowedEvents.length }} events</span></div>
+            <div class="actions">
+              <button class="btn btn-sm btn-secondary" type="button" :disabled="sourceBusy || source.state === 'revoked'" @click="beginSourceEdit(source)">{{ t('autonomous.triggers.edit') }}</button>
+              <button class="btn btn-sm btn-danger" type="button" :disabled="sourceBusy || source.state === 'revoked'" @click="revokeSource(source)">{{ t('autonomous.triggers.revoke') }}</button>
+            </div>
+          </div>
+        </li>
+      </ul>
+      <p v-else-if="!sourceBusy" class="hint">{{ t('autonomous.triggers.empty') }}</p>
+      <button v-if="!sourceEditing" class="btn" type="button" :disabled="sourceBusy || !organizationOwner" @click="beginSourceCreate">{{ t('autonomous.triggers.create') }}</button>
+      <form v-if="sourceEditing" class="autonomous-form" @submit.prevent="saveTriggerSource">
+        <h4>{{ sourceForm.expectedRevision ? t('autonomous.triggers.editTitle') : t('autonomous.triggers.createTitle') }}</h4>
+        <label><span>{{ t('autonomous.triggers.id') }}</span><input v-model.trim="sourceForm.id" class="form-input" required :disabled="!!sourceForm.expectedRevision" /></label>
+        <label><span>{{ t('autonomous.triggers.sourceType') }}</span><input v-model.trim="sourceForm.sourceType" class="form-input" required /></label>
+        <label><span>{{ t('autonomous.triggers.principal') }}</span><input v-model.trim="sourceForm.principalID" class="form-input" required /></label>
+        <label><span>{{ t('autonomous.triggers.keyId') }}</span><input v-model.trim="sourceForm.keyId" class="form-input" required :disabled="!!sourceForm.expectedRevision" /></label>
+        <label><span>{{ t('autonomous.triggers.publicKey') }}</span><input v-model.trim="sourceForm.publicKeyBase64" class="form-input" :placeholder="t('autonomous.triggers.publicKeyHint')" :required="!sourceForm.expectedRevision" /></label>
+        <label><span>{{ t('autonomous.triggers.allowedEvents') }}</span><textarea v-model="sourceForm.allowedEvents" class="form-input" rows="3" required /></label>
+        <label><span>{{ t('autonomous.triggers.mappings') }}</span><textarea v-model="sourceForm.mappings" class="form-input" rows="5" required /></label>
+        <label><span>{{ t('autonomous.triggers.targetBindings') }}</span><textarea v-model="sourceForm.targetBindings" class="form-input" rows="3" required /></label>
+        <label><span>{{ t('autonomous.triggers.maxAge') }}</span><input v-model.number="sourceForm.maxEventAgeSeconds" class="form-input" type="number" min="1" max="86400" required /></label>
+        <label><span>{{ t('autonomous.triggers.rateLimit') }}</span><input v-model.number="sourceForm.rateLimitPerMinute" class="form-input" type="number" min="1" max="10000" required /></label>
+        <label><span>{{ t('autonomous.triggers.state') }}</span><select v-model="sourceForm.state" class="form-input"><option value="enabled">{{ t('autonomous.triggers.enabled') }}</option><option value="disabled">{{ t('autonomous.triggers.disabled') }}</option></select></label>
+        <p class="hint">{{ t('autonomous.triggers.securityNote') }}</p>
+        <div class="actions">
+          <button class="btn" type="submit" :disabled="sourceBusy || !organizationOwner">{{ t('autonomous.save') }}</button>
+          <button class="btn btn-secondary" type="button" :disabled="sourceBusy" @click="sourceEditing = false">{{ t('autonomous.cancel') }}</button>
+        </div>
+      </form>
     </section>
+
   </div>
 </template>
 
@@ -227,6 +263,10 @@ const planData = ref<PlanView | null>(null)
 const approvalState = ref<Record<string, any> | null>(null)
 const runReceipt = ref<unknown>(null)
 const mutationKeys = new Map<string, string>()
+const triggerSources = ref<Array<Record<string, any>>>([])
+const sourceBusy = ref(false)
+const sourceEditing = ref(false)
+const sourceForm = reactive({ id: '', sourceType: '', principalID: '', keyId: '', publicKeyBase64: '', allowedEvents: '[]', mappings: '{}', targetBindings: '{}', maxEventAgeSeconds: 3600, rateLimitPerMinute: 60, state: 'enabled', expectedRevision: 0 })
 const runBusy = ref(false)
 const runPage = ref<{ items: Array<Record<string, any>>; nextCursor: { createdAt?: string; id?: string } } | null>(null)
 const selectedRun = ref<Record<string, any> | null>(null)
@@ -235,6 +275,7 @@ const attemptDetail = ref<unknown>(null)
 const canManagePolicies = computed(() => can(Perm.UsersManage) || can(Perm.ClusterManage))
 const canOperate = computed(() => can(Perm.Operate))
 const selectedOwner = computed(() => owners.value.find(x => ownerKey(x) === selectedOwnerKey.value) ?? null)
+const organizationOwner = computed(() => owners.value.find(x => x.kind === 'organization') ?? null)
 function ownerKey(owner: OwnerOption) { return [owner.kind, owner.orgId, owner.teamId ?? ''].join('|') }
 function ownerLabel(owner: OwnerOption) { return owner.kind === 'team' ? `${owner.orgId} / ${owner.teamId}` : owner.orgId }
 function ownerPayload(owner: OwnerOption) { return { Kind: owner.kind, OrganizationID: owner.orgId, TeamID: owner.teamId ?? '' } }
@@ -264,6 +305,59 @@ async function refresh() {
   loading.value = true; error.value = ''
   try { await loadOwners(); await loadConfiguration(); await loadRuns() } catch (e) { error.value = errorText(e) }
   finally { loading.value = false }
+}
+function selectTab(next: (typeof tabs)[number]['id']) {
+  tab.value = next
+  if (next === 'triggers') void loadTriggerSources()
+  if (next === 'runs') void loadRuns()
+}
+function beginSourceCreate() {
+  Object.assign(sourceForm, { id: '', sourceType: '', principalID: '', keyId: '', publicKeyBase64: '', allowedEvents: '[]', mappings: '{}', targetBindings: '{}', maxEventAgeSeconds: 3600, rateLimitPerMinute: 60, state: 'enabled', expectedRevision: 0 })
+  sourceEditing.value = true
+}
+function beginSourceEdit(source: Record<string, any>) {
+  Object.assign(sourceForm, { id: source.id, sourceType: source.sourceType, principalID: source.principal.id, keyId: source.keyId,
+    publicKeyBase64: '', allowedEvents: JSON.stringify(source.allowedEvents, null, 2),
+    mappings: JSON.stringify(source.mappings, null, 2), targetBindings: JSON.stringify(source.targetBindings, null, 2),
+    maxEventAgeSeconds: source.maxEventAgeSeconds, rateLimitPerMinute: source.rateLimitPerMinute,
+    state: source.state, expectedRevision: source.revision })
+  sourceEditing.value = true
+}
+async function loadTriggerSources() {
+  sourceBusy.value = true
+  try { triggerSources.value = await callApp('ListWebTriggerSources') as Array<Record<string, any>> }
+  catch (e) { error.value = errorText(e); triggerSources.value = [] }
+  finally { sourceBusy.value = false }
+}
+function decodePublicKey(value: string): number[] {
+  const binary = atob(value.trim())
+  return Array.from(binary, ch => ch.charCodeAt(0))
+}
+async function saveTriggerSource() {
+  if (!organizationOwner.value) return
+  sourceBusy.value = true; error.value = ''; notice.value = ''
+  try {
+    const input = {
+      ID: sourceForm.id, SourceType: sourceForm.sourceType,
+      Principal: { Kind: 'service', ID: sourceForm.principalID, OrgID: organizationOwner.value.orgId, TeamID: '' },
+      KeyID: sourceForm.keyId, ...(sourceForm.publicKeyBase64.trim() ? { PublicKey: decodePublicKey(sourceForm.publicKeyBase64) } : {}),
+      AllowedEvents: JSON.parse(sourceForm.allowedEvents), Mappings: JSON.parse(sourceForm.mappings),
+      TargetBindings: JSON.parse(sourceForm.targetBindings), MaxEventAgeSeconds: sourceForm.maxEventAgeSeconds,
+      RateLimitPerMinute: sourceForm.rateLimitPerMinute, State: sourceForm.state,
+    }
+    await callApp('PutWebTriggerSource', input, sourceForm.expectedRevision)
+    sourceEditing.value = false; notice.value = t('autonomous.triggers.saved'); await loadTriggerSources()
+  } catch (e) { error.value = errorText(e) }
+  finally { sourceBusy.value = false }
+}
+async function revokeSource(source: Record<string, any>) {
+  if (!window.confirm(t('autonomous.triggers.confirmRevoke'))) return
+  sourceBusy.value = true; error.value = ''
+  try {
+    await callApp('RevokeWebTriggerSource', source.keyId, source.revision)
+    notice.value = t('autonomous.triggers.revoked'); await loadTriggerSources()
+  } catch (e) { error.value = errorText(e) }
+  finally { sourceBusy.value = false }
 }
 async function loadRuns(cursor: { createdAt?: string; id?: string } = {}) {
   if (!selectedOwner.value) { runPage.value = null; return }
