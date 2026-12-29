@@ -560,6 +560,7 @@ const targetRequestGeneration = ref(0)
 const targetGroupListGeneration = ref(0)
 const criticalAuditRequestGeneration = ref(0)
 const authorizationDiagnosticsRequestGeneration = ref(0)
+const ownerListRequestGeneration = ref(0)
 function ownerScopeIsCurrent(generation = ownerScopeGeneration.value, key = selectedOwnerKey.value) {
   return () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value
 }
@@ -641,13 +642,15 @@ function idempotencyKey(kind: string, id: string) {
 }
 async function loadOwners() {
   const generation = ownerScopeGeneration.value
+  const request = ++ownerListRequestGeneration.value
   const values = await callApp('ListTechnicalIdentityOwnerScopes') as OwnerOption[]
-  if (generation !== ownerScopeGeneration.value) return
+  if (generation !== ownerScopeGeneration.value || request !== ownerListRequestGeneration.value) return
   owners.value = values
   if (!selectedOwnerKey.value && values.length) selectedOwnerKey.value = ownerKey(values[0])
 }
 async function ownerChanged() {
   ownerScopeGeneration.value += 1
+  ownerListRequestGeneration.value += 1
   authorizationDiagnosticsRequestGeneration.value += 1
   runDetailGeneration.value += 1
   targetRequestGeneration.value += 1
