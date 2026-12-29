@@ -140,6 +140,7 @@ var allowedMethods = []string{
 	"GetPlan",
 	"AppendPlanApproval",
 	"GetPlanApprovalState",
+	"GetPlanCatalog",
 	"CurrentUser",
 	"DeleteArgoAPIToken",
 	"DeleteArgoApplication",

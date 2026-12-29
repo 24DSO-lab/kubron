@@ -107,7 +107,6 @@ func TestDesktopAndWebPlanAuthorizationShareActionPermissionMatrix(t *testing.T)
 	}
 }
 
-
 func TestGetPlanCatalogReturnsTrustedDefinitionsForCurrentSession(t *testing.T) {
 	a := startedDesktop(t)
 	if _, err := a.auth.Setup("admin", testPass); err != nil {

@@ -613,7 +613,6 @@ func cloneValue(v any) any {
 	}
 }
 
-
 // Definitions returns a detached, deterministically ordered copy of the trusted catalog.
 // Callers may use it to render an editor, but the returned definitions are never accepted
 // back as authority when a Plan is created: NormalizeOperation resolves them again here.

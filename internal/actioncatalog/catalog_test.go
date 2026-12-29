@@ -1167,7 +1167,6 @@ func TestSafeAbsDiffUnit(t *testing.T) {
 	}
 }
 
-
 func TestDefinitionsAreSortedDetachedCopies(t *testing.T) {
 	first := sampleAction("workload.scale", 2)
 	second := sampleAction("incident.inspect", 1)
