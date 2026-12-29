@@ -414,10 +414,10 @@ func firstStmtPermission(stmt ast.Stmt, t *testing.T, method string) (Permission
 // Keep these exact authorization dependencies visible in source so a helper cannot silently become a bypass.
 func TestScopedAuthorizationHelpersAreBackedByOwnerOrSessionChecks(t *testing.T) {
 	required := map[string][]string{
-		"autonomyAdminCall":             {"authorizeAutonomyOwner"},
-		"autonomousTargetContext":       {"Current", "targetService"},
-		"autonomousRunReader":           {"ResolveOwnerAndAuthorizePlan"},
-		"webTriggerSourceDependencies":  {"Current", "Check", "postgresStore"},
+		"autonomyAdminCall":            {"authorizeAutonomyOwner"},
+		"autonomousTargetContext":      {"Current", "targetService"},
+		"autonomousRunReader":          {"ResolveOwnerAndAuthorizePlan"},
+		"webTriggerSourceDependencies": {"Current", "Check", "postgresStore"},
 	}
 	files, err := filepath.Glob(filepath.Join("..", "app", "*.go"))
 	if err != nil || len(files) == 0 {
