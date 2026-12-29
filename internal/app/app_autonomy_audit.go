@@ -36,7 +36,8 @@ type AutonomousCriticalAuditEntry struct {
 
 // AutonomousCriticalAuditPage is a bounded page of owner-scoped critical audit entries.
 type AutonomousCriticalAuditPage struct {
-	Items []AutonomousCriticalAuditEntry `json:"items"`
+	Items     []AutonomousCriticalAuditEntry `json:"items"`
+	Truncated bool                          `json:"truncated"`
 }
 
 // ListAutonomousCriticalAudit reads immutable critical mutation history for the exact owner scope.
@@ -60,11 +61,21 @@ func (a *App) ListAutonomousCriticalAudit(owner autonomy.OwnerScope, limit int) 
 	if !ok {
 		return AutonomousCriticalAuditPage{}, runDomain.ErrUnavailable
 	}
-	records, err := reader.ListHistory(ctx, owner.OrganizationID, owner.TeamID, limit)
+	if limit <= 0 {
+		limit = audit.CriticalHistoryDefaultLimit
+	}
+	if limit >= audit.CriticalHistoryMaxLimit {
+		limit = audit.CriticalHistoryMaxLimit - 1
+	}
+	records, err := reader.ListHistory(ctx, owner.OrganizationID, owner.TeamID, limit+1)
 	if err != nil {
 		return AutonomousCriticalAuditPage{}, runDomain.ErrUnavailable
 	}
-	page := AutonomousCriticalAuditPage{Items: make([]AutonomousCriticalAuditEntry, 0, len(records))}
+	truncated := len(records) > limit
+	if truncated {
+		records = records[:limit]
+	}
+	page := AutonomousCriticalAuditPage{Items: make([]AutonomousCriticalAuditEntry, 0, len(records)), Truncated: truncated}
 	for _, record := range records {
 		in := record.Intent
 		item := AutonomousCriticalAuditEntry{

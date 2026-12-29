@@ -246,7 +246,8 @@
       "succeeded": "Succeeded",
       "failed": "Failed",
       "unknown": "Unknown outcome"
-    }
+    },
+    "truncated": "Showing the newest 100 records. Narrow the owner scope or search to inspect a smaller slice; older records are not included in this response."
   },
   "targets": {
     "title": "Targets and immutable snapshots",

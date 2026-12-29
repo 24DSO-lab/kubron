@@ -332,6 +332,7 @@
       <input v-model.trim="criticalAuditFilter" class="form-input" type="search"
         :placeholder="t('autonomous.audit.filter')" :aria-label="t('autonomous.audit.filter')" />
       <p v-if="criticalAuditBusy" class="hint">{{ t('autonomous.audit.loading') }}</p>
+      <p v-if="criticalAuditPage?.truncated" class="notice notice-pending">{{ t('autonomous.audit.truncated') }}</p>
       <ul v-else-if="filteredCriticalAudit.length" class="autonomous-list">
         <li v-for="entry in filteredCriticalAudit" :key="entry.eventId">
           <div class="autonomous-policy-row">
@@ -483,7 +484,7 @@ const selectedRun = ref<Record<string, any> | null>(null)
 const selectedSteps = ref<Array<Record<string, any>>>([])
 const attemptDetail = ref<unknown>(null)
 const criticalAuditBusy = ref(false)
-const criticalAuditPage = ref<{ items: Array<Record<string, any>> } | null>(null)
+const criticalAuditPage = ref<{ items: Array<Record<string, any>>; truncated: boolean } | null>(null)
 const criticalAuditFilter = ref('')
 const filteredCriticalAudit = computed(() => {
   const query = criticalAuditFilter.value.toLowerCase()
@@ -505,7 +506,7 @@ function targetOwnerPayload(owner: OwnerOption) { return { Kind: owner.kind, Org
 
 const canManagePolicies = computed(() => can(Perm.UsersManage) || can(Perm.ClusterManage))
 const canOperate = computed(() => can(Perm.Operate))
-const canReadCriticalAudit = computed(() => can(Perm.AuditRead) || can(Perm.ClusterManage))
+const canReadCriticalAudit = computed(() => can(Perm.AuditRead) || (selectedOwner.value?.kind === 'team' && can(Perm.ClusterManage)))
 const selectedOwner = computed(() => owners.value.find(x => ownerKey(x) === selectedOwnerKey.value) ?? null)
 const organizationOwner = computed(() => owners.value.find(x => x.kind === 'organization') ?? null)
 function ownerKey(owner: OwnerOption) { return [owner.kind, owner.orgId, owner.teamId ?? ''].join('|') }
@@ -612,7 +613,7 @@ async function loadCriticalAudit() {
   if (!selectedOwner.value) { criticalAuditPage.value = null; return }
   criticalAuditBusy.value = true
   try {
-    criticalAuditPage.value = await callApp('ListAutonomousCriticalAudit', ownerPayload(selectedOwner.value), 100) as { items: Array<Record<string, any>> }
+    criticalAuditPage.value = await callApp('ListAutonomousCriticalAudit', ownerPayload(selectedOwner.value), 100) as { items: Array<Record<string, any>>; truncated: boolean }
   } catch (e) {
     error.value = errorText(e)
     criticalAuditPage.value = null
