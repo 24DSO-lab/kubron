@@ -128,11 +128,27 @@ func TestDesktopProcessorProvisioningUsesAuditedServicesAndStrictResourceScope(t
 		AuthorizationConstraintView{}, time.Now().UTC().Add(time.Hour).Format(time.RFC3339), "d3-generic-processor-action"); err == nil {
 		t.Fatal("generic Source Action grant can be issued to the Processor identity")
 	}
+	processingAction := []authorization.OperationAction{{OperationID: authorization.ProcessingOperationID, ActionID: authorization.ProcessingActionID}}
+	if _, err := f.app.CreateTechnicalIdentityGrant(f.principal.Ref, processingAction,
+		authorization.TargetScope{OrgID: target.LocalOrgID, ClusterIDs: []string{d3ClusterID}},
+		AuthorizationConstraintView{}, time.Now().UTC().Add(time.Hour).Format(time.RFC3339), "d3-source-processing-grant"); err == nil {
+		t.Fatal("generic authorization API can grant Processor processing authority to a Source principal")
+	}
+	if _, err := f.app.UpdateTechnicalIdentityGrant(f.grant.ID, f.grant.Revision, processingAction,
+		authorization.TargetScope{OrgID: target.LocalOrgID, ClusterIDs: []string{d3ClusterID}},
+		AuthorizationConstraintView{}, time.Now().UTC().Add(time.Hour).Format(time.RFC3339), "d3-source-processing-update"); err == nil {
+		t.Fatal("generic grant update can convert a Source Action grant into Processor processing authority")
+	}
 	if _, err := f.app.CreateTechnicalIdentityDelegation("", processorRef,
 		[]authorization.OperationAction{{OperationID: "kubernetes.deployment.scale", ActionID: "kubernetes.deployment.scale"}},
 		authorization.TargetScope{OrgID: target.LocalOrgID, ClusterIDs: []string{d3ClusterID}},
 		AuthorizationConstraintView{}, time.Now().UTC().Add(time.Hour).Format(time.RFC3339), "d3-generic-processor-delegation"); err == nil {
 		t.Fatal("generic delegation can be created for the Processor identity")
+	}
+	if _, err := f.app.CreateTechnicalIdentityDelegation("", f.principal.Ref, processingAction,
+		authorization.TargetScope{OrgID: target.LocalOrgID, ClusterIDs: []string{d3ClusterID}},
+		AuthorizationConstraintView{}, time.Now().UTC().Add(time.Hour).Format(time.RFC3339), "d3-source-processing-delegation"); err == nil {
+		t.Fatal("generic delegation can grant Processor processing authority to a Source principal")
 	}
 
 	// The generic Source identity must never be accepted as a Processor.
