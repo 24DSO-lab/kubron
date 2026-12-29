@@ -638,6 +638,7 @@ async function loadAuthorizationDiagnostics() {
         ...grant,
         principalID: principal.ID ?? principal.id ?? '',
         principalState: principal.State ?? principal.state ?? 'unknown',
+        principalRevision: principal.Revision ?? principal.revision ?? 0,
       }))
     }))
     authorizationGrants.value = batches.flat()

@@ -32,8 +32,9 @@ describe('summarizeAuthorizationGrants', () => {
       { ID: 'expired', State: 'active', ExpiresAt: '2026-12-28T00:00:00Z', principalID: 'svc-c', principalState: 'active' },
       { ID: 'revoked', State: 'revoked', ExpiresAt: '2027-02-01T00:00:00Z', principalID: 'svc-d', principalState: 'active' },
       { ID: 'inactive', State: 'active', ExpiresAt: '2027-02-01T00:00:00Z', principalID: 'svc-e', principalState: 'revoked' },
+      { ID: 'stale', State: 'active', ExpiresAt: '2027-02-01T00:00:00Z', PrincipalRevision: 4, principalRevision: 5, principalID: 'svc-f', principalState: 'active' },
     ], now)
-    expect(result).toMatchObject({ unexpired: 1, expiringSoon: 1, expired: 1, revoked: 1, unknown: 1 })
-    expect(result.items.map(item => item.status)).toEqual(['unexpired', 'expiring-soon', 'expired', 'revoked', 'principal-inactive'])
+    expect(result).toMatchObject({ unexpired: 1, expiringSoon: 1, expired: 1, revoked: 1, unknown: 2 })
+    expect(result.items.map(item => item.status)).toEqual(['unexpired', 'expiring-soon', 'expired', 'revoked', 'principal-inactive', 'principal-stale'])
   })
 })

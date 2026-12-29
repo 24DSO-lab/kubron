@@ -68,7 +68,8 @@
       "expired": "Истёк",
       "revoked": "Отозван",
       "principal-inactive": "Identity не активна",
-      "unknown": "Неизвестно"
+      "unknown": "Неизвестно",
+      "principal-stale": "Ревизия identity изменилась"
     }
   },
   "policies": {

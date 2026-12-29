@@ -68,7 +68,8 @@
       "expired": "Expired",
       "revoked": "Revoked",
       "principal-inactive": "Principal inactive",
-      "unknown": "Unknown"
+      "unknown": "Unknown",
+      "principal-stale": "Principal revision changed"
     }
   },
   "policies": {

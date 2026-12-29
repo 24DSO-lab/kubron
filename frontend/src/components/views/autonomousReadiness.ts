@@ -28,7 +28,7 @@ export interface AuthorizationGrantDiagnostic {
   principalState: string
   state: string
   expiresAt: string
-  status: 'unexpired' | 'expiring-soon' | 'expired' | 'revoked' | 'principal-inactive' | 'unknown'
+  status: 'unexpired' | 'expiring-soon' | 'expired' | 'revoked' | 'principal-inactive' | 'principal-stale' | 'unknown'
 }
 export interface AuthorizationGrantSummary {
   unexpired: number
@@ -48,6 +48,8 @@ export function summarizeAuthorizationGrants(grants: Array<Record<string, unknow
     if (state === 'revoked') status = 'revoked'
     else if (state !== 'active' || !Number.isFinite(expiry)) status = 'unknown'
     else if (principalState !== 'active') status = 'principal-inactive'
+    else if (Number(field(grant, 'PrincipalRevision', 'principalRevision')) > 0 &&
+      Number(field(grant, 'PrincipalRevision', 'principalRevision')) !== Number(grant.principalRevision)) status = 'principal-stale'
     else if (nowMs >= expiry) status = 'expired'
     else if (expiry - nowMs <= 7 * 24 * 60 * 60 * 1000) status = 'expiring-soon'
     else status = 'unexpired'
@@ -65,7 +67,7 @@ export function summarizeAuthorizationGrants(grants: Array<Record<string, unknow
     expiringSoon: items.filter(item => item.status === 'expiring-soon').length,
     expired: items.filter(item => item.status === 'expired').length,
     revoked: items.filter(item => item.status === 'revoked').length,
-    unknown: items.filter(item => item.status === 'unknown' || item.status === 'principal-inactive').length,
+    unknown: items.filter(item => item.status === 'unknown' || item.status === 'principal-inactive' || item.status === 'principal-stale').length,
     items,
   }
 }

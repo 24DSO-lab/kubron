@@ -68,7 +68,8 @@
       "expired": "已到期",
       "revoked": "已撤销",
       "principal-inactive": "主体未激活",
-      "unknown": "未知"
+      "unknown": "未知",
+      "principal-stale": "主体版本已更改"
     }
   },
   "policies": {
