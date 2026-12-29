@@ -141,7 +141,7 @@ func (a *App) ListAutonomousRuns(owner autonomy.OwnerScope, filter AutonomousRun
 		return AutonomousRunPage{}, err
 	}
 	defer cancel()
-		states := make([]runDomain.RunState, 0, len(filter.States))
+	states := make([]runDomain.RunState, 0, len(filter.States))
 	for _, state := range filter.States {
 		states = append(states, runDomain.RunState(state))
 	}
@@ -174,13 +174,11 @@ func (a *App) ListAutonomousRunSteps(owner autonomy.OwnerScope, runID string, cu
 	if limit < 1 || limit > 100 || runID == "" {
 		return AutonomousStepPage{}, runDomain.ErrInvalid
 	}
-	repo, runOwner, _, cancel, err := a.autonomousRunReader(owner)
+	repo, runOwner, ctx, cancel, err := a.autonomousRunReader(owner)
 	if err != nil {
 		return AutonomousStepPage{}, err
 	}
 	defer cancel()
-	ctx, opCancel := a.planOpCtx(20 * time.Second)
-	defer opCancel()
 	items, next, err := repo.ListSteps(ctx, runOwner, runDomain.RunID(runID),
 		runDomain.PageCursor{CreatedAt: cursor.CreatedAt, ID: cursor.ID}, limit)
 	if err != nil {
@@ -197,13 +195,11 @@ func (a *App) GetAutonomousRunAttempt(owner autonomy.OwnerScope, stepID, attempt
 	if stepID == "" || attemptID == "" {
 		return AutonomousAttemptView{}, runDomain.ErrInvalid
 	}
-	repo, runOwner, _, cancel, err := a.autonomousRunReader(owner)
+	repo, runOwner, ctx, cancel, err := a.autonomousRunReader(owner)
 	if err != nil {
 		return AutonomousAttemptView{}, err
 	}
 	defer cancel()
-	ctx, opCancel := a.planOpCtx(20 * time.Second)
-	defer opCancel()
 	value, err := repo.GetAttempt(ctx, runOwner, runDomain.StepID(stepID), runDomain.AttemptID(attemptID))
 	if err != nil {
 		return AutonomousAttemptView{}, err
