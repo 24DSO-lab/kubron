@@ -390,7 +390,7 @@ func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sourcePrincipalView, err := a.CreateDesktopTriggerProcessorPrincipal("trigger-source-principal")
+	sourcePrincipalView, err := a.CreateTechnicalIdentity("service", target.LocalOrgID, "", "Trigger Source Principal", "trigger-source-principal")
 	if err != nil {
 		t.Fatal(err)
 	}

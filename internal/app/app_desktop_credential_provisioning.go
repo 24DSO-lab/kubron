@@ -97,11 +97,11 @@ func (a *App) desktopPrincipalProvisioningDeps(ctx context.Context, session Desk
 }
 
 func (a *App) BeginDesktopPrincipalCredentialProvisioning(principalID, clusterID string) (DesktopPrincipalProvisioningResult, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
 	if err := a.authz(auth.PermClusterManage); err != nil {
 		return DesktopPrincipalProvisioningResult{}, credential.ErrProvisioningDenied
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 	ref := identity.PrincipalRef{Kind: identity.PrincipalService, ID: principalID, OrgID: target.LocalOrgID}
 	if ref.Validate() != nil {
 		return DesktopPrincipalProvisioningResult{}, credential.ErrProvisioningDenied
