@@ -9,6 +9,11 @@ package server
 // или в deniedMethods (см. TestEveryAppMethodIsClassified). Каждый метод по-прежнему сам
 // проверяет права через authz.
 var allowedMethods = []string{
+	"ListWebTriggerSources",
+	"GetWebTriggerSource",
+	"SetWebTriggerSource",
+	"SetWebTriggerSourceState",
+	"RevokeWebTriggerSource",
 	"ListAutonomousTargetGroups",
 	"GetAutonomousTargetGroup",
 	"CreateAutonomousTargetGroup",
