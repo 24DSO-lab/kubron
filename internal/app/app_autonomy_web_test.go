@@ -10,6 +10,7 @@ import (
 
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	runDomain "github.com/24DSO-lab/kubron/internal/run"
+	"github.com/24DSO-lab/kubron/internal/trigger"
 )
 
 func TestAutonomyApplicationAPIRequiresSessionAndUsesAuditedService(t *testing.T) {
@@ -61,5 +62,18 @@ func TestAutonomousRunReadersAreUnavailableOutsideWebSessionViews(t *testing.T) 
 	}
 	if _, err := a.ListAutonomousRunSteps(localAutonomyOwner, "run-test", AutonomousPageCursor{}, 50); !errors.Is(err, runDomain.ErrUnavailable) {
 		t.Fatalf("Desktop Run steps API = %v, want unavailable", err)
+	}
+}
+
+func TestWebTriggerAdministrationIsUnavailableOutsideWebSessionViews(t *testing.T) {
+	a := startedDesktop(t)
+	if _, err := a.ListWebTriggerSources(); !errors.Is(err, trigger.ErrUnavailable) {
+		t.Fatalf("Desktop Trigger source list = %v, want unavailable", err)
+	}
+	if _, err := a.SetWebTriggerSource(WebTriggerSourceInput{}, 0); !errors.Is(err, trigger.ErrUnavailable) {
+		t.Fatalf("Desktop Trigger source mutation = %v, want unavailable", err)
+	}
+	if _, err := a.ListWebTriggerReceipts("", 50); !errors.Is(err, trigger.ErrUnavailable) {
+		t.Fatalf("Desktop Trigger receipt list = %v, want unavailable", err)
 	}
 }

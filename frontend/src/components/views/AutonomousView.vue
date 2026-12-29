@@ -351,6 +351,11 @@ const organizationOwner = computed(() => owners.value.find(x => x.kind === 'orga
 function ownerKey(owner: OwnerOption) { return [owner.kind, owner.orgId, owner.teamId ?? ''].join('|') }
 function ownerLabel(owner: OwnerOption) { return owner.kind === 'team' ? `${owner.orgId} / ${owner.teamId}` : owner.orgId }
 function ownerPayload(owner: OwnerOption) { return { Kind: owner.kind, OrganizationID: owner.orgId, TeamID: owner.teamId ?? '' } }
+function principalSelector(id: string) {
+  const bytes = new TextEncoder().encode('service\\u0000' + id)
+  const binary = Array.from(bytes, value => String.fromCharCode(value)).join('')
+  return btoa(binary).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '')
+}
 function idempotencyKey(kind: string, id: string) {
   const storageKey = 'kubron.autonomous.' + kind + '.' + id
   let value = mutationKeys.get(storageKey) ?? ''
@@ -527,7 +532,7 @@ async function createOrCommitPlan() {
       const draft = await callApp('CreatePlanDraft', {
         Target: { SnapshotRef: targetSnapshot.value.ID },
         Operation: { Operation: { ID: 'kubernetes.deployment.scale', Version: 1 }, Actions: [{ Action: { ID: 'kubernetes.deployment.scale', Version: 1 }, CanonicalInputs: { expectedReplicas: expectedReplicas.value, replicas: desiredReplicas.value } }] },
-        Identities: clusterIDs.map((clusterID: string) => ({ ClusterID: clusterID, PrincipalRef: planPrincipalID.value })),
+        Identities: clusterIDs.map((clusterID: string) => ({ ClusterID: clusterID, PrincipalRef: principalSelector(planPrincipalID.value) })),
       }) as Record<string, any>
       pendingDraft.value = { ID: draft.ID ?? draft.id, Revision: draft.Revision ?? draft.revision }
     }
