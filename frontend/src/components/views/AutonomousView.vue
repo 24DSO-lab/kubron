@@ -39,7 +39,7 @@
         <div class="autonomous-stat"><strong>{{ configuration.bindings.length }}</strong><span>{{ t('autonomous.overview.bindings') }}</span></div>
       </div>
       <h4>{{ t('autonomous.overview.policyCeilings') }}</h4>
-      <ul v-if="configuration?.Policies.length" class="autonomous-list">
+      <ul v-if="configuration?.policies.length" class="autonomous-list">
         <li v-for="policy in configuration.policies" :key="policy.ID">
           <strong>{{ policy.ID }}</strong>
           <span>{{ policy.Scope.Kind }} · {{ policy.Constraints.ModeCeiling }}</span>
@@ -147,6 +147,39 @@
       </div>
     </section>
 
+    <section v-else-if="tab === 'runs'" class="panel">
+      <div class="autonomous-section-head">
+        <div><h3>{{ t('autonomous.runs.title') }}</h3><p class="hint">{{ t('autonomous.runs.explanation') }}</p></div>
+        <button class="btn btn-secondary" type="button" :disabled="runBusy" @click="loadRuns">{{ t('autonomous.refresh') }}</button>
+      </div>
+      <p v-if="runBusy" class="hint">{{ t('autonomous.loading') }}</p>
+      <ul v-if="runPage?.items.length" class="autonomous-list">
+        <li v-for="item in runPage.items" :key="item.runId">
+          <div class="autonomous-policy-row">
+            <div><strong>{{ item.runId }}</strong><span>{{ item.state }} · {{ item.planId }}</span>
+              <span>{{ t('autonomous.runs.outcomes', { succeeded: item.succeeded, failed: item.failed, blocked: item.blocked, unknown: item.unknown }) }}</span></div>
+            <button class="btn btn-sm btn-secondary" type="button" :disabled="runBusy" @click="loadRunSteps(item)">{{ t('autonomous.runs.steps') }}</button>
+          </div>
+        </li>
+      </ul>
+      <p v-else-if="runPage && !runPage.items.length" class="hint">{{ t('autonomous.runs.empty') }}</p>
+      <button v-if="runPage?.nextCursor?.id" class="btn btn-secondary" type="button" :disabled="runBusy" @click="loadMoreRuns">{{ t('autonomous.runs.more') }}</button>
+      <section v-if="selectedRun" class="autonomous-subsections">
+        <h4>{{ t('autonomous.runs.stepsFor', { id: selectedRun.runId }) }}</h4>
+        <ul class="autonomous-list"><li v-for="step in selectedSteps" :key="step.stepId">
+          <strong>{{ step.actionId }}@{{ step.actionVersion }}</strong>
+          <span>{{ step.state }} · {{ t('autonomous.runs.attempt') }} {{ step.attempt }} · {{ step.resultCode || t('autonomous.unknown') }}</span>
+          <span>{{ t('autonomous.runs.dispatchCommitted') }}: {{ step.dispatchCommitted ? t('autonomous.yes') : t('autonomous.no') }}</span>
+          <button v-if="step.lastAttemptId" class="btn btn-sm btn-secondary" type="button" :disabled="runBusy" @click="loadAttempt(step)">{{ t('autonomous.runs.latestAttempt') }}</button>
+        </li></ul>
+        <pre v-if="attemptDetail" class="autonomous-json">{{ JSON.stringify(attemptDetail, null, 2) }}</pre>
+      </section>
+    </section>
+    <section v-else-if="tab === 'audit'" class="panel">
+      <h3>{{ t('autonomous.audit.title') }}</h3>
+      <p>{{ t('autonomous.audit.description') }}</p>
+      <button class="btn" type="button" @click="emit('navigate', 'audit')">{{ t('autonomous.audit.open') }}</button>
+    </section>
     <section v-else class="panel">
       <h3>{{ t('autonomous.triggers.title') }}</h3>
       <p class="notice notice-pending">{{ t('autonomous.triggers.unavailable') }}</p>
@@ -193,12 +226,12 @@ const planID = ref('')
 const planData = ref<PlanView | null>(null)
 const approvalState = ref<Record<string, any> | null>(null)
 const runReceipt = ref<unknown>(null)
+const mutationKeys = new Map<string, string>()
 const runBusy = ref(false)
 const runPage = ref<{ items: Array<Record<string, any>>; nextCursor: { createdAt?: string; id?: string } } | null>(null)
 const selectedRun = ref<Record<string, any> | null>(null)
 const selectedSteps = ref<Array<Record<string, any>>>([])
 const attemptDetail = ref<unknown>(null)
-const runOutcomeUnknown = ref(false)
 const canManagePolicies = computed(() => can(Perm.UsersManage) || can(Perm.ClusterManage))
 const canOperate = computed(() => can(Perm.Operate))
 const selectedOwner = computed(() => owners.value.find(x => ownerKey(x) === selectedOwnerKey.value) ?? null)
@@ -207,8 +240,11 @@ function ownerLabel(owner: OwnerOption) { return owner.kind === 'team' ? `${owne
 function ownerPayload(owner: OwnerOption) { return { Kind: owner.kind, OrganizationID: owner.orgId, TeamID: owner.teamId ?? '' } }
 function idempotencyKey(kind: string, id: string) {
   const storageKey = 'kubron.autonomous.' + kind + '.' + id
-  let value = sessionStorage.getItem(storageKey)
-  if (!value) { value = crypto.randomUUID(); sessionStorage.setItem(storageKey, value) }
+  let value = mutationKeys.get(storageKey) ?? ''
+  try { value = sessionStorage.getItem(storageKey) ?? value } catch { /* session storage may be disabled */ }
+  if (!value) value = crypto.randomUUID()
+  mutationKeys.set(storageKey, value)
+  try { sessionStorage.setItem(storageKey, value) } catch { /* keep the same key for this view lifetime */ }
   return value
 }
 async function loadOwners() {
@@ -226,14 +262,14 @@ async function loadConfiguration() {
 }
 async function refresh() {
   loading.value = true; error.value = ''
-  try { await loadOwners(); await loadConfiguration() } catch (e) { error.value = errorText(e) }
+  try { await loadOwners(); await loadConfiguration(); await loadRuns() } catch (e) { error.value = errorText(e) }
   finally { loading.value = false }
 }
 async function loadRuns(cursor: { createdAt?: string; id?: string } = {}) {
   if (!selectedOwner.value) { runPage.value = null; return }
   runBusy.value = true
   try {
-    const page = await callApp('ListAutonomousRuns', ownerPayload(selectedOwner.value), { PlanID: '', States: [] }, cursor, 50) as { items: Array<Record<string, any>>; nextCursor: { createdAt?: string; id?: string } }
+    const page = await callApp('ListAutonomousRuns', ownerPayload(selectedOwner.value), { planId: '', states: [] }, cursor, 50) as { items: Array<Record<string, any>>; nextCursor: { createdAt?: string; id?: string } }
     runPage.value = cursor.id && runPage.value ? { items: [...runPage.value.items, ...page.items], nextCursor: page.nextCursor } : page
   } catch (e) { error.value = errorText(e) }
   finally { runBusy.value = false }
