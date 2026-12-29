@@ -284,6 +284,8 @@
       "failed": "Failed",
       "unknown": "Unknown outcome"
     },
+    "applyFilters": "Apply filters",
+    "more": "Load more",
     "truncated": "Showing the newest 100 records. Narrow the owner scope or search to inspect a smaller slice; older records are not included in this response."
   },
   "targets": {
