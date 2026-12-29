@@ -561,6 +561,8 @@ const targetGroupListGeneration = ref(0)
 const criticalAuditRequestGeneration = ref(0)
 const authorizationDiagnosticsRequestGeneration = ref(0)
 const ownerListRequestGeneration = ref(0)
+const triggerSourceRequestGeneration = ref(0)
+const triggerReceiptRequestGeneration = ref(0)
 function ownerScopeIsCurrent(generation = ownerScopeGeneration.value, key = selectedOwnerKey.value) {
   return () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value
 }
@@ -651,6 +653,8 @@ async function loadOwners() {
 async function ownerChanged() {
   ownerScopeGeneration.value += 1
   ownerListRequestGeneration.value += 1
+  triggerSourceRequestGeneration.value += 1
+  triggerReceiptRequestGeneration.value += 1
   authorizationDiagnosticsRequestGeneration.value += 1
   runDetailGeneration.value += 1
   targetRequestGeneration.value += 1
@@ -822,9 +826,10 @@ function beginSourceEdit(source: Record<string, any>) {
 async function loadTriggerReceipts(source: Record<string, any>) {
   const generation = ownerScopeGeneration.value
   const key = selectedOwnerKey.value
+  const request = ++triggerReceiptRequestGeneration.value
   const sourceID = String(source.id ?? '')
   const isCurrent = () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value &&
-    String(selectedTriggerSource.value?.id ?? '') === sourceID
+    request === triggerReceiptRequestGeneration.value && String(selectedTriggerSource.value?.id ?? '') === sourceID
   selectedTriggerSource.value = source
   receiptsBusy.value = true; triggerReceipts.value = []
   try {
@@ -842,9 +847,10 @@ async function openReceiptPlan(receipt: Record<string, any>) {
 async function loadTriggerSources() {
   const generation = ownerScopeGeneration.value
   const key = selectedOwnerKey.value
+  const request = ++triggerSourceRequestGeneration.value
   const organizationID = organizationOwner.value?.orgId ?? ''
   const isCurrent = () => generation === ownerScopeGeneration.value &&
-    key === selectedOwnerKey.value && organizationID === (organizationOwner.value?.orgId ?? '')
+    key === selectedOwnerKey.value && request === triggerSourceRequestGeneration.value && organizationID === (organizationOwner.value?.orgId ?? '')
   if (!organizationID) {
     triggerSources.value = []
     selectedTriggerSource.value = null
