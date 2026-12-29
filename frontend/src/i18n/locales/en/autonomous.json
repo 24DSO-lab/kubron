@@ -46,7 +46,15 @@
     "unknownInputs": "Unknown inputs",
     "decisionDetails": "Full server decision",
     "noDecision": "No server-resolved decision is available yet. Create a Plan Draft or load a committed Plan to inspect its policy snapshot.",
-    "decisionBoundary": "This is the immutable Plan policy decision, not a grant or a dispatch authorization. Identity, credentials, approvals, budgets, Kubernetes RBAC and final SecurityGate checks remain independent."
+    "decisionBoundary": "This is the immutable Plan policy decision, not a grant or a dispatch authorization. Identity, credentials, approvals, budgets, Kubernetes RBAC and final SecurityGate checks remain independent.",
+    "readinessTitle": "Configuration readiness (not execution authorization)",
+    "activePolicies": "Active policies",
+    "activeProfiles": "Active profiles",
+    "activeBindings": "Active bindings",
+    "unresolvedBindings": "Active bindings without an active Profile",
+    "profile": "Profile",
+    "noBindings": "No Profile bindings are configured for this owner scope.",
+    "authorizationUnknown": "Execution authorization is not evaluated here. The current Web read API does not expose Action Grant or LocalPermissionGrant expiry, credential validity, Kubernetes RBAC or dispatch availability. Treat these prerequisites as unknown; the server revalidates them before execution."
   },
   "policies": {
     "title": "Policies",

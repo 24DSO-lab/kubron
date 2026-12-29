@@ -38,6 +38,24 @@
         <div class="autonomous-stat"><strong>{{ configuration.profiles.length }}</strong><span>{{ t('autonomous.overview.profiles') }}</span></div>
         <div class="autonomous-stat"><strong>{{ configuration.bindings.length }}</strong><span>{{ t('autonomous.overview.bindings') }}</span></div>
       </div>
+      <section v-if="configuration" class="autonomous-subsections">
+        <h4>{{ t('autonomous.overview.readinessTitle') }}</h4>
+        <div class="autonomous-summary">
+          <div class="autonomous-stat"><strong>{{ readiness.activePolicies }}</strong><span>{{ t('autonomous.overview.activePolicies') }}</span></div>
+          <div class="autonomous-stat"><strong>{{ readiness.activeProfiles }}</strong><span>{{ t('autonomous.overview.activeProfiles') }}</span></div>
+          <div class="autonomous-stat"><strong>{{ readiness.activeBindings }}</strong><span>{{ t('autonomous.overview.activeBindings') }}</span></div>
+          <div class="autonomous-stat"><strong>{{ readiness.unresolvedBindings }}</strong><span>{{ t('autonomous.overview.unresolvedBindings') }}</span></div>
+        </div>
+        <ul v-if="readiness.bindings.length" class="autonomous-list">
+          <li v-for="binding in readiness.bindings" :key="binding.id">
+            <strong>{{ binding.id }}</strong>
+            <span>{{ t('autonomous.overview.profile') }}: {{ binding.profileID }}</span>
+            <span>{{ binding.lifecycle }} · {{ binding.profileState }}</span>
+          </li>
+        </ul>
+        <p v-else class="hint">{{ t('autonomous.overview.noBindings') }}</p>
+        <p class="notice notice-pending">{{ t('autonomous.overview.authorizationUnknown') }}</p>
+      </section>
       <h4>{{ t('autonomous.overview.policyCeilings') }}</h4>
       <ul v-if="configuration?.policies.length" class="autonomous-list">
         <li v-for="policy in configuration.policies" :key="policy.ID">
@@ -443,6 +461,7 @@ import { useI18n } from 'vue-i18n'
 import { callApp, type AppMethodArgs } from '../../platform/api'
 import { errorText } from '../../composables/errorText'
 import { can } from '../../composables/useAuth'
+import { summarizeAutonomyConfiguration } from './autonomousReadiness'
 import { Perm } from '../../types/auth'
 
 interface OwnerOption { kind: string; orgId: string; teamId?: string }
@@ -476,6 +495,7 @@ const notice = ref('')
 const owners = ref<OwnerOption[]>([])
 const selectedOwnerKey = ref('')
 const configuration = ref<Configuration | null>(null)
+const readiness = computed(() => summarizeAutonomyConfiguration(configuration.value))
 const editing = ref<{ id?: string; revision?: number; constraints?: Record<string, any> } | null>(null)
 const form = reactive({ scopeKind: 'organization', clusterId: '', modeCeiling: 'observe', maxRisk: 0, requireVerification: true, requireRecovery: true, requireAudit: true, advancedJSON: '{}' })
 const profileEditing = ref<{ id?: string; revision?: number; constraints?: Record<string, any> } | null>(null)

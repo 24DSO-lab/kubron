@@ -46,7 +46,15 @@
     "unknownInputs": "未知输入",
     "decisionDetails": "完整服务器决策",
     "noDecision": "尚无服务器解析的决策。创建 Plan Draft 或加载已提交的 Plan 以查看策略快照。",
-    "decisionBoundary": "这是 Plan 的不可变策略决策，不是 grant 或 dispatch 授权。Identity、凭据、审批、预算、Kubernetes RBAC 和最终 SecurityGate 检查仍然独立。"
+    "decisionBoundary": "这是 Plan 的不可变策略决策，不是 grant 或 dispatch 授权。Identity、凭据、审批、预算、Kubernetes RBAC 和最终 SecurityGate 检查仍然独立。",
+    "readinessTitle": "配置就绪状态（不代表执行授权）",
+    "activePolicies": "有效策略",
+    "activeProfiles": "有效配置档案",
+    "activeBindings": "有效绑定",
+    "unresolvedBindings": "没有有效配置档案的有效绑定",
+    "profile": "配置档案",
+    "noBindings": "此所有者范围尚未配置配置档案绑定。",
+    "authorizationUnknown": "此处不会评估执行授权。当前 Web 读取 API 不提供 Action Grant 或 LocalPermissionGrant 到期时间、凭据有效性、Kubernetes RBAC 或 dispatch 可用性。请将这些前提视为未知；服务器会在执行前重新验证。"
   },
   "policies": {
     "title": "策略",

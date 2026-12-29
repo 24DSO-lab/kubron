@@ -46,7 +46,15 @@
     "unknownInputs": "Неизвестные входные данные",
     "decisionDetails": "Полное решение сервера",
     "noDecision": "Решение сервера пока недоступно. Создайте Plan Draft или загрузите зафиксированный Plan, чтобы увидеть снимок политики.",
-    "decisionBoundary": "Это неизменяемое решение политики для Plan, а не grant и не разрешение на dispatch. Identity, credentials, approvals, budgets, Kubernetes RBAC и финальные проверки SecurityGate остаются независимыми."
+    "decisionBoundary": "Это неизменяемое решение политики для Plan, а не grant и не разрешение на dispatch. Identity, credentials, approvals, budgets, Kubernetes RBAC и финальные проверки SecurityGate остаются независимыми.",
+    "readinessTitle": "Готовность конфигурации (не разрешение на исполнение)",
+    "activePolicies": "Активные политики",
+    "activeProfiles": "Активные профили",
+    "activeBindings": "Активные привязки",
+    "unresolvedBindings": "Активные привязки без активного профиля",
+    "profile": "Профиль",
+    "noBindings": "Для этой области владельца привязки профилей не настроены.",
+    "authorizationUnknown": "Здесь не вычисляется право на исполнение. Текущий Web read API не предоставляет сроки действия Action Grant и LocalPermissionGrant, валидность credentials, Kubernetes RBAC или доступность dispatch. Считайте эти условия неизвестными: сервер повторно проверяет их перед исполнением."
   },
   "policies": {
     "title": "Политики",
