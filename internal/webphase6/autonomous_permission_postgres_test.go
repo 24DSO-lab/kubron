@@ -525,6 +525,12 @@ func TestPostgresAutonomousReceiptWorkerRecoversAfterProcessorProcessRestart(t *
 		t.Fatalf("reopen PostgreSQL store: %v", err)
 	}
 	defer restartedPG.Close()
+	if err := restartedPG.Init(ctx); err != nil {
+		t.Fatalf("initialize reopened PostgreSQL store scope: %v", err)
+	}
+	if _, err := app.NewWebRunRuntime(restartedPG, fx.catalog, app.RunRuntimeTuning{}); err != nil {
+		t.Fatalf("bind Action Catalog to reopened PostgreSQL store: %v", err)
+	}
 	verifier, err := NewPostgresAutonomousProcessingVerifier(restartedPG,
 		map[string]string{fx.owner.OrganizationID: fx.processorPrincipal.Ref.ID})
 	if err != nil {
