@@ -89,3 +89,49 @@ func (w webLocalPermissionAdmin) authorize(ctx context.Context, actor identity.A
 	}
 	return authorization.ErrForbidden
 }
+
+
+// ListTechnicalIdentityLocalPermissionGrantsForOwnerScope lists only LocalPermissionGrant metadata
+// attached to clusters currently owned by the selected Team or Organization.
+func (a *App) ListTechnicalIdentityLocalPermissionGrantsForOwnerScope(ownerTeamID string) ([]LocalPermissionGrantView, error) {
+	if err := a.authzAny(auth.PermClusterManage, auth.PermUsersManage); err != nil {
+		return nil, err
+	}
+	if a == nil || !a.sessionView || (ownerTeamID != "" && !identity.ValidID(ownerTeamID)) {
+		return nil, authorization.ErrForbidden
+	}
+	ctx, cancel := a.planOpCtx(20 * time.Second)
+	defer cancel()
+	svc, actor, orgID, err := a.authorizationAdmin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	items, err := svc.ListLocalPermissionGrantsForOwnerScope(ctx, authorization.ListLocalPermissionGrantOwnerScopeRequest{
+		Actor: actor, OrgID: orgID, OwnerTeamID: ownerTeamID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	identities, _, err := a.technicalIdentityAdmin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	currentPrincipals := make(map[string]identity.Identity)
+	out := make([]LocalPermissionGrantView, 0, len(items))
+	for _, item := range items {
+		key := item.Principal.ID
+		principal, ok := currentPrincipals[key]
+		if !ok {
+			principal, err = identities.Get(ctx, item.Principal)
+			if err != nil {
+				return nil, err
+			}
+			currentPrincipals[key] = principal
+		}
+		view := localPermissionGrantView(item, ownerTeamID)
+		view.PrincipalState = string(principal.State)
+		view.CurrentPrincipalRevision = principal.Revision
+		out = append(out, view)
+	}
+	return out, nil
+}
