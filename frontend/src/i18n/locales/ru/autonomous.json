@@ -107,7 +107,34 @@
     "confirmApprove": "Одобрить этот неизменяемый Plan как reviewer? Сервер проверит разделение полномочий.",
     "confirmReject": "Отклонить этот неизменяемый Plan? Решение будет добавлено в аудит и историю.",
     "confirmRun": "Создать Run по этому committed Plan? Run Engine выполнит все проверки исполнения.",
-    "commitIDUnavailable": "Ответ commit не содержит Plan ID. Проверьте историю Plans перед повторной попыткой."
+    "commitIDUnavailable": "Ответ commit не содержит Plan ID. Проверьте историю Plans перед повторной попыткой.",
+    "editorTitle": "Создание Plan по доверенному каталогу",
+    "editorHelp": "Выберите неизменяемую Operation. Все Actions, входящие в неё, добавляются в порядке каталога. Сервер повторно проверяет и нормализует входные данные, самостоятельно разрешает Target, Identity, Policy и права.",
+    "catalogVersion": "Версия каталога",
+    "targetSnapshot": "ID снимка Target",
+    "sourcePrincipal": "ID технического ServicePrincipal",
+    "operation": "Operation",
+    "noOperations": "В доверенном каталоге нет доступных Plan Operations.",
+    "executionClass": {
+      "read-only": "Только чтение",
+      "planning-only": "Только планирование",
+      "mutating": "Изменяющий"
+    },
+    "risk": "Риск",
+    "inputSchema": "Схема входных данных",
+    "schemaHelp": "Схема получена из серверного каталога и является авторитетной. Сервер повторно проверит JSON перед сохранением Draft.",
+    "actionInput": "Входные данные {id} (JSON)",
+    "inputInvalid": "Укажите корректный JSON-объект для Action {id}.",
+    "requiredFields": "Необходимо указать Target Snapshot и исходный ServicePrincipal.",
+    "createDraft": "Создать Draft",
+    "updateDraft": "Обновить Draft",
+    "commitDraft": "Зафиксировать Draft",
+    "draftPreview": "Предварительный просмотр Draft",
+    "draftPending": "Draft можно изменять; он ещё не зафиксирован. Перед Commit проверьте факты, разрешённые сервером.",
+    "draftCreated": "Draft создан. Проверьте предварительный просмотр серверных фактов перед Commit.",
+    "draftUpdated": "Draft обновлён с проверкой ревизии. Перед Commit проверьте актуальный предварительный просмотр.",
+    "confirmCommitDraft": "Зафиксировать этот Plan Draft? Сервер повторно проверит доверенные факты, ревизии, права и согласования.",
+    "lookupCommitted": "Просмотр зафиксированного Plan"
   },
   "triggers": {
     "explanation": "Настройка Trigger sources организации. Source principal, Action Grant и credential binding разделены и настраиваются отдельно в Technical identities.",
@@ -217,7 +244,8 @@
     "selectorInvalid": "Укажите корректный JSON selector с хотя бы одним member или query.",
     "groupSaved": "Группа целей сохранена с проверкой ревизии.",
     "confirmDeactivateGroup": "Деактивировать эту группу целей? Изменение аудируется и не может быть отменено.",
-    "groupDeactivated": "Группа целей деактивирована."
+    "groupDeactivated": "Группа целей деактивирована.",
+    "planEditorMoved": "Создание Plan доступно в разделе Plans & runs."
   },
   "modes": {
     "observe": "Наблюдение",

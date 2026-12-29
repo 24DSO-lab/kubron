@@ -107,7 +107,34 @@
     "confirmApprove": "Approve this immutable Plan as a reviewer? The server will enforce reviewer separation.",
     "confirmReject": "Reject this immutable Plan? The decision is append-only and audited.",
     "confirmRun": "Create a Run from this committed Plan? The Run Engine will perform all execution checks.",
-    "commitIDUnavailable": "The Plan commit result did not include a Plan ID. Check the Plan history before retrying."
+    "commitIDUnavailable": "The Plan commit result did not include a Plan ID. Check the Plan history before retrying.",
+    "editorTitle": "Build a Plan from the trusted catalog",
+    "editorHelp": "Choose an immutable Operation. Every Action required by that Operation is included in catalog order. The server validates and normalizes all inputs and independently resolves target, identity, policy and permissions.",
+    "catalogVersion": "Catalog version",
+    "targetSnapshot": "Target Snapshot ID",
+    "sourcePrincipal": "Technical ServicePrincipal ID",
+    "operation": "Operation",
+    "noOperations": "No Plan Operations are available in the trusted catalog.",
+    "executionClass": {
+      "read-only": "Read-only",
+      "planning-only": "Planning only",
+      "mutating": "Mutating"
+    },
+    "risk": "Risk",
+    "inputSchema": "Input schema",
+    "schemaHelp": "The schema below is authoritative metadata from the server catalog. Input JSON is checked again by the server before a Draft is stored.",
+    "actionInput": "{id} input (JSON)",
+    "inputInvalid": "Enter a valid JSON object for Action {id}.",
+    "requiredFields": "Target Snapshot and source ServicePrincipal are required.",
+    "createDraft": "Create Draft",
+    "updateDraft": "Update Draft",
+    "commitDraft": "Commit Draft",
+    "draftPreview": "Draft preview",
+    "draftPending": "This Draft is mutable and has not been committed. Review the resolved facts before committing.",
+    "draftCreated": "Draft created. Review its server-resolved preview before committing.",
+    "draftUpdated": "Draft updated with a revision check. Review the latest preview before committing.",
+    "confirmCommitDraft": "Commit this Plan Draft? The server will revalidate all trusted facts, revisions, permissions and approvals.",
+    "lookupCommitted": "Review a committed Plan"
   },
   "triggers": {
     "explanation": "Configure organization-owned Trigger sources. Source principal, Action Grant and credential binding remain separate and must be prepared on Technical identities.",
@@ -217,7 +244,8 @@
     "selectorInvalid": "Enter a valid selector JSON object with at least one member or query.",
     "groupSaved": "Target group saved with revision checks.",
     "confirmDeactivateGroup": "Deactivate this target group? The change is audited and cannot be undone.",
-    "groupDeactivated": "Target group deactivated."
+    "groupDeactivated": "Target group deactivated.",
+    "planEditorMoved": "Plan authoring is available in the Plans & runs section."
   },
   "modes": {
     "observe": "Observe",

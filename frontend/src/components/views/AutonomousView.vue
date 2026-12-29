@@ -70,16 +70,7 @@
         <p>{{ t('autonomous.targets.targetCount', { count: targetSnapshot.Targets.length }) }}</p>
         <label><span>{{ t('autonomous.targets.loadSnapshot') }}</span><input v-model.trim="snapshotLookupID" class="form-input" /></label>
         <button class="btn btn-secondary" type="button" :disabled="targetBusy || !snapshotLookupID" @click="loadTargetSnapshot">{{ t('autonomous.targets.load') }}</button>
-        <h4>{{ t('autonomous.targets.createPlan') }}</h4>
-        <p class="hint">{{ t('autonomous.targets.planHelp') }}</p>
-        <label><span>{{ t('autonomous.targets.sourcePrincipal') }}</span><input v-model.trim="planPrincipalID" class="form-input" required /></label>
-        <label><span>{{ t('autonomous.targets.expectedReplicas') }}</span><input v-model.number="expectedReplicas" class="form-input" type="number" min="1" max="10" /></label>
-        <label><span>{{ t('autonomous.targets.desiredReplicas') }}</span><input v-model.number="desiredReplicas" class="form-input" type="number" min="1" max="10" /></label>
-        <div class="actions">
-          <button class="btn" type="button" :disabled="targetBusy || !planPrincipalID" @click="createOrCommitPlan">{{ pendingDraft ? t('autonomous.targets.retryCommit') : t('autonomous.targets.createAndCommitPlan') }}</button>
-          <button v-if="pendingDraft" class="btn btn-secondary" type="button" :disabled="targetBusy" @click="pendingDraft = null">{{ t('autonomous.cancel') }}</button>
-        </div>
-        <p v-if="pendingDraft" class="notice notice-pending">{{ t('autonomous.targets.pendingDraft', { id: pendingDraft.ID }) }}</p>
+        <p class="hint">{{ t('autonomous.targets.planEditorMoved') }}</p>
       </section>
       <form v-if="selectedOwner" class="autonomous-form" @submit.prevent="saveTargetGroup">
         <h4>{{ targetGroupEditing ? t('autonomous.targets.editGroupTitle') : t('autonomous.targets.createGroup') }}</h4>
@@ -208,8 +199,50 @@
     </section>
 
     <section v-else-if="tab === 'plans'" class="panel">
-      <h3>{{ t('autonomous.plans.title') }}</h3>
-      <p class="hint">{{ t('autonomous.plans.lookupHelp') }}</p>
+      <div class="autonomous-section-head">
+        <div><h3>{{ t('autonomous.plans.title') }}</h3><p class="hint">{{ t('autonomous.plans.lookupHelp') }}</p></div>
+        <button class="btn btn-secondary" type="button" :disabled="planCatalogBusy" @click="loadPlanCatalog">{{ t('autonomous.refresh') }}</button>
+      </div>
+      <section class="autonomous-plan-editor">
+        <h4>{{ t('autonomous.plans.editorTitle') }}</h4>
+        <p class="hint">{{ t('autonomous.plans.editorHelp') }}</p>
+        <p v-if="planCatalog" class="hint mono">{{ t('autonomous.plans.catalogVersion') }}: {{ planCatalog.version }}</p>
+        <p v-if="planCatalogBusy" class="hint">{{ t('autonomous.loading') }}</p>
+        <p v-else-if="planCatalog && !planCatalog.operations.length" class="hint">{{ t('autonomous.plans.noOperations') }}</p>
+        <div v-if="planCatalog?.operations.length" class="autonomous-form">
+          <label><span>{{ t('autonomous.plans.targetSnapshot') }}</span><input v-model.trim="planSnapshotID" class="form-input" required /></label>
+          <label><span>{{ t('autonomous.plans.sourcePrincipal') }}</span><input v-model.trim="planPrincipalID" class="form-input" required /></label>
+          <label><span>{{ t('autonomous.plans.operation') }}</span>
+            <select v-model="selectedOperationKey" class="form-input" @change="resetActionInputs">
+              <option v-for="operation in planCatalog.operations" :key="operationKey(operation)" :value="operationKey(operation)">{{ operation.id }}@{{ operation.version }}</option>
+            </select>
+          </label>
+          <div v-for="action in editorActions" :key="actionKey(action)" class="autonomous-action-editor">
+            <div class="autonomous-section-head">
+              <strong>{{ action.id }}@{{ action.version }}</strong>
+              <span>{{ t('autonomous.plans.executionClass.' + action.executionClass) }} · {{ t('autonomous.plans.risk') }} {{ action.risk.level }} ({{ action.risk.score }})</span>
+            </div>
+            <p class="hint">{{ t('autonomous.plans.schemaHelp') }}</p>
+            <details><summary>{{ t('autonomous.plans.inputSchema') }}</summary><pre class="autonomous-json">{{ JSON.stringify(action.inputSchema, null, 2) }}</pre></details>
+            <label><span>{{ t('autonomous.plans.actionInput', { id: action.id }) }}</span>
+              <textarea v-model="actionInputJSON[actionKey(action)]" class="form-input autonomous-selector-editor" rows="8" spellcheck="false" required />
+            </label>
+          </div>
+          <div class="actions">
+            <button v-if="!pendingDraft" class="btn" type="button" :disabled="planBusy || !canOperate || !planSnapshotID || !planPrincipalID" @click="savePlanDraft">{{ t('autonomous.plans.createDraft') }}</button>
+            <button v-else class="btn" type="button" :disabled="planBusy || !canOperate" @click="savePlanDraft">{{ t('autonomous.plans.updateDraft') }}</button>
+            <button v-if="pendingDraft" class="btn btn-primary" type="button" :disabled="planBusy || !canOperate" @click="commitPlanDraft">{{ t('autonomous.plans.commitDraft') }}</button>
+          </div>
+          <p v-if="!canOperate" class="hint">{{ t('autonomous.plans.approvalPermission') }}</p>
+        </div>
+        <section v-if="pendingDraft" class="autonomous-subsections">
+          <h4>{{ t('autonomous.plans.draftPreview') }}</h4>
+          <p class="mono">{{ pendingDraft.ID }} · {{ t('autonomous.revision') }} {{ pendingDraft.Revision }}</p>
+          <p class="notice notice-pending">{{ t('autonomous.plans.draftPending') }}</p>
+          <pre class="autonomous-json">{{ JSON.stringify(pendingDraft.Payload, null, 2) }}</pre>
+        </section>
+      </section>
+      <h4>{{ t('autonomous.plans.lookupCommitted') }}</h4>
       <form class="autonomous-inline-form" @submit.prevent="loadPlan">
         <input v-model.trim="planID" class="form-input" :placeholder="t('autonomous.plans.planId')" required />
         <button class="btn" type="submit" :disabled="planBusy">{{ t('autonomous.plans.load') }}</button>
@@ -331,7 +364,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { encodeTechnicalPrincipalSelector } from './autonomousPrincipalSelector'
+import { buildPlanDraftPayload, schemaInputTemplate } from './planEditor'
 import { useI18n } from 'vue-i18n'
 import { callApp, type AppMethodArgs } from '../../platform/api'
 import { errorText } from '../../composables/errorText'
@@ -342,6 +375,12 @@ interface OwnerOption { kind: string; orgId: string; teamId?: string }
 interface PolicyRow { ID: string; Owner: Record<string, unknown>; Scope: Record<string, unknown>; Constraints: Record<string, unknown>; Revision: number; Lifecycle: string }
 interface Configuration { policies: PolicyRow[]; profiles: Array<Record<string, any>>; bindings: Array<Record<string, any>> }
 interface PlanView { id: string; digest: string; owner: { kind: string; organization_id: string }; committed_at: string; payload: Record<string, unknown> }
+interface CatalogRef { id: string; version: number }
+interface CatalogSchema { version: number; type: string; properties?: Record<string, CatalogSchema>; required?: string[]; items?: CatalogSchema; enum?: string[]; default?: unknown; hasDefault?: boolean; minimum?: number }
+interface CatalogAction { id: string; version: number; executionClass: string; risk: { level: string; score: number }; inputSchema: CatalogSchema }
+interface CatalogOperation { id: string; version: number; actions: CatalogRef[] }
+interface PlanCatalogView { version: string; operations: CatalogOperation[]; actions: CatalogAction[] }
+interface PlanDraftView { ID: string; Revision: number; Payload: Record<string, unknown> }
 const { t } = useI18n()
 const emit = defineEmits<{ (e: 'navigate', view: string): void }>()
 const tabs = [
@@ -373,6 +412,13 @@ const planID = ref('')
 const planData = ref<PlanView | null>(null)
 const approvalState = ref<Record<string, any> | null>(null)
 const runReceipt = ref<unknown>(null)
+const planCatalog = ref<PlanCatalogView | null>(null)
+const planCatalogBusy = ref(false)
+const selectedOperationKey = ref('')
+const actionInputJSON = reactive<Record<string, string>>({})
+const planSnapshotID = ref('')
+const planPrincipalID = ref('')
+const pendingDraft = ref<PlanDraftView | null>(null)
 const mutationKeys = new Map<string, string>()
 const triggerSources = ref<Array<Record<string, any>>>([])
 const triggerReceipts = ref<Array<Record<string, any>>>([])
@@ -394,10 +440,6 @@ const targetSnapshot = ref<Record<string, any> | null>(null)
 const snapshotLookupID = ref('')
 const targetGroupEditing = ref<{ id: string; revision: number; sharing: Record<string, unknown> } | null>(null)
 const targetGroupForm = reactive({ name: '', selectorJSON: '{\n  "Members": [],\n  "Queries": []\n}' })
-const planPrincipalID = ref('')
-const expectedReplicas = ref(1)
-const desiredReplicas = ref(2)
-const pendingDraft = ref<{ ID: string; Revision: number } | null>(null)
 function targetOwnerPayload(owner: OwnerOption) { return { Kind: owner.kind, OrgID: owner.orgId, TeamID: owner.teamId ?? '' } }
 
 
@@ -440,6 +482,7 @@ function selectTab(next: (typeof tabs)[number]['id']) {
   tab.value = next
   if (next === 'triggers') void loadTriggerSources()
   if (next === 'runs') void loadRuns()
+  if (next === 'plans') void loadPlanCatalog()
 }
 function beginSourceCreate() {
   Object.assign(sourceForm, { id: '', sourceType: '', principalID: '', keyId: '', publicKeyBase64: '', allowedEvents: '[]', mappings: '{}', targetBindings: '{}', maxEventAgeSeconds: 3600, rateLimitPerMinute: 60, state: 'disabled', expectedRevision: 0 })
@@ -598,40 +641,78 @@ async function previewTargetGroup(group: Record<string, any>) {
 }
 async function createTargetSnapshot(group: Record<string, any>) {
   targetBusy.value = true; error.value = ''; targetSnapshot.value = null
-  try { targetSnapshot.value = await callApp('CreateAutonomousTargetSnapshot', group.ID, group.Revision) as Record<string, any>; snapshotLookupID.value = String(targetSnapshot.value.ID ?? '') }
-  catch (e) { error.value = errorText(e) }
+  try {
+    targetSnapshot.value = await callApp('CreateAutonomousTargetSnapshot', group.ID, group.Revision) as Record<string, any>
+    snapshotLookupID.value = String(targetSnapshot.value.ID ?? '')
+    planSnapshotID.value = snapshotLookupID.value
+  } catch (e) { error.value = errorText(e) }
   finally { targetBusy.value = false }
 }
 async function loadTargetSnapshot() {
   targetBusy.value = true; error.value = ''
-  try { targetSnapshot.value = await callApp('GetAutonomousTargetSnapshot', snapshotLookupID.value) as Record<string, any> }
-  catch (e) { targetSnapshot.value = null; error.value = errorText(e) }
+  try {
+    targetSnapshot.value = await callApp('GetAutonomousTargetSnapshot', snapshotLookupID.value) as Record<string, any>
+    planSnapshotID.value = String(targetSnapshot.value.ID ?? snapshotLookupID.value)
+  } catch (e) { targetSnapshot.value = null; error.value = errorText(e) }
   finally { targetBusy.value = false }
 }
-async function createOrCommitPlan() {
-  if (!targetSnapshot.value || !planPrincipalID.value) return
-  targetBusy.value = true; error.value = ''; notice.value = ''
+function operationKey(operation: CatalogOperation) { return operation.id + '@' + operation.version }
+function actionKey(action: CatalogAction) { return action.id + '@' + action.version }
+const selectedOperation = computed(() => planCatalog.value?.operations.find(x => operationKey(x) === selectedOperationKey.value) ?? null)
+const editorActions = computed(() => {
+  const operation = selectedOperation.value
+  if (!operation || !planCatalog.value) return []
+  return operation.actions.map(ref => planCatalog.value!.actions.find(action => action.id === ref.id && action.version === ref.version)).filter((action): action is CatalogAction => !!action)
+})
+function resetActionInputs() {
+  for (const key of Object.keys(actionInputJSON)) delete actionInputJSON[key]
+  for (const action of editorActions.value) actionInputJSON[actionKey(action)] = JSON.stringify(schemaInputTemplate(action.inputSchema), null, 2)
+}
+async function loadPlanCatalog() {
+  if (planCatalogBusy.value || planCatalog.value) return
+  planCatalogBusy.value = true
   try {
-    if (!pendingDraft.value) {
-      const targetCount = (targetSnapshot.value.Targets ?? []).length
-      if (targetCount !== 1) throw new Error(t('autonomous.targets.requiresSingleTarget'))
-      const canonicalInputs = Array.from(new TextEncoder().encode(JSON.stringify({
-        expectedReplicas: expectedReplicas.value,
-        replicas: desiredReplicas.value,
-      })))
-      const draft = await callApp('CreatePlanDraft', {
-        target: { snapshot_ref: targetSnapshot.value.ID, snapshot_digest: '' },
-        operation: { operation: { id: 'kubernetes.deployment.scale', version: 1 }, actions: [{ action: { id: 'kubernetes.deployment.scale', version: 1 }, canonical_inputs: canonicalInputs }] },
-        identities: [{ principal_ref: encodeTechnicalPrincipalSelector(planPrincipalID.value), cluster_id: '' }],
-      } as unknown as AppMethodArgs<'CreatePlanDraft'>[0]) as Record<string, any>
-      pendingDraft.value = { ID: draft.ID ?? draft.id, Revision: draft.Revision ?? draft.revision }
+    planCatalog.value = await callApp('GetPlanCatalog') as unknown as PlanCatalogView
+    if (!selectedOperationKey.value && planCatalog.value.operations.length) {
+      selectedOperationKey.value = operationKey(planCatalog.value.operations[0])
+      resetActionInputs()
     }
-    const committed = await callApp('CommitPlanDraft', pendingDraft.value.ID, pendingDraft.value.Revision, idempotencyKey('plan.commit', pendingDraft.value.ID)) as Record<string, any>
+  } catch (e) { error.value = errorText(e) }
+  finally { planCatalogBusy.value = false }
+}
+function planDraftPayload() {
+  const operation = selectedOperation.value
+  if (!operation || editorActions.value.length !== operation.actions.length) throw new Error(t('autonomous.plans.noOperations'))
+  return buildPlanDraftPayload({
+    snapshotID: planSnapshotID.value, principalID: planPrincipalID.value, operation,
+    actions: editorActions.value.map(action => ({ action: { id: action.id, version: action.version }, inputJSON: actionInputJSON[actionKey(action)] ?? '{}' })),
+  })
+}
+async function savePlanDraft() {
+  if (!canOperate.value) return
+  planBusy.value = true; error.value = ''; notice.value = ''
+  try {
+    const payload = planDraftPayload()
+    const draft = (pendingDraft.value
+      ? await callApp('UpdatePlanDraft', pendingDraft.value.ID, pendingDraft.value.Revision, payload as unknown as AppMethodArgs<'UpdatePlanDraft'>[2])
+      : await callApp('CreatePlanDraft', payload as unknown as AppMethodArgs<'CreatePlanDraft'>[0])) as Record<string, any>
+    const revision = Number(draft.Revision ?? draft.revision)
+    pendingDraft.value = { ID: String(draft.ID ?? draft.id), Revision: revision, Payload: (draft.Payload ?? draft.payload ?? payload) as Record<string, unknown> }
+    notice.value = t(revision > 1 ? 'autonomous.plans.draftUpdated' : 'autonomous.plans.draftCreated')
+  } catch (e) { error.value = errorText(e) }
+  finally { planBusy.value = false }
+}
+async function commitPlanDraft() {
+  const draft = pendingDraft.value
+  if (!draft || !canOperate.value || !window.confirm(t('autonomous.plans.confirmCommitDraft'))) return
+  planBusy.value = true; error.value = ''; notice.value = ''
+  try {
+    const committed = await callApp('CommitPlanDraft', draft.ID, draft.Revision, idempotencyKey('plan.commit', draft.ID)) as Record<string, any>
     const committedID = String(committed.ID ?? committed.id ?? '')
     if (!committedID) throw new Error(t('autonomous.plans.commitIDUnavailable'))
-    pendingDraft.value = null; planID.value = committedID; tab.value = 'plans'; await loadPlan()
+    pendingDraft.value = null; planID.value = committedID; await loadPlan()
   } catch (e) { error.value = errorText(e); notice.value = t('autonomous.plans.resolveBeforeRetry') }
-  finally { targetBusy.value = false }
+  finally { planBusy.value = false }
 }
 function beginCreate() {
   form.scopeKind = 'organization'; form.clusterId = ''; form.modeCeiling = 'observe'; form.maxRisk = 0
@@ -807,6 +888,11 @@ onMounted(refresh)
 .autonomous-subsections { margin-top: 1.5rem; }
 .autonomous-inline-form input { flex: 1; min-width: 200px; }
 .autonomous-plan { margin-top: 1rem; }
+.autonomous-plan-editor { margin: 1rem 0 1.5rem; padding: 1rem; border: 1px solid var(--border-color); border-radius: .5rem; }
+.autonomous-action-editor { margin: 1rem 0; padding: .8rem; border: 1px solid var(--border-color); border-radius: .4rem; }
+.autonomous-action-editor > .autonomous-section-head { align-items: flex-start; }
+.autonomous-action-editor details { margin: .5rem 0; }
+.autonomous-action-editor summary { cursor: pointer; }
 .autonomous-plan dl { display: grid; grid-template-columns: minmax(120px, 180px) minmax(0, 1fr); gap: .35rem .75rem; overflow-wrap: anywhere; }
 .autonomous-plan dd { margin: 0; }
 .autonomous-advanced { margin: .75rem 0; }

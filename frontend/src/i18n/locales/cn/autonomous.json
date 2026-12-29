@@ -107,7 +107,34 @@
     "confirmApprove": "以 Reviewer 身份批准此不可变 Plan？服务器将强制执行审批职责分离。",
     "confirmReject": "拒绝此不可变 Plan？决定将以追加方式记录并审计。",
     "confirmRun": "根据此已提交 Plan 创建 Run？Run Engine 将执行全部安全检查。",
-    "commitIDUnavailable": "Plan commit 响应未返回 Plan ID。重试前请检查 Plan 历史记录。"
+    "commitIDUnavailable": "Plan commit 响应未返回 Plan ID。重试前请检查 Plan 历史记录。",
+    "editorTitle": "使用可信目录创建 Plan",
+    "editorHelp": "选择不可变的 Operation。该 Operation 所需的全部 Action 将按目录顺序包含。服务器会重新验证和规范化输入，并独立解析 Target、Identity、Policy 和权限。",
+    "catalogVersion": "目录版本",
+    "targetSnapshot": "Target Snapshot ID",
+    "sourcePrincipal": "技术 ServicePrincipal ID",
+    "operation": "Operation",
+    "noOperations": "可信目录中没有可用的 Plan Operation。",
+    "executionClass": {
+      "read-only": "只读",
+      "planning-only": "仅规划",
+      "mutating": "变更操作"
+    },
+    "risk": "风险",
+    "inputSchema": "输入 Schema",
+    "schemaHelp": "以下 Schema 是服务器目录提供的权威元数据。保存 Draft 前，服务器会再次验证 JSON 输入。",
+    "actionInput": "{id} 输入（JSON）",
+    "inputInvalid": "请为 Action {id} 输入有效的 JSON 对象。",
+    "requiredFields": "必须提供 Target Snapshot 和源 ServicePrincipal。",
+    "createDraft": "创建 Draft",
+    "updateDraft": "更新 Draft",
+    "commitDraft": "提交 Draft",
+    "draftPreview": "Draft 预览",
+    "draftPending": "此 Draft 仍可修改且尚未提交。提交前请检查服务器解析的事实。",
+    "draftCreated": "Draft 已创建。提交前请检查服务器解析事实的预览。",
+    "draftUpdated": "Draft 已通过版本检查更新。提交前请检查最新预览。",
+    "confirmCommitDraft": "提交此 Plan Draft？服务器将重新验证所有可信事实、版本、权限和审批。",
+    "lookupCommitted": "查看已提交的 Plan"
   },
   "triggers": {
     "explanation": "配置组织级 Trigger source。Source principal、Action Grant 和 credential binding 相互独立，需在 Technical identities 中分别配置。",
@@ -217,7 +244,8 @@
     "selectorInvalid": "请输入至少包含一个 member 或 query 的有效 selector JSON 对象。",
     "groupSaved": "目标组已保存，并通过修订版本检查。",
     "confirmDeactivateGroup": "停用此目标组？此更改会被审计且无法撤销。",
-    "groupDeactivated": "目标组已停用。"
+    "groupDeactivated": "目标组已停用。",
+    "planEditorMoved": "请在 Plans & runs 部分创建 Plan。"
   },
   "modes": {
     "observe": "观察",

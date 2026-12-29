@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- **Web Autonomous Plan Editor:** author Plans from the server-owned Action Catalog, configure every Action input against its trusted schema, inspect mutable Draft previews and commit explicitly with revision fencing and stable idempotency keys.
+
 - Add audited, revision-checked Desktop editing for Organization-owned Autonomy policies, profiles and bindings.
 
 ### Added
