@@ -39,17 +39,17 @@ type AuthorizationGrantView struct {
 
 
 type LocalPermissionGrantView struct {
-	ID               string                                  `json:"id"`
-	Revision         uint64                                  `json:"revision"`
-	PrincipalID      string                                  `json:"principalId"`
-	PrincipalRevision uint64                                 `json:"principalRevision"`
-	Permission       string                                  `json:"permission"`
-	ClusterID        string                                  `json:"clusterId"`
-	OwnerKind        string                                  `json:"ownerKind"`
-	OwnerTeamID      string                                  `json:"ownerTeamId,omitempty"`
-	State            authorization.LocalPermissionGrantState `json:"state"`
-	ExpiresAt        string                                  `json:"expiresAt"`
-	CreatedBy        identity.ActorRef                       `json:"createdBy"`
+	ID                 string                                  `json:"id"`
+	Revision           uint64                                  `json:"revision"`
+	PrincipalID        string                                  `json:"principalId"`
+	PrincipalRevision  uint64                                  `json:"principalRevision"`
+	Permission         string                                  `json:"permission"`
+	ClusterID          string                                  `json:"clusterId"`
+	OwnerKind          string                                  `json:"ownerKind"`
+	OwnerTeamID        string                                  `json:"ownerTeamId,omitempty"`
+	State              authorization.LocalPermissionGrantState `json:"state"`
+	ExpiresAt          string                                  `json:"expiresAt"`
+	CreatedBy          identity.ActorRef                       `json:"createdBy"`
 }
 
 func localPermissionGrantView(g authorization.LocalPermissionGrant, ownerTeamID string) LocalPermissionGrantView {
