@@ -653,6 +653,7 @@ async function ownerChanged() {
   authorizationDiagnosticsBusy.value = false
   localPermissionDiagnosticsBusy.value = false
   criticalAuditBusy.value = false
+  sourceBusy.value = false
   receiptsBusy.value = false
   triggerReceipts.value = []
   selectedTriggerSource.value = null
