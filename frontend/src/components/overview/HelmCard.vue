@@ -37,7 +37,10 @@ import { helmLiveTick, startHelmLive } from '../../composables/useHelmLive'
 
 interface Rel { name: string; namespace: string; chartVersion: string; status: string; latestVersion?: string }
 
-const emit = defineEmits<{ (e: 'navigate', view: string): void }>()
+const emit = defineEmits<{
+  (e: 'navigate', view: string): void
+  (e: 'visibility', visible: boolean): void
+}>()
 const releases = ref<Rel[]>([])
 
 const failed = computed(() => releases.value.filter(r => r.status === 'failed').length)
@@ -49,10 +52,16 @@ async function load() {
   const my = ++seq
   try {
     const r = ((await callApp('GetHelmReleases')) as Rel[]) ?? []
-    if (my === seq) releases.value = r
+    if (my === seq) {
+      releases.value = r
+      emit('visibility', r.length > 0)
+    }
   } catch {
     // нет прав или Helm не используется: карточка просто скрыта
-    if (my === seq) releases.value = []
+    if (my === seq) {
+      releases.value = []
+      emit('visibility', false)
+    }
   }
 }
 
