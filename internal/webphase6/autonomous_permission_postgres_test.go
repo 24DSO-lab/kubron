@@ -223,7 +223,7 @@ func createAutonomousPermissionGrant(t *testing.T, pg *pgstore.Store, principal 
 	}
 }
 
-func newAutonomousPermissionFixture(t *testing.T, localPermissionTTL time.Duration) *autonomousPermissionFixture {
+func newAutonomousPermissionFixture(t *testing.T, localPermissionTTL time.Duration, receiptLease ...time.Duration) *autonomousPermissionFixture {
 	pg, keys, dsn := autonomousCompositionPostgresWithDSN(t)
 	ctx := context.Background()
 	const clusterID = "lane-g-permission-cluster"
@@ -470,7 +470,11 @@ func newAutonomousPermissionFixture(t *testing.T, localPermissionTTL time.Durati
 	}); err != nil {
 		t.Fatalf("persist accepted PostgreSQL Receipt: %v", err)
 	}
-	claimed, err := pg.TriggerBackend().Claim(ctx, pg.OrgID(), source.ID, triggerID, "lane-g-worker", time.Minute)
+	claimLease := time.Minute
+	if len(receiptLease) > 0 {
+		claimLease = receiptLease[0]
+	}
+	claimed, err := pg.TriggerBackend().Claim(ctx, pg.OrgID(), source.ID, triggerID, "lane-g-worker", claimLease)
 	if err != nil {
 		t.Fatalf("claim PostgreSQL Receipt: %v", err)
 	}
@@ -493,7 +497,7 @@ func newAutonomousPermissionFixture(t *testing.T, localPermissionTTL time.Durati
 // process which loses its lease after durable Plan/Run creation can be replaced by a newly
 // composed PostgreSQL-backed Worker without duplicating either record.
 func TestPostgresAutonomousReceiptWorkerRecoversAfterProcessorProcessRestart(t *testing.T) {
-	fx := newAutonomousPermissionFixture(t, time.Minute)
+	fx := newAutonomousPermissionFixture(t, time.Hour, 5*time.Second)
 	ctx := context.Background()
 
 	// Simulate the old process completing both durable writes, then crashing before
@@ -503,19 +507,28 @@ func TestPostgresAutonomousReceiptWorkerRecoversAfterProcessorProcessRestart(t *
 		t.Fatalf("initial handoff is invalid: %+v", first)
 	}
 
-	// Let PostgreSQL, rather than a test double, expose the abandoned lease to recovery.
-	pool, err := pgxpool.New(ctx, fx.dsn)
-	if err != nil {
-		t.Fatalf("open lease-expiry connection: %v", err)
-	}
-	defer pool.Close()
-	if _, err := pool.Exec(ctx, `
-		UPDATE trigger_inbox
-		SET document=jsonb_set(document, '{receipt,LeaseUntil}', to_jsonb(clock_timestamp() - interval '1 second')),
-		    updated_at=clock_timestamp()
-		WHERE organization_id=$1 AND source_id=$2 AND trigger_id=$3
-	`, fx.owner.OrganizationID, fx.source.ID, fx.triggerID); err != nil {
-		t.Fatalf("expire abandoned receipt lease: %v", err)
+	// Let the real PostgreSQL lease expire naturally. Directly editing LeaseUntil
+	// would bypass the trigger inbox state machine and its fencing constraints.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		pending, listErr := fx.pg.TriggerBackend().ListPending(ctx, 10)
+		if listErr != nil {
+			t.Fatalf("list PostgreSQL receipts while waiting for lease expiry: %v", listErr)
+		}
+		expired := false
+		for _, receipt := range pending {
+			if receipt.ID == fx.processing.Receipt().ID {
+				expired = true
+				break
+			}
+		}
+		if expired {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("PostgreSQL did not expose receipt %q after its lease expired", fx.processing.Receipt().ID)
+		}
+		time.Sleep(25 * time.Millisecond)
 	}
 
 	// Reopen the store and rebuild every process-owned service. The new Worker has no
