@@ -9,7 +9,7 @@
 - Ветка: `feat/desktop-autonomous-parity`
 - Целевая ветка: `refactor`
 - Проверенный кодовый HEAD: `244f87dc893f6cc0f6d0a12b50f046e8dd7fed6c`.
-- Следующий report-only commit обновляет этот файл и readiness-документацию; исходный код после проверенного HEAD не меняется. Точный branch HEAD после публикации отчёта указан в PR и последнем commit PR.
+- Последний CI-проверенный branch HEAD до этой синхронизации: `7d5a6f544ec98166392981173df0a2edec145856` (включает только report/readiness documentation поверх проверенного кодового HEAD). Сам кодовый HEAD реализации: `244f87dc893f6cc0f6d0a12b50f046e8dd7fed6c`.
 - PR открыт в состоянии Draft; merge не выполнялся.
 - PR содержит 120 изменённых файлов. Полный список приведён в разделе 3. Ссылки: [commits](https://github.com/24DSO-lab/kubron/pull/458/commits) и [Files changed](https://github.com/24DSO-lab/kubron/pull/458/files).
 - Issues не изменялись.
@@ -233,12 +233,12 @@
 
 | Workflow | Результат | Ссылка |
 |---|---:|---|
-| CI | success; Go build/vet/test, race, Windows, PostgreSQL, frontend, lint, scheduler, dependency checks | https://github.com/24DSO-lab/kubron/actions/runs/52428461953 |
-| E2E (Firefox, CSP) | success | https://github.com/24DSO-lab/kubron/actions/runs/52428461907 |
-| CodeQL | success | https://github.com/24DSO-lab/kubron/actions/runs/52428461963 |
-| Credential integration (Keycloak) | success | https://github.com/24DSO-lab/kubron/actions/runs/52428461904 |
-| Deploy docs to Cloudflare Pages | success | https://github.com/24DSO-lab/kubron/actions/runs/52428462000 |
-| Mirror to GitLab | success | https://github.com/24DSO-lab/kubron/actions/runs/52428456012 |
+| CI | success; Go build/vet/test, race, Windows, PostgreSQL, frontend, lint, scheduler, dependency checks | https://github.com/24DSO-lab/kubron/actions/runs/52429770995 |
+| E2E (Firefox, CSP) | success | https://github.com/24DSO-lab/kubron/actions/runs/52429771087 |
+| CodeQL | success | https://github.com/24DSO-lab/kubron/actions/runs/52429770990 |
+| Credential integration (Keycloak) | success | https://github.com/24DSO-lab/kubron/actions/runs/52429770969 |
+| Deploy docs to Cloudflare Pages | success | https://github.com/24DSO-lab/kubron/actions/runs/52429770997 |
+| Mirror to GitLab | success | https://github.com/24DSO-lab/kubron/actions/runs/52429763005 |
 
 DCO job был пропущен по условию workflow; это не failure и DCO policy не изменялась.
 
