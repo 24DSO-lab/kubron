@@ -439,7 +439,7 @@ Source identity не получает Trigger processing authority. Processor н
 
 **ГОТОВО К РУЧНОЙ ПРИЁМКЕ.**
 
-Основание: кодовый HEAD `244f87dc893f6cc0f6d0a12b50f046e8dd7fed6c` прошёл полный CI, E2E Firefox/CSP, CodeQL, Keycloak integration, docs deployment и GitLab mirror. Restore check после временного timeout загрузки `actions/setup-go` был повторён и завершился success. Полные ссылки и job results приведены в разделе 6.
+Основание: кодовый HEAD `0a3c46973863038e14cfd59a75b2b85c6d7f5f8a` прошёл полный CI, E2E Firefox/CSP, CodeQL, Keycloak integration, docs deployment и GitLab mirror. Frontend suite: 109 test files / 1139 tests, i18n check, lint, type-check и build — success. Полные ссылки и job results приведены в разделе 6. Последующий commit, публикующий эту редакцию отчёта, меняет только Markdown.
 
 Это не означает production acceptance: ручные проверки реального администраторского workflow, packaged Desktop, реальных identities/grants, Kubernetes RBAC, session behavior и реального process termination остаются обязательными.
 
