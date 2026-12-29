@@ -612,3 +612,38 @@ func cloneValue(v any) any {
 		return x
 	}
 }
+
+
+// Definitions returns a detached, deterministically ordered copy of the trusted catalog.
+// Callers may use it to render an editor, but the returned definitions are never accepted
+// back as authority when a Plan is created: NormalizeOperation resolves them again here.
+func (c *Catalog) Definitions() ([]OperationDefinition, []ActionDefinition) {
+	if c == nil {
+		return nil, nil
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+
+	operations := make([]OperationDefinition, 0, len(c.operations))
+	for _, definition := range c.operations {
+		operations = append(operations, cloneOperation(definition))
+	}
+	sort.Slice(operations, func(i, j int) bool {
+		if operations[i].ID != operations[j].ID {
+			return operations[i].ID < operations[j].ID
+		}
+		return operations[i].Version < operations[j].Version
+	})
+
+	actions := make([]ActionDefinition, 0, len(c.actions))
+	for _, definition := range c.actions {
+		actions = append(actions, cloneAction(definition))
+	}
+	sort.Slice(actions, func(i, j int) bool {
+		if actions[i].ID != actions[j].ID {
+			return actions[i].ID < actions[j].ID
+		}
+		return actions[i].Version < actions[j].Version
+	})
+	return operations, actions
+}

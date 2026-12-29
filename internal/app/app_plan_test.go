@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/target"
@@ -17,7 +18,7 @@ func TestDesktopPlanAPIIsExportedAndUsesCurrentSessionIdentity(t *testing.T) {
 	methods := reflect.TypeOf((*App)(nil))
 	for _, name := range []string{
 		"CreatePlanDraft", "UpdatePlanDraft", "CommitPlanDraft", "GetPlanDraft", "GetPlan",
-		"AppendPlanApproval", "GetPlanApprovalState",
+		"AppendPlanApproval", "GetPlanApprovalState", "GetPlanCatalog",
 	} {
 		if _, ok := methods.MethodByName(name); !ok {
 			t.Errorf("Wails-composed App does not expose %s", name)
@@ -103,5 +104,31 @@ func TestDesktopAndWebPlanAuthorizationShareActionPermissionMatrix(t *testing.T)
 	}
 	if _, err := planPermissionForAction("unknown.action"); !errors.Is(err, plan.ErrForbidden) {
 		t.Fatalf("unknown Plan action = %v, want fail-closed plan.ErrForbidden", err)
+	}
+}
+
+
+func TestGetPlanCatalogReturnsTrustedDefinitionsForCurrentSession(t *testing.T) {
+	a := startedDesktop(t)
+	if _, err := a.auth.Setup("admin", testPass); err != nil {
+		t.Fatal(err)
+	}
+	catalog, err := actioncatalog.NewBuiltinCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	SetPlanCatalog(a, catalog)
+
+	view, err := a.GetPlanCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Version == "" || len(view.Operations) == 0 || len(view.Actions) == 0 {
+		t.Fatalf("catalog view is incomplete: %+v", view)
+	}
+
+	a.auth.Logout()
+	if _, err := a.GetPlanCatalog(); err == nil {
+		t.Fatal("catalog was exposed after logout")
 	}
 }
