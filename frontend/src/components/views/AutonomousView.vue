@@ -395,11 +395,11 @@
           <option v-for="owner in owners" :key="ownerKey(owner)" :value="ownerKey(owner)">{{ ownerLabel(owner) }}</option>
         </select>
       </label>
-      <div class="autonomous-audit-filters">
+      <form class="autonomous-audit-filters" @submit.prevent="loadCriticalAudit">
         <input v-model.trim="criticalAuditFilter" class="form-input" type="search"
-          :placeholder="t('autonomous.audit.filter')" :aria-label="t('autonomous.audit.filter')" />
+          :placeholder="t('autonomous.audit.filter')" :aria-label="t('autonomous.audit.filter')" maxlength="128" />
         <input v-model.trim="criticalAuditResourceFilter" class="form-input" type="search"
-          :placeholder="t('autonomous.audit.resourceID')" :aria-label="t('autonomous.audit.resourceID')" />
+          :placeholder="t('autonomous.audit.resourceID')" :aria-label="t('autonomous.audit.resourceID')" maxlength="128" />
         <select v-model="criticalAuditResultFilter" class="form-input" :aria-label="t('autonomous.audit.anyResult')">
           <option value="">{{ t('autonomous.audit.anyResult') }}</option>
           <option value="pending">{{ criticalAuditResultLabel('pending') }}</option>
@@ -408,13 +408,13 @@
           <option value="unknown">{{ criticalAuditResultLabel('unknown') }}</option>
         </select>
         <input v-model.trim="criticalAuditResourceTypeFilter" class="form-input" type="search"
-          :placeholder="t('autonomous.audit.anyResourceType')" :aria-label="t('autonomous.audit.anyResourceType')" />
+          :placeholder="t('autonomous.audit.anyResourceType')" :aria-label="t('autonomous.audit.anyResourceType')" maxlength="128" />
         <select v-model="criticalAuditActorKindFilter" class="form-input" :aria-label="t('autonomous.audit.anyActorKind')">
           <option value="">{{ t('autonomous.audit.anyActorKind') }}</option>
           <option value="user">user</option><option value="service">service</option><option value="system">system</option>
         </select>
-        <button class="btn btn-secondary" type="button" :disabled="criticalAuditBusy" @click="loadCriticalAudit">{{ t('autonomous.audit.applyFilters') }}</button>
-      </div>
+        <button class="btn btn-secondary" type="submit" :disabled="criticalAuditBusy">{{ t('autonomous.audit.applyFilters') }}</button>
+      </form>
       <p v-if="criticalAuditBusy" class="hint">{{ t('autonomous.audit.loading') }}</p>
       <ul v-if="!criticalAuditBusy && filteredCriticalAudit.length" class="autonomous-list">
         <li v-for="entry in filteredCriticalAudit" :key="entry.eventId">
