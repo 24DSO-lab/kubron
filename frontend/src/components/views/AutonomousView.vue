@@ -354,7 +354,7 @@ function ownerPayload(owner: OwnerOption) { return { Kind: owner.kind, Organizat
 function principalSelector(id: string) {
   const bytes = new TextEncoder().encode('service\u0000' + id)
   const binary = Array.from(bytes, value => String.fromCharCode(value)).join('')
-  return btoa(binary).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '')
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 function idempotencyKey(kind: string, id: string) {
   const storageKey = 'kubron.autonomous.' + kind + '.' + id
