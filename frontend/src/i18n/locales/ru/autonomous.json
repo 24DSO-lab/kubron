@@ -61,7 +61,15 @@
     "grantsExpired": "Истёк",
     "grantsRevoked": "Отозван",
     "expiresAt": "Истекает",
-    "noGrants": "Для технических identity в этой области владельца Action Grant не найдены."
+    "noGrants": "Для технических identity в этой области владельца Action Grant не найдены.",
+    "grantStatus": {
+      "unexpired": "Не истёк",
+      "expiring-soon": "Скоро истекает",
+      "expired": "Истёк",
+      "revoked": "Отозван",
+      "principal-inactive": "Identity не активна",
+      "unknown": "Неизвестно"
+    }
   },
   "policies": {
     "title": "Политики",

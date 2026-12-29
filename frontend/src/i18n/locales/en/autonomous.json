@@ -61,7 +61,15 @@
     "grantsExpired": "Expired",
     "grantsRevoked": "Revoked",
     "expiresAt": "Expires at",
-    "noGrants": "No Action Grants were returned for technical identities in this owner scope."
+    "noGrants": "No Action Grants were returned for technical identities in this owner scope.",
+    "grantStatus": {
+      "unexpired": "Not expired",
+      "expiring-soon": "Expiring soon",
+      "expired": "Expired",
+      "revoked": "Revoked",
+      "principal-inactive": "Principal inactive",
+      "unknown": "Unknown"
+    }
   },
   "policies": {
     "title": "Policies",

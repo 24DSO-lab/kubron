@@ -66,8 +66,8 @@
             </div>
             <ul v-if="grantSummary.items.length" class="autonomous-list">
               <li v-for="grant in grantSummary.items" :key="grant.id">
-                <strong>{{ grant.id }} · {{ grant.status }}</strong>
-                <span>{{ grant.principalID }} · {{ t('autonomous.overview.expiresAt') }}: {{ grant.expiresAt || t('autonomous.unknown') }}</span>
+                <strong>{{ grant.id }} · {{ t('autonomous.overview.grantStatus.' + grant.status) }}</strong>
+                <span>{{ grant.principalID }} · {{ t('autonomous.overview.expiresAt') }}: {{ grant.expiresAt ? (formatDateTime(grant.expiresAt) || t('autonomous.unknown')) : t('autonomous.unknown') }}</span>
               </li>
             </ul>
             <p v-else class="hint">{{ t('autonomous.overview.noGrants') }}</p>
@@ -480,6 +480,7 @@ import SchemaInputEditor from './SchemaInputEditor.vue'
 import { useI18n } from 'vue-i18n'
 import { callApp, type AppMethodArgs } from '../../platform/api'
 import { errorText } from '../../composables/errorText'
+import { formatDateTime } from '../../i18n/format'
 import { can } from '../../composables/useAuth'
 import { summarizeAutonomyConfiguration, summarizeAuthorizationGrants } from './autonomousReadiness'
 import { Perm } from '../../types/auth'

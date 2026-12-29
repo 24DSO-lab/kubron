@@ -61,7 +61,15 @@
     "grantsExpired": "已到期",
     "grantsRevoked": "已撤销",
     "expiresAt": "到期时间",
-    "noGrants": "此所有者范围内的技术身份没有返回 Action Grant。"
+    "noGrants": "此所有者范围内的技术身份没有返回 Action Grant。",
+    "grantStatus": {
+      "unexpired": "未到期",
+      "expiring-soon": "即将到期",
+      "expired": "已到期",
+      "revoked": "已撤销",
+      "principal-inactive": "主体未激活",
+      "unknown": "未知"
+    }
   },
   "policies": {
     "title": "策略",
