@@ -668,7 +668,6 @@ async function loadAuthorizationDiagnostics() {
     }) as Array<Record<string, any>>
   } catch (e) {
     authorizationDiagnosticsError.value = errorText(e)
-    if (owner.kind === 'organization') localPermissionDiagnosticsError.value = errorText(e)
     authorizationDiagnosticsBusy.value = false
     principals = []
   }
