@@ -51,6 +51,7 @@ func (a *App) GetPlanCatalog() (PlanCatalogView, error) {
 	operations, actions := a.planCatalog.Definitions()
 	return PlanCatalogView{Version: version, Operations: operations, Actions: actions}, nil
 }
+
 // SetPlanCatalog injects the immutable built-in catalog before application startup.
 func SetPlanCatalog(a *App, catalog *actioncatalog.Catalog) {
 	if a != nil {

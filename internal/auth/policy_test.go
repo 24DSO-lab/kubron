@@ -51,7 +51,7 @@ var exactPermission = map[string]Permission{
 	"GetPlanDraft":         PermRead,
 	"AppendPlanApproval":   PermOperate,
 	"GetPlanApprovalState": PermRead,
-	"GetPlanCatalog":        PermRead,
+	"GetPlanCatalog":       PermRead,
 	// Baseline конфигурации (ADR-0027): просмотр и запуск проверки — read, изменение — baseline.manage.
 	"BaselineKinds":           PermRead,
 	"BaselineList":            PermRead,
