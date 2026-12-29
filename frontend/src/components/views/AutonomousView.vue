@@ -347,9 +347,9 @@ const notice = ref('')
 const owners = ref<OwnerOption[]>([])
 const selectedOwnerKey = ref('')
 const configuration = ref<Configuration | null>(null)
-const editing = ref<{ id?: string; revision?: number } | null>(null)
+const editing = ref<{ id?: string; revision?: number; constraints?: Record<string, any> } | null>(null)
 const form = reactive({ scopeKind: 'organization', clusterId: '', modeCeiling: 'observe', maxRisk: 0, requireVerification: true, requireRecovery: true, requireAudit: true })
-const profileEditing = ref<{ id?: string; revision?: number } | null>(null)
+const profileEditing = ref<{ id?: string; revision?: number; constraints?: Record<string, any> } | null>(null)
 const profileForm = reactive({ modeCeiling: 'observe', maxRisk: 0, requireVerification: true, requireRecovery: true, requireAudit: true })
 const bindingEditing = ref<{ id?: string; revision?: number } | null>(null)
 const bindingForm = reactive({ profileID: '', scopeKind: 'organization', clusterID: '', namespace: '', targetGroupID: '' })
@@ -593,15 +593,20 @@ function beginEdit(policy: PolicyRow) {
   form.scopeKind = String(scope.Kind ?? 'organization'); form.clusterId = String(scope.ClusterID ?? '')
   form.modeCeiling = String(constraints.ModeCeiling ?? 'observe'); form.maxRisk = Number(constraints.MaxRisk ?? 0)
   form.requireVerification = Boolean(constraints.RequireVerification); form.requireRecovery = Boolean(constraints.RequireRecovery)
-  form.requireAudit = Boolean(constraints.RequireAudit); editing.value = { id: policy.ID, revision: policy.Revision }
+  form.requireAudit = Boolean(constraints.RequireAudit); editing.value = { id: policy.ID, revision: policy.Revision, constraints: { ...constraints } }
 }
 function policyInput() {
   const owner = selectedOwner.value!
+  // Preserve advanced constraints that this focused form does not edit. Replacing them
+  // with empty arrays on save would silently widen or narrow an existing policy.
+  const constraints = { ...(editing.value?.constraints ?? {}) }
+  Object.assign(constraints, {
+    ModeCeiling: form.modeCeiling, MaxRisk: form.maxRisk,
+    RequireVerification: form.requireVerification, RequireRecovery: form.requireRecovery, RequireAudit: form.requireAudit,
+  })
   return {
     Scope: { Kind: form.scopeKind, OrganizationID: owner.orgId, TeamID: owner.teamId ?? '', ClusterID: form.scopeKind === 'cluster' ? form.clusterId : '' },
-    Constraints: { ModeCeiling: form.modeCeiling, DeniedActions: [], MaxRisk: form.maxRisk,
-      RequiredApprovals: [], Budgets: [], AllowedTimeWindows: [], RequireVerification: form.requireVerification,
-      RequireRecovery: form.requireRecovery, RequireAudit: form.requireAudit },
+    Constraints: constraints,
   }
 }
 async function savePolicy() {
@@ -624,9 +629,14 @@ async function deactivate(policy: PolicyRow) {
   finally { busy.value = false }
 }
 function profileInput() {
-  return { Constraints: { ModeCeiling: profileForm.modeCeiling, DeniedActions: [], MaxRisk: profileForm.maxRisk,
-    RequiredApprovals: [], Budgets: [], AllowedTimeWindows: [], RequireVerification: profileForm.requireVerification,
-    RequireRecovery: profileForm.requireRecovery, RequireAudit: profileForm.requireAudit } }
+  // Keep catalog restrictions, approval requirements, budgets and time windows that
+  // are not editable in this compact form when updating an existing profile.
+  const constraints = { ...(profileEditing.value?.constraints ?? {}) }
+  Object.assign(constraints, {
+    ModeCeiling: profileForm.modeCeiling, MaxRisk: profileForm.maxRisk,
+    RequireVerification: profileForm.requireVerification, RequireRecovery: profileForm.requireRecovery, RequireAudit: profileForm.requireAudit,
+  })
+  return { Constraints: constraints }
 }
 function beginProfileCreate() {
   Object.assign(profileForm, { modeCeiling: 'observe', maxRisk: 0, requireVerification: true, requireRecovery: true, requireAudit: true })
@@ -635,7 +645,7 @@ function beginProfileCreate() {
 function beginProfileEdit(profile: Record<string, any>) {
   Object.assign(profileForm, { modeCeiling: profile.Constraints.ModeCeiling, maxRisk: profile.Constraints.MaxRisk,
     requireVerification: profile.Constraints.RequireVerification, requireRecovery: profile.Constraints.RequireRecovery, requireAudit: profile.Constraints.RequireAudit })
-  profileEditing.value = { id: profile.ID, revision: profile.Revision }
+  profileEditing.value = { id: profile.ID, revision: profile.Revision, constraints: { ...profile.Constraints } }
 }
 async function saveProfile() {
   if (!selectedOwner.value || !profileEditing.value) return
