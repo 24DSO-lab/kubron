@@ -230,8 +230,8 @@
           </div>
           <div class="actions">
             <button v-if="!pendingDraft" class="btn" type="button" :disabled="planBusy || !canOperate || !planSnapshotID || !planPrincipalID" @click="savePlanDraft">{{ t('autonomous.plans.createDraft') }}</button>
-            <button v-else class="btn" type="button" :disabled="planBusy || !canOperate" @click="savePlanDraft">{{ t('autonomous.plans.updateDraft') }}</button>
-            <button v-if="pendingDraft" class="btn btn-primary" type="button" :disabled="planBusy || !canOperate" @click="commitPlanDraft">{{ t('autonomous.plans.commitDraft') }}</button>
+            <button v-else class="btn" type="button" :disabled="planBusy || !canOperate || !draftNeedsUpdate" @click="savePlanDraft">{{ t('autonomous.plans.updateDraft') }}</button>
+            <button v-if="pendingDraft" class="btn btn-primary" type="button" :disabled="planBusy || !canOperate || draftNeedsUpdate" @click="commitPlanDraft">{{ t('autonomous.plans.commitDraft') }}</button>
           </div>
           <p v-if="!canOperate" class="hint">{{ t('autonomous.plans.approvalPermission') }}</p>
         </div>
@@ -239,6 +239,7 @@
           <h4>{{ t('autonomous.plans.draftPreview') }}</h4>
           <p class="mono">{{ pendingDraft.ID }} · {{ t('autonomous.revision') }} {{ pendingDraft.Revision }}</p>
           <p class="notice notice-pending">{{ t('autonomous.plans.draftPending') }}</p>
+          <p v-if="draftNeedsUpdate" class="hint">{{ t('autonomous.plans.draftHasUnappliedChanges') }}</p>
           <pre class="autonomous-json">{{ JSON.stringify(pendingDraft.Payload, null, 2) }}</pre>
         </section>
       </section>
@@ -380,7 +381,7 @@ interface CatalogSchema { version: number; type: string; properties?: Record<str
 interface CatalogAction { id: string; version: number; executionClass: string; risk: { level: string; score: number }; inputSchema: CatalogSchema }
 interface CatalogOperation { id: string; version: number; actions: CatalogRef[] }
 interface PlanCatalogView { version: string; operations: CatalogOperation[]; actions: CatalogAction[] }
-interface PlanDraftView { ID: string; Revision: number; Payload: Record<string, unknown> }
+interface PlanDraftView { ID: string; Revision: number; Payload: Record<string, unknown>; InputPayload: Record<string, unknown> }
 const { t } = useI18n()
 const emit = defineEmits<{ (e: 'navigate', view: string): void }>()
 const tabs = [
@@ -688,6 +689,11 @@ function planDraftPayload() {
     actions: editorActions.value.map(action => ({ action: { id: action.id, version: action.version }, inputJSON: actionInputJSON[actionKey(action)] ?? '{}' })),
   })
 }
+const draftNeedsUpdate = computed(() => {
+  if (!pendingDraft.value) return false
+  try { return JSON.stringify(planDraftPayload()) !== JSON.stringify(pendingDraft.value.InputPayload) }
+  catch { return true }
+})
 async function savePlanDraft() {
   if (!canOperate.value) return
   planBusy.value = true; error.value = ''; notice.value = ''
@@ -697,7 +703,7 @@ async function savePlanDraft() {
       ? await callApp('UpdatePlanDraft', pendingDraft.value.ID, pendingDraft.value.Revision, payload as unknown as AppMethodArgs<'UpdatePlanDraft'>[2])
       : await callApp('CreatePlanDraft', payload as unknown as AppMethodArgs<'CreatePlanDraft'>[0])) as Record<string, any>
     const revision = Number(draft.Revision ?? draft.revision)
-    pendingDraft.value = { ID: String(draft.ID ?? draft.id), Revision: revision, Payload: (draft.Payload ?? draft.payload ?? payload) as Record<string, unknown> }
+    pendingDraft.value = { ID: String(draft.ID ?? draft.id), Revision: revision, Payload: (draft.Payload ?? draft.payload ?? payload) as Record<string, unknown>, InputPayload: payload as Record<string, unknown> }
     notice.value = t(revision > 1 ? 'autonomous.plans.draftUpdated' : 'autonomous.plans.draftCreated')
   } catch (e) {
     if (e instanceof PlanEditorError) {

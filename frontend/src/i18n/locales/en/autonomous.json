@@ -136,7 +136,8 @@
     "confirmCommitDraft": "Commit this Plan Draft? The server will revalidate all trusted facts, revisions, permissions and approvals.",
     "lookupCommitted": "Review a committed Plan",
     "principalInvalid": "Enter a valid technical ServicePrincipal ID.",
-    "catalogMismatch": "The selected Actions do not match the trusted Operation definition. Reload the catalog and review the draft."
+    "catalogMismatch": "The selected Actions do not match the trusted Operation definition. Reload the catalog and review the draft.",
+    "draftHasUnappliedChanges": "The editor has changes that are not saved to this Draft. Update the Draft before committing."
   },
   "triggers": {
     "explanation": "Configure organization-owned Trigger sources. Source principal, Action Grant and credential binding remain separate and must be prepared on Technical identities.",

@@ -136,7 +136,8 @@
     "confirmCommitDraft": "提交此 Plan Draft？服务器将重新验证所有可信事实、版本、权限和审批。",
     "lookupCommitted": "查看已提交的 Plan",
     "principalInvalid": "请输入有效的技术 ServicePrincipal ID。",
-    "catalogMismatch": "所选 Action 与可信 Operation 定义不匹配。请重新加载目录并检查 Draft。"
+    "catalogMismatch": "所选 Action 与可信 Operation 定义不匹配。请重新加载目录并检查 Draft。",
+    "draftHasUnappliedChanges": "编辑器中有尚未保存到 Draft 的更改。提交前请先更新 Draft。"
   },
   "triggers": {
     "explanation": "配置组织级 Trigger source。Source principal、Action Grant 和 credential binding 相互独立，需在 Technical identities 中分别配置。",
