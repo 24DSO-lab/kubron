@@ -158,6 +158,12 @@ func (a *App) RevokeDesktopTriggerProcessorPrincipal(principalID string, expecte
 		return TechnicalIdentityView{}, err
 	}
 	ref := identity.PrincipalRef{Kind: identity.PrincipalService, ID: principalID, OrgID: target.LocalOrgID}
+	principal, err := ids.Resolve(ctx, ref)
+	if err != nil || principal.Ref != ref ||
+		principal.Owner != (identity.OwnerScope{Kind: identity.OwnerOrganization, OrgID: target.LocalOrgID}) ||
+		principal.DisplayName != desktopTriggerProcessorDisplayName {
+		return TechnicalIdentityView{}, identity.ErrForbidden
+	}
 	revoked, err := ids.Revoke(ctx, identity.TransitionRequest{Actor: actor, Ref: ref,
 		ExpectedRevision: expectedRevision, MutationID: mutationID})
 	if err != nil {
@@ -196,11 +202,32 @@ func (a *App) CreateDesktopTriggerProcessingGrant(principalID, clusterID string,
 	if err != nil {
 		return AuthorizationGrantView{}, err
 	}
+	principal := identity.PrincipalRef{Kind: identity.PrincipalService, ID: principalID, OrgID: target.LocalOrgID}
+	if principal.Validate() != nil {
+		return AuthorizationGrantView{}, authorization.ErrInvalid
+	}
+	graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store })
+	if !ok || graphStore.Phase3Graph() == nil {
+		return AuthorizationGrantView{}, authorization.ErrUnavailable
+	}
+	ids, err := a.newDesktopIdentityService(graphStore.Phase3Graph(), a.criticalAudit)
+	if err != nil {
+		return AuthorizationGrantView{}, err
+	}
+	processor, err := ids.Resolve(ctx, principal)
+	if err != nil || processor.Ref != principal ||
+		processor.Owner != (identity.OwnerScope{Kind: identity.OwnerOrganization, OrgID: target.LocalOrgID}) ||
+		processor.State != identity.IdentityActive || processor.DisplayName != desktopTriggerProcessorDisplayName {
+		return AuthorizationGrantView{}, authorization.ErrForbidden
+	}
+	cluster, err := a.store.Clusters().Get(clusterID)
+	if err != nil || cluster == nil || cluster.ID != clusterID || cluster.TeamID != "" {
+		return AuthorizationGrantView{}, authorization.ErrInvalid
+	}
 	expiry, err := time.Parse(time.RFC3339, expiresAt)
 	if err != nil {
 		return AuthorizationGrantView{}, authorization.ErrInvalid
 	}
-	principal := identity.PrincipalRef{Kind: identity.PrincipalService, ID: principalID, OrgID: target.LocalOrgID}
 	grant, err := svc.CreateGrant(ctx, authorization.CreateGrantRequest{Actor: actor, Principal: principal,
 		Actions:   []authorization.OperationAction{{OperationID: authorization.ProcessingOperationID, ActionID: authorization.ProcessingActionID}},
 		Targets:   authorization.TargetScope{OrgID: target.LocalOrgID, ClusterIDs: []string{clusterID}},
@@ -233,7 +260,33 @@ func (a *App) RevokeDesktopTriggerProcessingGrant(id string, expectedRevision ui
 	if err != nil {
 		return AuthorizationGrantView{}, err
 	}
-	grant, err := svc.RevokeGrant(ctx, authorization.RevokeGrantRequest{Actor: actor, ID: id,
+	grant, err := svc.GetGrant(ctx, id)
+	if err != nil {
+		return AuthorizationGrantView{}, err
+	}
+	principal := grant.Principal
+	if principal.Kind != identity.PrincipalService || principal.OrgID != target.LocalOrgID || principal.TeamID != "" ||
+		grant.Targets.OrgID != target.LocalOrgID || len(grant.Targets.TeamIDs) != 0 ||
+		len(grant.Targets.ClusterIDs) != 1 || len(grant.Targets.Namespaces) != 0 || len(grant.Targets.Objects) != 0 ||
+		len(grant.Actions) != 1 || grant.Actions[0].OperationID != authorization.ProcessingOperationID ||
+		grant.Actions[0].ActionID != authorization.ProcessingActionID {
+		return AuthorizationGrantView{}, authorization.ErrForbidden
+	}
+	graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store })
+	if !ok || graphStore.Phase3Graph() == nil {
+		return AuthorizationGrantView{}, authorization.ErrUnavailable
+	}
+	ids, err := a.newDesktopIdentityService(graphStore.Phase3Graph(), a.criticalAudit)
+	if err != nil {
+		return AuthorizationGrantView{}, err
+	}
+	processor, err := ids.Resolve(ctx, principal)
+	if err != nil || processor.Ref != principal ||
+		processor.Owner != (identity.OwnerScope{Kind: identity.OwnerOrganization, OrgID: target.LocalOrgID}) ||
+		processor.DisplayName != desktopTriggerProcessorDisplayName {
+		return AuthorizationGrantView{}, authorization.ErrForbidden
+	}
+	grant, err = svc.RevokeGrant(ctx, authorization.RevokeGrantRequest{Actor: actor, ID: id,
 		ExpectedRevision: expectedRevision, MutationID: mutationID})
 	if err != nil {
 		return AuthorizationGrantView{}, err
