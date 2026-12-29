@@ -550,8 +550,11 @@ const error = ref('')
 const notice = ref('')
 const owners = ref<OwnerOption[]>([])
 const selectedOwnerKey = ref('')
-// Invalidate in-flight reads whenever the selected tenant scope changes.
+// Invalidate in-flight reads and mutations whenever the selected tenant scope changes.
 const ownerScopeGeneration = ref(0)
+function ownerScopeIsCurrent(generation = ownerScopeGeneration.value, key = selectedOwnerKey.value) {
+  return () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value
+}
 const configuration = ref<Configuration | null>(null)
 const readiness = computed(() => summarizeAutonomyConfiguration(configuration.value))
 const authorizationGrants = ref<Array<Record<string, any>>>([])
@@ -970,7 +973,9 @@ function beginTargetGroupEdit(group: Record<string, any>) {
   Object.assign(targetGroupForm, { name: String(group.Name ?? ''), selectorJSON: JSON.stringify(group.Selector ?? { Members: [], Queries: [] }, null, 2) })
 }
 async function saveTargetGroup() {
-  if (!selectedOwner.value) return
+  const owner = selectedOwner.value
+  if (!owner) return
+  const isCurrent = ownerScopeIsCurrent()
   targetBusy.value = true; error.value = ''; notice.value = ''
   try {
     const selector = JSON.parse(targetGroupForm.selectorJSON) as { Members?: unknown[]; Queries?: unknown[] }
@@ -988,26 +993,29 @@ async function saveTargetGroup() {
       await callApp('UpdateAutonomousTargetGroup', targetGroupEditing.value.id, targetGroupEditing.value.revision,
         content as unknown as AppMethodArgs<'UpdateAutonomousTargetGroup'>[2])
     } else {
-      await callApp('CreateAutonomousTargetGroup', targetOwnerPayload(selectedOwner.value),
+      await callApp('CreateAutonomousTargetGroup', targetOwnerPayload(owner),
         content as unknown as AppMethodArgs<'CreateAutonomousTargetGroup'>[1])
     }
+    if (!isCurrent()) return
     targetGroupEditing.value = null
     Object.assign(targetGroupForm, { name: '', selectorJSON: '{\n  "Members": [],\n  "Queries": []\n}' })
     notice.value = t('autonomous.targets.groupSaved')
     await loadTargetGroups()
-  } catch (e) { error.value = errorText(e) }
-  finally { targetBusy.value = false }
+  } catch (e) { if (isCurrent()) error.value = errorText(e) }
+  finally { if (isCurrent()) targetBusy.value = false }
 }
 async function deactivateTargetGroup(group: Record<string, any>) {
   if (!window.confirm(t('autonomous.targets.confirmDeactivateGroup'))) return
+  const isCurrent = ownerScopeIsCurrent()
   targetBusy.value = true; error.value = ''; notice.value = ''
   try {
     await callApp('DeactivateAutonomousTargetGroup', group.ID, group.Revision)
+    if (!isCurrent()) return
     if (targetGroupEditing.value?.id === group.ID) targetGroupEditing.value = null
     notice.value = t('autonomous.targets.groupDeactivated')
     await loadTargetGroups()
-  } catch (e) { error.value = errorText(e) }
-  finally { targetBusy.value = false }
+  } catch (e) { if (isCurrent()) error.value = errorText(e) }
+  finally { if (isCurrent()) targetBusy.value = false }
 }
 async function previewTargetGroup(group: Record<string, any>) {
   const generation = ownerScopeGeneration.value
@@ -1206,23 +1214,30 @@ function policyInput() {
   }
 }
 async function savePolicy() {
-  if (!selectedOwner.value || !editing.value) return
+  const owner = selectedOwner.value
+  if (!owner || !editing.value) return
+  const isCurrent = ownerScopeIsCurrent()
   busy.value = true; error.value = ''; notice.value = ''
   try {
-    if (editing.value.id) await callApp('UpdateAutonomyPolicy', ownerPayload(selectedOwner.value), editing.value.id, editing.value.revision!, policyInput() as unknown as AppMethodArgs<'UpdateAutonomyPolicy'>[3])
-    else await callApp('CreateAutonomyPolicy', ownerPayload(selectedOwner.value), policyInput() as unknown as AppMethodArgs<'CreateAutonomyPolicy'>[1])
+    if (editing.value.id) await callApp('UpdateAutonomyPolicy', ownerPayload(owner), editing.value.id, editing.value.revision!, policyInput() as unknown as AppMethodArgs<'UpdateAutonomyPolicy'>[3])
+    else await callApp('CreateAutonomyPolicy', ownerPayload(owner), policyInput() as unknown as AppMethodArgs<'CreateAutonomyPolicy'>[1])
+    if (!isCurrent()) return
     editing.value = null; notice.value = t('autonomous.saved'); await loadConfiguration()
-  } catch (e) { error.value = errorText(e) }
-  finally { busy.value = false }
+  } catch (e) { if (isCurrent()) error.value = errorText(e) }
+  finally { if (isCurrent()) busy.value = false }
 }
 async function deactivate(policy: PolicyRow) {
   if (!window.confirm(t('autonomous.policies.confirmDeactivate'))) return
+  const owner = selectedOwner.value
+  if (!owner) return
+  const isCurrent = ownerScopeIsCurrent()
   busy.value = true; error.value = ''
   try {
-    await callApp('DeactivateAutonomyPolicy', ownerPayload(selectedOwner.value!), policy.ID, policy.Revision)
+    await callApp('DeactivateAutonomyPolicy', ownerPayload(owner), policy.ID, policy.Revision)
+    if (!isCurrent()) return
     notice.value = t('autonomous.policies.deactivated'); await loadConfiguration()
-  } catch (e) { error.value = errorText(e) }
-  finally { busy.value = false }
+  } catch (e) { if (isCurrent()) error.value = errorText(e) }
+  finally { if (isCurrent()) busy.value = false }
 }
 function profileInput() {
   const constraints = parseAdvancedConstraints(profileForm.advancedJSON)
@@ -1243,21 +1258,30 @@ function beginProfileEdit(profile: Record<string, any>) {
   profileEditing.value = { id: profile.ID, revision: profile.Revision, constraints: { ...profile.Constraints } }
 }
 async function saveProfile() {
-  if (!selectedOwner.value || !profileEditing.value) return
+  const owner = selectedOwner.value
+  if (!owner || !profileEditing.value) return
+  const isCurrent = ownerScopeIsCurrent()
   busy.value = true; error.value = ''
   try {
-    if (profileEditing.value.id) await callApp('UpdateAutonomyProfile', ownerPayload(selectedOwner.value), profileEditing.value.id, profileEditing.value.revision!, profileInput() as unknown as AppMethodArgs<'UpdateAutonomyProfile'>[3])
-    else await callApp('CreateAutonomyProfile', ownerPayload(selectedOwner.value), profileInput() as unknown as AppMethodArgs<'CreateAutonomyProfile'>[1])
+    if (profileEditing.value.id) await callApp('UpdateAutonomyProfile', ownerPayload(owner), profileEditing.value.id, profileEditing.value.revision!, profileInput() as unknown as AppMethodArgs<'UpdateAutonomyProfile'>[3])
+    else await callApp('CreateAutonomyProfile', ownerPayload(owner), profileInput() as unknown as AppMethodArgs<'CreateAutonomyProfile'>[1])
+    if (!isCurrent()) return
     profileEditing.value = null; notice.value = t('autonomous.saved'); await loadConfiguration()
-  } catch (e) { error.value = errorText(e) }
-  finally { busy.value = false }
+  } catch (e) { if (isCurrent()) error.value = errorText(e) }
+  finally { if (isCurrent()) busy.value = false }
 }
 async function deactivateProfile(profile: Record<string, any>) {
   if (!window.confirm(t('autonomous.profiles.confirmDeactivate'))) return
+  const owner = selectedOwner.value
+  if (!owner) return
+  const isCurrent = ownerScopeIsCurrent()
   busy.value = true; error.value = ''
-  try { await callApp('DeactivateAutonomyProfile', ownerPayload(selectedOwner.value!), profile.ID, profile.Revision); notice.value = t('autonomous.profiles.deactivated'); await loadConfiguration() }
-  catch (e) { error.value = errorText(e) }
-  finally { busy.value = false }
+  try {
+    await callApp('DeactivateAutonomyProfile', ownerPayload(owner), profile.ID, profile.Revision)
+    if (!isCurrent()) return
+    notice.value = t('autonomous.profiles.deactivated'); await loadConfiguration()
+  } catch (e) { if (isCurrent()) error.value = errorText(e) }
+  finally { if (isCurrent()) busy.value = false }
 }
 function bindingInput() {
   const owner = selectedOwner.value!
@@ -1279,21 +1303,30 @@ function beginBindingEdit(binding: Record<string, any>) {
   bindingEditing.value = { id: binding.ID, revision: binding.Revision }
 }
 async function saveBinding() {
-  if (!selectedOwner.value || !bindingEditing.value) return
+  const owner = selectedOwner.value
+  if (!owner || !bindingEditing.value) return
+  const isCurrent = ownerScopeIsCurrent()
   busy.value = true; error.value = ''
   try {
-    if (bindingEditing.value.id) await callApp('UpdateAutonomyBinding', ownerPayload(selectedOwner.value), bindingEditing.value.id, bindingEditing.value.revision!, bindingInput() as unknown as AppMethodArgs<'UpdateAutonomyBinding'>[3])
-    else await callApp('CreateAutonomyBinding', ownerPayload(selectedOwner.value), bindingInput() as unknown as AppMethodArgs<'CreateAutonomyBinding'>[1])
+    if (bindingEditing.value.id) await callApp('UpdateAutonomyBinding', ownerPayload(owner), bindingEditing.value.id, bindingEditing.value.revision!, bindingInput() as unknown as AppMethodArgs<'UpdateAutonomyBinding'>[3])
+    else await callApp('CreateAutonomyBinding', ownerPayload(owner), bindingInput() as unknown as AppMethodArgs<'CreateAutonomyBinding'>[1])
+    if (!isCurrent()) return
     bindingEditing.value = null; notice.value = t('autonomous.saved'); await loadConfiguration()
-  } catch (e) { error.value = errorText(e) }
-  finally { busy.value = false }
+  } catch (e) { if (isCurrent()) error.value = errorText(e) }
+  finally { if (isCurrent()) busy.value = false }
 }
 async function deactivateBinding(binding: Record<string, any>) {
   if (!window.confirm(t('autonomous.bindings.confirmDeactivate'))) return
+  const owner = selectedOwner.value
+  if (!owner) return
+  const isCurrent = ownerScopeIsCurrent()
   busy.value = true; error.value = ''
-  try { await callApp('DeactivateAutonomyBinding', ownerPayload(selectedOwner.value!), binding.ID, binding.Revision); notice.value = t('autonomous.bindings.deactivated'); await loadConfiguration() }
-  catch (e) { error.value = errorText(e) }
-  finally { busy.value = false }
+  try {
+    await callApp('DeactivateAutonomyBinding', ownerPayload(owner), binding.ID, binding.Revision)
+    if (!isCurrent()) return
+    notice.value = t('autonomous.bindings.deactivated'); await loadConfiguration()
+  } catch (e) { if (isCurrent()) error.value = errorText(e) }
+  finally { if (isCurrent()) busy.value = false }
 }
 async function loadPlan() {
   const id = planID.value
