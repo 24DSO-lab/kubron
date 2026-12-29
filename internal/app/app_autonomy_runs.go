@@ -125,6 +125,13 @@ func parseAutonomousPageCursor(cursor AutonomousPageCursor) (runDomain.PageCurso
 	return runDomain.PageCursor{CreatedAt: createdAt, ID: cursor.ID}, nil
 }
 
+func pageCursorView(cursor runDomain.PageCursor) AutonomousPageCursor {
+	if cursor.ID == "" {
+		return AutonomousPageCursor{}
+	}
+	return AutonomousPageCursor{CreatedAt: cursor.CreatedAt.UTC().Format(time.RFC3339Nano), ID: cursor.ID}
+}
+
 func runView(value runDomain.Run) AutonomousRunView {
 	s := value.Snapshot()
 	return AutonomousRunView{
@@ -168,7 +175,7 @@ func (a *App) ListAutonomousRuns(owner autonomy.OwnerScope, filter AutonomousRun
 	if err != nil {
 		return AutonomousRunPage{}, err
 	}
-	out := AutonomousRunPage{Items: make([]AutonomousRunView, 0, len(items)), NextCursor: AutonomousPageCursor{CreatedAt: next.CreatedAt.UTC().Format(time.RFC3339Nano), ID: next.ID}}
+	out := AutonomousRunPage{Items: make([]AutonomousRunView, 0, len(items)), NextCursor: pageCursorView(next)}
 	for _, item := range items {
 		out.Items = append(out.Items, runView(item))
 	}
@@ -205,7 +212,7 @@ func (a *App) ListAutonomousRunSteps(owner autonomy.OwnerScope, runID string, cu
 	if err != nil {
 		return AutonomousStepPage{}, err
 	}
-	out := AutonomousStepPage{Items: make([]AutonomousStepView, 0, len(items)), NextCursor: AutonomousPageCursor{CreatedAt: next.CreatedAt, ID: next.ID}}
+	out := AutonomousStepPage{Items: make([]AutonomousStepView, 0, len(items)), NextCursor: pageCursorView(next)}
 	for _, item := range items {
 		out.Items = append(out.Items, stepView(item))
 	}
