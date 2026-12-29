@@ -227,7 +227,7 @@
       <ul v-if="triggerSources.length" class="autonomous-list">
         <li v-for="source in triggerSources" :key="source.id">
           <div class="autonomous-policy-row">
-            <div><strong>{{ source.id }}</strong><span>{{ source.state }} · {{ source.sourceType }} · {{ source.principal.id }}</span>
+            <div><strong>{{ source.id }}</strong><span>{{ source.state }} · {{ source.sourceType }} · {{ source.principal.ID }}</span>
               <span>{{ source.keyId }} · {{ t('autonomous.revision') }} {{ source.revision }} · {{ source.allowedEvents.length }} events</span></div>
             <div class="actions">
               <button class="btn btn-sm btn-secondary" type="button" :disabled="sourceBusy || source.state === 'revoked'" @click="beginSourceEdit(source)">{{ t('autonomous.triggers.edit') }}</button>
@@ -323,7 +323,7 @@ const selectedTriggerSource = ref<Record<string, any> | null>(null)
 const receiptsBusy = ref(false)
 const sourceBusy = ref(false)
 const sourceEditing = ref(false)
-const sourceForm = reactive({ id: '', sourceType: '', principalID: '', keyId: '', publicKeyBase64: '', allowedEvents: '[]', mappings: '{}', targetBindings: '{}', maxEventAgeSeconds: 3600, rateLimitPerMinute: 60, state: 'enabled', expectedRevision: 0 })
+const sourceForm = reactive({ id: '', sourceType: '', principalID: '', keyId: '', publicKeyBase64: '', allowedEvents: '[]', mappings: '{}', targetBindings: '{}', maxEventAgeSeconds: 3600, rateLimitPerMinute: 60, state: 'disabled', expectedRevision: 0 })
 const runBusy = ref(false)
 const runPage = ref<{ items: Array<Record<string, any>>; nextCursor: { createdAt?: string; id?: string } } | null>(null)
 const selectedRun = ref<Record<string, any> | null>(null)
@@ -426,7 +426,7 @@ function decodePublicKey(value: string): number[] {
   return Array.from(binary, ch => ch.charCodeAt(0))
 }
 async function saveTriggerSource() {
-  if (!organizationOwner.value) return
+  if (!organizationOwner.value) { triggerSources.value = []; return }
   sourceBusy.value = true; error.value = ''; notice.value = ''
   try {
     const input = {
@@ -544,67 +544,6 @@ async function createOrCommitPlan() {
   } catch (e) { error.value = errorText(e); notice.value = t('autonomous.plans.resolveBeforeRetry') }
   finally { targetBusy.value = false }
 }
-async function loadTriggerSources() {
-  if (selectedOwner.value?.kind !== 'organization') { triggerSources.value = []; return }
-  triggerBusy.value = true
-  try { triggerSources.value = await callApp('ListWebTriggerSources') as Array<Record<string, any>> }
-  catch (e) { error.value = errorText(e); triggerSources.value = [] }
-  finally { triggerBusy.value = false }
-}
-function newTriggerSource() {
-  triggerForm.id = ''; triggerForm.sourceType = 'webhook'; triggerForm.principalID = ''; triggerForm.keyID = ''; triggerForm.publicKey = ''
-  triggerForm.eventType = ''; triggerForm.eventVersion = '1'; triggerForm.actionID = ''; triggerForm.actionVersion = 1
-  triggerForm.operationID = ''; triggerForm.operationVersion = 1; triggerForm.inputTemplate = '{}'; triggerForm.targetReference = ''
-  triggerForm.snapshotRef = targetSnapshot.value?.ID ?? ''; triggerForm.maxEventAgeSeconds = 300; triggerForm.rateLimitPerMinute = 60; triggerForm.state = 'disabled'
-  triggerEditing.value = {}
-}
-function editTriggerSource(source: Record<string, any>) {
-  const event = source.allowedEvents?.[0] ?? {}
-  const mapKey = String(event.type ?? '') + '@' + String(event.version ?? '')
-  const candidate = source.mappings?.[mapKey]?.[0] ?? {}
-  const targetEntry = Object.entries(source.targetBindings ?? {})[0] ?? ['', {}]
-  triggerForm.id = source.id; triggerForm.sourceType = source.sourceType; triggerForm.principalID = source.principal?.id ?? ''
-  triggerForm.keyID = source.keyId; triggerForm.publicKey = source.publicKey; triggerForm.eventType = event.type ?? ''
-  triggerForm.eventVersion = event.version ?? '1'; triggerForm.actionID = candidate.catalogId ?? ''
-  triggerForm.actionVersion = candidate.version ?? 1; triggerForm.operationID = candidate.operationId ?? ''
-  triggerForm.operationVersion = candidate.operationVersion ?? 1; triggerForm.inputTemplate = JSON.stringify(candidate.inputTemplate ?? {}, null, 2)
-  triggerForm.targetReference = String(targetEntry[0]); triggerForm.snapshotRef = String((targetEntry[1] as any).snapshotRef ?? '')
-  triggerForm.maxEventAgeSeconds = source.maxEventAgeSeconds; triggerForm.rateLimitPerMinute = source.rateLimitPerMinute
-  triggerForm.state = source.state; triggerEditing.value = { revision: source.revision, keyID: source.keyId }
-}
-async function saveTriggerSource() {
-  if (selectedOwner.value?.kind !== 'organization') return
-  triggerBusy.value = true; error.value = ''
-  try {
-    const inputTemplate = JSON.parse(triggerForm.inputTemplate)
-    const key = triggerForm.eventType + '@' + triggerForm.eventVersion
-    await callApp('SetWebTriggerSource', {
-      id: triggerForm.id, sourceType: triggerForm.sourceType,
-      principal: { Kind: 'service', ID: triggerForm.principalID, OrgID: selectedOwner.value.orgId, TeamID: '' },
-      keyId: triggerForm.keyID, publicKey: triggerForm.publicKey,
-      allowedEvents: [{ type: triggerForm.eventType, version: triggerForm.eventVersion }],
-      mappings: { [key]: [{ catalogId: triggerForm.actionID, version: triggerForm.actionVersion, operationId: triggerForm.operationID, operationVersion: triggerForm.operationVersion, inputTemplate }] },
-      targetBindings: { [triggerForm.targetReference]: { snapshotRef: triggerForm.snapshotRef } },
-      maxEventAgeSeconds: triggerForm.maxEventAgeSeconds, rateLimitPerMinute: triggerForm.rateLimitPerMinute, state: triggerForm.state,
-    }, triggerEditing.value?.revision ?? 0)
-    triggerEditing.value = null; notice.value = t('autonomous.triggers.saved'); await loadTriggerSources()
-  } catch (e) { error.value = errorText(e) }
-  finally { triggerBusy.value = false }
-}
-async function setTriggerState(source: Record<string, any>, state: string) {
-  triggerBusy.value = true; error.value = ''
-  try { await callApp('SetWebTriggerSourceState', source.keyId, source.revision, state); await loadTriggerSources() }
-  catch (e) { error.value = errorText(e) }
-  finally { triggerBusy.value = false }
-}
-async function revokeTriggerSource(source: Record<string, any>) {
-  if (!window.confirm(t('autonomous.triggers.confirmRevoke'))) return
-  triggerBusy.value = true; error.value = ''
-  try { await callApp('RevokeWebTriggerSource', source.keyId, source.revision); await loadTriggerSources() }
-  catch (e) { error.value = errorText(e) }
-  finally { triggerBusy.value = false }
-}
-
 function beginCreate() {
   form.scopeKind = 'organization'; form.clusterId = ''; form.modeCeiling = 'observe'; form.maxRisk = 0
   form.requireVerification = true; form.requireRecovery = true; form.requireAudit = true
