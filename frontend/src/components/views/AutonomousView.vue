@@ -225,7 +225,7 @@
       <ul v-if="triggerSources.length" class="autonomous-list">
         <li v-for="source in triggerSources" :key="source.id">
           <div class="autonomous-policy-row">
-            <div><strong>{{ source.id }}</strong><span>{{ source.state }} · {{ source.sourceType }} · {{ source.principal.id }}</span>
+            <div><strong>{{ source.id }}</strong><span>{{ source.state }} · {{ source.sourceType }} · {{ source.principal.ID }}</span>
               <span>{{ source.keyId }} · {{ t('autonomous.revision') }} {{ source.revision }} · {{ source.allowedEvents.length }} events</span></div>
             <div class="actions">
               <button class="btn btn-sm btn-secondary" type="button" :disabled="sourceBusy || source.state === 'revoked'" @click="beginSourceEdit(source)">{{ t('autonomous.triggers.edit') }}</button>
@@ -303,7 +303,7 @@ const mutationKeys = new Map<string, string>()
 const triggerSources = ref<Array<Record<string, any>>>([])
 const sourceBusy = ref(false)
 const sourceEditing = ref(false)
-const sourceForm = reactive({ id: '', sourceType: '', principalID: '', keyId: '', publicKeyBase64: '', allowedEvents: '[]', mappings: '{}', targetBindings: '{}', maxEventAgeSeconds: 3600, rateLimitPerMinute: 60, state: 'enabled', expectedRevision: 0 })
+const sourceForm = reactive({ id: '', sourceType: '', principalID: '', keyId: '', publicKeyBase64: '', allowedEvents: '[]', mappings: '{}', targetBindings: '{}', maxEventAgeSeconds: 3600, rateLimitPerMinute: 60, state: 'disabled', expectedRevision: 0 })
 const runBusy = ref(false)
 const runPage = ref<{ items: Array<Record<string, any>>; nextCursor: { createdAt?: string; id?: string } } | null>(null)
 const selectedRun = ref<Record<string, any> | null>(null)
@@ -332,6 +332,10 @@ const organizationOwner = computed(() => owners.value.find(x => x.kind === 'orga
 function ownerKey(owner: OwnerOption) { return [owner.kind, owner.orgId, owner.teamId ?? ''].join('|') }
 function ownerLabel(owner: OwnerOption) { return owner.kind === 'team' ? `${owner.orgId} / ${owner.teamId}` : owner.orgId }
 function ownerPayload(owner: OwnerOption) { return { Kind: owner.kind, OrganizationID: owner.orgId, TeamID: owner.teamId ?? '' } }
+function encodeTechnicalPrincipalSelector(principalID: string) {
+  const encoded = btoa('service\\u0000' + principalID)
+  return encoded.replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/g, '')
+}
 function idempotencyKey(kind: string, id: string) {
   const storageKey = 'kubron.autonomous.' + kind + '.' + id
   let value = mutationKeys.get(storageKey) ?? ''
@@ -378,6 +382,7 @@ function beginSourceEdit(source: Record<string, any>) {
   sourceEditing.value = true
 }
 async function loadTriggerSources() {
+  if (!organizationOwner.value) { triggerSources.value = []; return }
   sourceBusy.value = true
   try { triggerSources.value = await callApp('ListWebTriggerSources') as Array<Record<string, any>> }
   catch (e) { error.value = errorText(e); triggerSources.value = [] }
@@ -493,9 +498,9 @@ async function createOrCommitPlan() {
       const clusterIDs = [...new Set((targetSnapshot.value.Targets ?? []).map((item: any) => item.Identity?.ClusterID).filter(Boolean))]
       if (!clusterIDs.length) throw new Error(t('autonomous.targets.snapshotHasNoTargets'))
       const draft = await callApp('CreatePlanDraft', {
-        Target: { SnapshotRef: targetSnapshot.value.ID },
-        Operation: { Operation: { ID: 'kubernetes.deployment.scale', Version: 1 }, Actions: [{ Action: { ID: 'kubernetes.deployment.scale', Version: 1 }, CanonicalInputs: { expectedReplicas: expectedReplicas.value, replicas: desiredReplicas.value } }] },
-        Identities: clusterIDs.map((clusterID: string) => ({ ClusterID: clusterID, PrincipalRef: planPrincipalID.value })),
+        target: { snapshot_ref: targetSnapshot.value.ID },
+        operation: { operation: { id: 'kubernetes.deployment.scale', version: 1 }, actions: [{ action: { id: 'kubernetes.deployment.scale', version: 1 }, canonical_inputs: { expectedReplicas: expectedReplicas.value, replicas: desiredReplicas.value } }] },
+        identities: [{ principal_ref: encodeTechnicalPrincipalSelector(planPrincipalID.value) }],
       }) as Record<string, any>
       pendingDraft.value = { ID: draft.ID ?? draft.id, Revision: draft.Revision ?? draft.revision }
     }

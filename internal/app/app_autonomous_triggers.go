@@ -147,6 +147,7 @@ func (a *App) putWebTriggerSource(ctx context.Context, pg *pgstore.Store, backen
 			return WebTriggerSourceView{}, trigger.ErrConflict
 		}
 		createdAt = current.CreatedAt
+		if len(input.PublicKey) == 0 { input.PublicKey = append([]byte(nil), current.PublicKey...) }
 	} else if input.State != trigger.SourceDisabled {
 		// New sources start disabled. Enabling is a separate, revision-fenced operation.
 		return WebTriggerSourceView{}, trigger.ErrInvalid
@@ -229,45 +230,6 @@ func (a *App) RevokeWebTriggerSource(keyID string, expectedRevision uint64) (Web
 	return a.SetWebTriggerSourceState(keyID, expectedRevision, trigger.SourceRevoked)
 }
 
-type WebTriggerReceiptView struct {
-	ID string `json:"id"`
-	SourceID string `json:"sourceId"`
-	TriggerID string `json:"triggerId"`
-	EventType string `json:"eventType"`
-	EventVersion string `json:"eventVersion"`
-	State trigger.ReceiptState `json:"state"`
-	CreatedAt string `json:"createdAt"`
-	UpdatedAt string `json:"updatedAt"`
-	ReasonCode string `json:"reasonCode,omitempty"`
-	PlanID string `json:"planId,omitempty"`
-	PlanDigest string `json:"planDigest,omitempty"`
-	RunID string `json:"runId,omitempty"`
-	TargetReference string `json:"targetReference,omitempty"`
-}
-
-func (a *App) ListWebTriggerReceipts(sourceID string, limit int) ([]WebTriggerReceiptView, error) {
-	ctx, cancel, _, backend, _, _, err := a.webTriggerSourceDependencies()
-	if err != nil {
-		return nil, err
-	}
-	defer cancel()
-	if limit < 1 || limit > 100 {
-		return nil, trigger.ErrInvalid
-	}
-	receipts, err := backend.ListReceipts(ctx, sourceID, limit)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]WebTriggerReceiptView, 0, len(receipts))
-	for _, receipt := range receipts {
-		out = append(out, WebTriggerReceiptView{
-			ID: receipt.ID, SourceID: receipt.SourceID, TriggerID: receipt.TriggerID,
-			EventType: receipt.EventType, EventVersion: receipt.EventVersion, State: receipt.State,
-			CreatedAt: receipt.CreatedAt.UTC().Format(time.RFC3339Nano),
-			UpdatedAt: receipt.UpdatedAt.UTC().Format(time.RFC3339Nano),
-			ReasonCode: receipt.ReasonCode, PlanID: receipt.PlanID, PlanDigest: receipt.PlanDigest,
-			RunID: receipt.RunID, TargetReference: receipt.TargetReference.Reference,
-		})
-	}
-	return out, nil
+func (a *App) PutWebTriggerSource(input WebTriggerSourceInput, expectedRevision uint64) (WebTriggerSourceView, error) {
+	return a.SetWebTriggerSource(input, expectedRevision)
 }
