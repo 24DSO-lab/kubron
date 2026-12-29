@@ -212,8 +212,23 @@
   },
   "audit": {
     "title": "审计历史",
-    "description": "Autonomous 事件和配置更改可通过具有现有筛选器和权限的统一审计日志查看。",
-    "open": "打开审计"
+    "description": "受保护 Autonomous 变更和 Plan 工作流的不可变 Critical Audit 历史。缺失的 outcome 需要 reconciliation，绝不会视为成功。",
+    "open": "打开审计",
+    "filter": "按操作、主体、资源或结果筛选",
+    "loading": "正在加载关键审计历史…",
+    "empty": "此所有者范围内没有可见的 Critical Audit 记录。",
+    "actor": "执行主体",
+    "expectedRevision": "预期修订版本",
+    "resourceRevision": "结果修订版本",
+    "reason": "原因代码",
+    "requestDigest": "请求摘要",
+    "pendingHelp": "持久化 intent 尚无已确认的 outcome。完成 reconciliation 前请勿重试该变更。",
+    "results": {
+      "pending": "等待 outcome",
+      "succeeded": "成功",
+      "failed": "失败",
+      "unknown": "结果未知"
+    }
   },
   "targets": {
     "title": "目标组与不可变快照",

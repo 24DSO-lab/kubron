@@ -212,8 +212,23 @@
   },
   "audit": {
     "title": "История аудита",
-    "description": "Autonomous события и изменения конфигурации доступны в общем журнале аудита с его штатными фильтрами и правами.",
-    "open": "Открыть Audit"
+    "description": "Неизменяемая история Critical Audit для защищённых изменений Autonomous и Plan. Отсутствующий outcome требует reconciliation и никогда не считается успехом.",
+    "open": "Открыть Audit",
+    "filter": "Фильтр по действию, субъекту, ресурсу или результату",
+    "loading": "Загрузка критичного аудита…",
+    "empty": "В этой области владельца нет доступных записей Critical Audit.",
+    "actor": "Субъект",
+    "expectedRevision": "Ожидаемая ревизия",
+    "resourceRevision": "Итоговая ревизия",
+    "reason": "Код причины",
+    "requestDigest": "Digest запроса",
+    "pendingHelp": "Durable intent не имеет подтверждённого outcome. Не повторяйте мутацию до reconciliation.",
+    "results": {
+      "pending": "Ожидает outcome",
+      "succeeded": "Успешно",
+      "failed": "Не выполнено",
+      "unknown": "Неизвестный исход"
+    }
   },
   "targets": {
     "title": "Цели и неизменяемые snapshots",

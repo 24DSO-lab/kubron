@@ -298,9 +298,31 @@
       </section>
     </section>
     <section v-else-if="tab === 'audit'" class="panel">
-      <h3>{{ t('autonomous.audit.title') }}</h3>
-      <p>{{ t('autonomous.audit.description') }}</p>
-      <button class="btn" type="button" @click="emit('navigate', 'audit')">{{ t('autonomous.audit.open') }}</button>
+      <div class="autonomous-section-head">
+        <div><h3>{{ t('autonomous.audit.title') }}</h3><p class="hint">{{ t('autonomous.audit.description') }}</p></div>
+        <button class="btn btn-secondary" type="button" :disabled="criticalAuditBusy" @click="loadCriticalAudit">{{ t('autonomous.refresh') }}</button>
+      </div>
+      <input v-model.trim="criticalAuditFilter" class="form-input" type="search"
+        :placeholder="t('autonomous.audit.filter')" :aria-label="t('autonomous.audit.filter')" />
+      <p v-if="criticalAuditBusy" class="hint">{{ t('autonomous.audit.loading') }}</p>
+      <ul v-else-if="filteredCriticalAudit.length" class="autonomous-list">
+        <li v-for="entry in filteredCriticalAudit" :key="entry.eventId">
+          <div class="autonomous-policy-row">
+            <div><strong>{{ entry.action }} · {{ t('autonomous.audit.results.' + entry.result) }}</strong>
+              <span>{{ entry.resourceType }} / {{ entry.resourceId }}</span>
+              <span>{{ t('autonomous.audit.actor') }}: {{ entry.actorKind }} · {{ entry.actorId }}</span>
+              <span>{{ entry.occurredAt }} · {{ t('autonomous.audit.expectedRevision') }} {{ entry.expectedRevision }}</span>
+              <span v-if="entry.resourceRevision !== undefined">{{ t('autonomous.audit.resourceRevision') }} {{ entry.resourceRevision }}</span>
+              <span v-if="entry.reasonCode">{{ t('autonomous.audit.reason') }}: {{ entry.reasonCode }}</span>
+              <span v-if="entry.result === 'pending'" class="notice notice-pending">{{ t('autonomous.audit.pendingHelp') }}</span>
+            </div>
+          </div>
+          <details><summary>{{ entry.eventId }} · {{ t('autonomous.audit.requestDigest') }}</summary>
+            <code class="mono">{{ entry.requestDigest }}</code>
+          </details>
+        </li>
+      </ul>
+      <p v-else-if="!criticalAuditBusy" class="hint">{{ t('autonomous.audit.empty') }}</p>
     </section>
     <section v-else-if="tab === 'triggers'" class="panel">
       <div class="autonomous-section-head">
@@ -433,6 +455,16 @@ const runPage = ref<{ items: Array<Record<string, any>>; nextCursor: { createdAt
 const selectedRun = ref<Record<string, any> | null>(null)
 const selectedSteps = ref<Array<Record<string, any>>>([])
 const attemptDetail = ref<unknown>(null)
+const criticalAuditBusy = ref(false)
+const criticalAuditPage = ref<{ items: Array<Record<string, any>> } | null>(null)
+const criticalAuditFilter = ref('')
+const filteredCriticalAudit = computed(() => {
+  const query = criticalAuditFilter.value.toLowerCase()
+  const items = criticalAuditPage.value?.items ?? []
+  if (!query) return items
+  return items.filter(item => [item.eventId, item.action, item.result, item.actorId, item.resourceType, item.resourceId, item.reasonCode]
+    .some(value => String(value ?? '').toLowerCase().includes(query)))
+})
 
 const targetBusy = ref(false)
 const targetGroups = ref<Array<Record<string, any>>>([])
@@ -476,7 +508,7 @@ async function loadConfiguration() {
 }
 async function refresh() {
   loading.value = true; error.value = ''
-  try { await loadOwners(); await loadConfiguration(); await loadRuns(); await loadTargetGroups(); await loadTriggerSources() } catch (e) { error.value = errorText(e) }
+  try { await loadOwners(); await loadConfiguration(); await loadRuns(); await loadTargetGroups(); await loadTriggerSources(); if (tab.value === 'audit') await loadCriticalAudit() } catch (e) { error.value = errorText(e) }
   finally { loading.value = false }
 }
 function selectTab(next: (typeof tabs)[number]['id']) {
@@ -484,6 +516,7 @@ function selectTab(next: (typeof tabs)[number]['id']) {
   if (next === 'triggers') void loadTriggerSources()
   if (next === 'runs') void loadRuns()
   if (next === 'plans') void loadPlanCatalog()
+  if (next === 'audit') void loadCriticalAudit()
 }
 function beginSourceCreate() {
   Object.assign(sourceForm, { id: '', sourceType: '', principalID: '', keyId: '', publicKeyBase64: '', allowedEvents: '[]', mappings: '{}', targetBindings: '{}', maxEventAgeSeconds: 3600, rateLimitPerMinute: 60, state: 'disabled', expectedRevision: 0 })
@@ -547,6 +580,17 @@ async function revokeSource(source: Record<string, any>) {
   } catch (e) { error.value = errorText(e) }
   finally { sourceBusy.value = false }
 }
+async function loadCriticalAudit() {
+  if (!selectedOwner.value) { criticalAuditPage.value = null; return }
+  criticalAuditBusy.value = true
+  try {
+    criticalAuditPage.value = await callApp('ListAutonomousCriticalAudit', ownerPayload(selectedOwner.value), 100) as { items: Array<Record<string, any>> }
+  } catch (e) {
+    error.value = errorText(e)
+    criticalAuditPage.value = null
+  } finally { criticalAuditBusy.value = false }
+}
+
 async function loadRuns(cursor: { createdAt?: string; id?: string } = {}) {
   if (!selectedOwner.value) { runPage.value = null; return }
   runBusy.value = true

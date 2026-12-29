@@ -212,8 +212,23 @@
   },
   "audit": {
     "title": "Audit history",
-    "description": "Autonomous events and configuration changes are available in the shared audit log with its existing filters and permissions.",
-    "open": "Open Audit"
+    "description": "Immutable Critical Audit history for protected Autonomous changes and Plan workflows. Pending outcomes require reconciliation; they are never treated as success.",
+    "open": "Open Audit",
+    "filter": "Filter actions, actors, resources or outcomes",
+    "loading": "Loading critical audit history…",
+    "empty": "No critical audit records are visible in this owner scope.",
+    "actor": "Actor",
+    "expectedRevision": "Expected revision",
+    "resourceRevision": "Resulting revision",
+    "reason": "Reason code",
+    "requestDigest": "Request digest",
+    "pendingHelp": "The durable intent has no confirmed outcome. Do not retry the mutation until it is reconciled.",
+    "results": {
+      "pending": "Pending outcome",
+      "succeeded": "Succeeded",
+      "failed": "Failed",
+      "unknown": "Unknown outcome"
+    }
   },
   "targets": {
     "title": "Targets and immutable snapshots",
