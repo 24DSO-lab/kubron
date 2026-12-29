@@ -118,6 +118,15 @@ func parseAuthorizationConstraints(value AuthorizationConstraintView) (authoriza
 	return out, nil
 }
 
+func containsDesktopTriggerProcessingAction(actions []authorization.OperationAction) bool {
+	for _, action := range actions {
+		if action.OperationID == authorization.ProcessingOperationID || action.ActionID == authorization.ProcessingActionID {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *App) authorizationAdmin(ctx context.Context) (*authorization.Service, identity.ActorRef, string, error) {
 	if a == nil || ctx == nil || ctx.Err() != nil || a.auth == nil || a.criticalAudit == nil {
 		return nil, identity.ActorRef{}, "", authorization.ErrUnavailable
@@ -201,6 +210,9 @@ func (a *App) CreateTechnicalIdentityGrant(ref identity.PrincipalRef, actions []
 	if err := a.authzAny(auth.PermClusterManage, auth.PermUsersManage); err != nil {
 		return AuthorizationGrantView{}, err
 	}
+	if containsDesktopTriggerProcessingAction(actions) {
+		return AuthorizationGrantView{}, authorization.ErrForbidden
+	}
 	expires, err := parseAuthorizationExpiry(expiresAt)
 	if err != nil {
 		return AuthorizationGrantView{}, err
@@ -232,6 +244,9 @@ func (a *App) CreateTechnicalIdentityGrant(ref identity.PrincipalRef, actions []
 func (a *App) UpdateTechnicalIdentityGrant(id string, expectedRevision uint64, actions []authorization.OperationAction, targets authorization.TargetScope, constraints AuthorizationConstraintView, expiresAt string, mutationID string) (AuthorizationGrantView, error) {
 	if err := a.authzAny(auth.PermClusterManage, auth.PermUsersManage); err != nil {
 		return AuthorizationGrantView{}, err
+	}
+	if containsDesktopTriggerProcessingAction(actions) {
+		return AuthorizationGrantView{}, authorization.ErrForbidden
 	}
 	expires, err := parseAuthorizationExpiry(expiresAt)
 	if err != nil {
@@ -325,6 +340,9 @@ func (a *App) CreateTechnicalIdentityDelegation(ownerTeamID string, service iden
 	if err := a.authzAny(auth.PermClusterManage, auth.PermUsersManage); err != nil {
 		return AuthorizationDelegationView{}, err
 	}
+	if containsDesktopTriggerProcessingAction(actions) {
+		return AuthorizationDelegationView{}, authorization.ErrForbidden
+	}
 	expires, err := parseAuthorizationExpiry(expiresAt)
 	if err != nil {
 		return AuthorizationDelegationView{}, err
@@ -356,6 +374,9 @@ func (a *App) CreateTechnicalIdentityDelegation(ownerTeamID string, service iden
 func (a *App) UpdateTechnicalIdentityDelegation(id string, expectedRevision uint64, actions []authorization.OperationAction, targets authorization.TargetScope, constraints AuthorizationConstraintView, expiresAt string, mutationID string) (AuthorizationDelegationView, error) {
 	if err := a.authzAny(auth.PermClusterManage, auth.PermUsersManage); err != nil {
 		return AuthorizationDelegationView{}, err
+	}
+	if containsDesktopTriggerProcessingAction(actions) {
+		return AuthorizationDelegationView{}, authorization.ErrForbidden
 	}
 	expires, err := parseAuthorizationExpiry(expiresAt)
 	if err != nil {
