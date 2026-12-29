@@ -1,0 +1,141 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package app
+
+import (
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/24DSO-lab/kubron/internal/authorization"
+	"github.com/24DSO-lab/kubron/internal/identity"
+	"github.com/24DSO-lab/kubron/internal/target"
+)
+
+func TestDesktopProcessorProvisioningWailsMethodsAreExportedAndRequirePermission(t *testing.T) {
+	methods := []string{
+		"GetDesktopAutonomousProvisioning",
+		"CreateDesktopTriggerProcessorPrincipal",
+		"RevokeDesktopTriggerProcessorPrincipal",
+		"CreateDesktopTriggerProcessingGrant",
+		"RevokeDesktopTriggerProcessingGrant",
+		"SetDesktopTriggerProcessorPrincipal",
+		"CreateDesktopLocalPermissionGrant",
+		"RevokeDesktopLocalPermissionGrant",
+		"ListDesktopLocalPermissionGrants",
+		"CreateDesktopSourceScaleGrant",
+		"BeginDesktopPrincipalCredentialProvisioning",
+		"AnswerDesktopPrincipalCredentialProvisioning",
+		"PollDesktopPrincipalCredentialProvisioning",
+		"CancelDesktopPrincipalCredentialProvisioning",
+	}
+	typ := reflect.TypeOf((*App)(nil))
+	for _, name := range methods {
+		if _, ok := typ.MethodByName(name); !ok {
+			t.Errorf("Wails App does not expose %s", name)
+		}
+	}
+	a := &App{} // no authenticated Desktop session
+	future := time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
+	calls := map[string]func() error{
+		"GetDesktopAutonomousProvisioning": func() error { _, err := a.GetDesktopAutonomousProvisioning(); return err },
+		"CreateDesktopTriggerProcessorPrincipal": func() error { _, err := a.CreateDesktopTriggerProcessorPrincipal("test-processor-create"); return err },
+		"RevokeDesktopTriggerProcessorPrincipal": func() error { _, err := a.RevokeDesktopTriggerProcessorPrincipal("processor-id", 1, "test-processor-revoke"); return err },
+		"CreateDesktopTriggerProcessingGrant": func() error { _, err := a.CreateDesktopTriggerProcessingGrant("processor-id", "cluster-id", future, "test-processing-create"); return err },
+		"RevokeDesktopTriggerProcessingGrant": func() error { _, err := a.RevokeDesktopTriggerProcessingGrant("grant-id", 1, "test-processing-revoke"); return err },
+		"SetDesktopTriggerProcessorPrincipal": func() error { return a.SetDesktopTriggerProcessorPrincipal("processor-id") },
+		"CreateDesktopLocalPermissionGrant": func() error { _, err := a.CreateDesktopLocalPermissionGrant("source-id", "cluster-id", future, "test-local-create"); return err },
+		"RevokeDesktopLocalPermissionGrant": func() error { _, err := a.RevokeDesktopLocalPermissionGrant("grant-id", 1, "test-local-revoke"); return err },
+		"ListDesktopLocalPermissionGrants": func() error { _, err := a.ListDesktopLocalPermissionGrants("source-id"); return err },
+		"CreateDesktopSourceScaleGrant": func() error { _, err := a.CreateDesktopSourceScaleGrant("source-id", "cluster-id", future, "test-source-create"); return err },
+		"BeginDesktopPrincipalCredentialProvisioning": func() error { _, err := a.BeginDesktopPrincipalCredentialProvisioning("source-id", "cluster-id"); return err },
+		"AnswerDesktopPrincipalCredentialProvisioning": func() error { _, err := a.AnswerDesktopPrincipalCredentialProvisioning("session", "event", "source-id", 1, "cluster-id", "binding", 1, "challenge", nil); return err },
+		"PollDesktopPrincipalCredentialProvisioning": func() error { _, err := a.PollDesktopPrincipalCredentialProvisioning("session", "event", "source-id", 1, "cluster-id", "binding", 1, "challenge"); return err },
+		"CancelDesktopPrincipalCredentialProvisioning": func() error { return a.CancelDesktopPrincipalCredentialProvisioning("session", "event", "source-id", 1, "cluster-id", "binding", 1, "challenge") },
+	}
+	for _, name := range methods {
+		t.Run(name, func(t *testing.T) {
+			if err := calls[name](); err == nil {
+				t.Fatalf("%s unexpectedly succeeded without an authenticated administrator", name)
+			}
+		})
+	}
+}
+
+func TestDesktopProcessorProvisioningUsesAuditedServicesAndStrictResourceScope(t *testing.T) {
+	f := newD3Fixture(t)
+	t.Setenv(desktopTriggerProcessorPrincipalEnv, "")
+
+	processor, err := f.app.CreateDesktopTriggerProcessorPrincipal("d3-processor-ui-create")
+	if err != nil {
+		t.Fatalf("create Processor through Desktop application service: %v", err)
+	}
+	if processor.Kind != string(identity.PrincipalService) || processor.OrgID != target.LocalOrgID ||
+		processor.TeamID != "" || processor.State != string(identity.IdentityActive) || processor.Revision == 0 ||
+		processor.DisplayName != desktopTriggerProcessorDisplayName {
+		t.Fatalf("created Processor is not an active local Organization ServicePrincipal: %+v", processor)
+	}
+
+	// The generic Source identity must never be accepted as a Processor.
+	if _, err := f.app.CreateDesktopTriggerProcessingGrant(f.principal.Ref.ID, d3ClusterID,
+		time.Now().UTC().Add(time.Hour).Format(time.RFC3339), "d3-wrong-processor-grant"); err == nil {
+		t.Fatal("processing Grant was created for a non-Processor Source principal")
+	}
+	if _, err := f.app.RevokeDesktopTriggerProcessorPrincipal(f.principal.Ref.ID, f.principal.Revision, "d3-wrong-processor-revoke"); err == nil {
+		t.Fatal("Processor revoke endpoint revoked a non-Processor Source identity")
+	}
+	if _, err := f.app.RevokeDesktopTriggerProcessingGrant(f.grant.ID, f.grant.Revision, "d3-wrong-grant-revoke"); err == nil {
+		t.Fatal("Processor revoke endpoint accepted an unrelated Source Action grant")
+	}
+
+	expires := time.Now().UTC().Add(24 * time.Hour).Format(time.RFC3339)
+	grant, err := f.app.CreateDesktopTriggerProcessingGrant(processor.ID, d3ClusterID, expires, "d3-processor-grant-create")
+	if err != nil {
+		t.Fatalf("create cluster-scoped processing Grant: %v", err)
+	}
+	if grant.Principal.ID != processor.ID || grant.Principal.OrgID != target.LocalOrgID ||
+		grant.Targets.OrgID != target.LocalOrgID || len(grant.Targets.ClusterIDs) != 1 ||
+		grant.Targets.ClusterIDs[0] != d3ClusterID || len(grant.Targets.TeamIDs) != 0 ||
+		len(grant.Targets.Namespaces) != 0 || len(grant.Targets.Objects) != 0 ||
+		len(grant.Actions) != 1 || grant.Actions[0].OperationID != authorization.ProcessingOperationID ||
+		grant.Actions[0].ActionID != authorization.ProcessingActionID || grant.State != string(authorization.GrantActive) ||
+		grant.Revision == 0 || grant.ExpiresAt == "" {
+		t.Fatalf("processing Grant is broader than the reserved action/cluster scope: %+v", grant)
+	}
+
+	if err := f.app.SetDesktopTriggerProcessorPrincipal(processor.ID); err != nil {
+		t.Fatalf("save Processor selection through Desktop configuration service: %v", err)
+	}
+	state, err := f.app.GetDesktopAutonomousProvisioning()
+	if err != nil {
+		t.Fatalf("read Desktop Processor provisioning state: %v", err)
+	}
+	if state.ConfiguredProcessorPrincipalID != processor.ID || state.ActiveProcessorPrincipalID != "" ||
+		!state.RestartRequired {
+		t.Fatalf("saved Processor selection/lifecycle state is inaccurate: %+v", state)
+	}
+	found := false
+	for _, item := range state.ProcessorIdentities {
+		if item.ID == processor.ID { found = true }
+	}
+	if !found { t.Fatal("Processor identity is absent from provisioning state") }
+	found = false
+	for _, item := range state.ProcessingGrants {
+		if item.ID == grant.ID { found = true }
+	}
+	if !found { t.Fatal("processing Grant is absent from provisioning state") }
+
+	// Revocation is compare-and-swap: a stale revision must not mutate the Grant.
+	if _, err := f.app.RevokeDesktopTriggerProcessingGrant(grant.ID, grant.Revision+1, "d3-processor-grant-stale"); err == nil {
+		t.Fatal("stale processing Grant revision unexpectedly revoked the Grant")
+	}
+	revokedGrant, err := f.app.RevokeDesktopTriggerProcessingGrant(grant.ID, grant.Revision, "d3-processor-grant-revoke")
+	if err != nil || revokedGrant.State != string(authorization.GrantRevoked) {
+		t.Fatalf("revoke processing Grant through audited service: state=%s err=%v", revokedGrant.State, err)
+	}
+	revokedIdentity, err := f.app.RevokeDesktopTriggerProcessorPrincipal(processor.ID, processor.Revision, "d3-processor-identity-revoke")
+	if err != nil || revokedIdentity.State != string(identity.IdentityRevoked) {
+		t.Fatalf("revoke Processor through audited identity service: state=%s err=%v", revokedIdentity.State, err)
+	}
+}
