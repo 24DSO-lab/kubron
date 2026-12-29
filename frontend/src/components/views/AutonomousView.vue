@@ -642,6 +642,10 @@ async function ownerChanged() {
   authorizationDiagnosticsBusy.value = false
   localPermissionDiagnosticsBusy.value = false
   criticalAuditBusy.value = false
+  receiptsBusy.value = false
+  triggerReceipts.value = []
+  selectedTriggerSource.value = null
+  sourceEditing.value = false
   configuration.value = null
   authorizationGrants.value = []
   localPermissionGrants.value = []
@@ -777,11 +781,18 @@ function beginSourceEdit(source: Record<string, any>) {
   sourceEditing.value = true
 }
 async function loadTriggerReceipts(source: Record<string, any>) {
+  const generation = ownerScopeGeneration.value
+  const key = selectedOwnerKey.value
+  const sourceID = String(source.id ?? '')
+  const isCurrent = () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value &&
+    String(selectedTriggerSource.value?.id ?? '') === sourceID
   selectedTriggerSource.value = source
   receiptsBusy.value = true; triggerReceipts.value = []
-  try { triggerReceipts.value = await callApp('ListWebTriggerReceipts', source.id, 50) as Array<Record<string, any>> }
-  catch (e) { error.value = errorText(e) }
-  finally { receiptsBusy.value = false }
+  try {
+    const receipts = await callApp('ListWebTriggerReceipts', sourceID, 50) as Array<Record<string, any>>
+    if (isCurrent()) triggerReceipts.value = receipts
+  } catch (e) { if (isCurrent()) error.value = errorText(e) }
+  finally { if (isCurrent()) receiptsBusy.value = false }
 }
 async function openReceiptPlan(receipt: Record<string, any>) {
   if (!receipt.planId) return
@@ -959,27 +970,43 @@ async function deactivateTargetGroup(group: Record<string, any>) {
   finally { targetBusy.value = false }
 }
 async function previewTargetGroup(group: Record<string, any>) {
+  const generation = ownerScopeGeneration.value
+  const key = selectedOwnerKey.value
+  const isCurrent = () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value
   targetBusy.value = true; error.value = ''; targetReport.value = null
-  try { targetReport.value = await callApp('PreviewAutonomousTargetGroup', group.ID, group.Revision) }
-  catch (e) { error.value = errorText(e) }
-  finally { targetBusy.value = false }
+  try {
+    const report = await callApp('PreviewAutonomousTargetGroup', group.ID, group.Revision)
+    if (isCurrent()) targetReport.value = report
+  } catch (e) { if (isCurrent()) error.value = errorText(e) }
+  finally { if (isCurrent()) targetBusy.value = false }
 }
 async function createTargetSnapshot(group: Record<string, any>) {
+  const generation = ownerScopeGeneration.value
+  const key = selectedOwnerKey.value
+  const isCurrent = () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value
   targetBusy.value = true; error.value = ''; targetSnapshot.value = null
   try {
-    targetSnapshot.value = await callApp('CreateAutonomousTargetSnapshot', group.ID, group.Revision) as Record<string, any>
-    snapshotLookupID.value = String(targetSnapshot.value.ID ?? '')
+    const snapshot = await callApp('CreateAutonomousTargetSnapshot', group.ID, group.Revision) as Record<string, any>
+    if (!isCurrent()) return
+    targetSnapshot.value = snapshot
+    snapshotLookupID.value = String(snapshot.ID ?? '')
     planSnapshotID.value = snapshotLookupID.value
-  } catch (e) { error.value = errorText(e) }
-  finally { targetBusy.value = false }
+  } catch (e) { if (isCurrent()) error.value = errorText(e) }
+  finally { if (isCurrent()) targetBusy.value = false }
 }
 async function loadTargetSnapshot() {
+  const generation = ownerScopeGeneration.value
+  const key = selectedOwnerKey.value
+  const snapshotID = snapshotLookupID.value
+  const isCurrent = () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value && snapshotID === snapshotLookupID.value
   targetBusy.value = true; error.value = ''
   try {
-    targetSnapshot.value = await callApp('GetAutonomousTargetSnapshot', snapshotLookupID.value) as Record<string, any>
-    planSnapshotID.value = String(targetSnapshot.value.ID ?? snapshotLookupID.value)
-  } catch (e) { targetSnapshot.value = null; error.value = errorText(e) }
-  finally { targetBusy.value = false }
+    const snapshot = await callApp('GetAutonomousTargetSnapshot', snapshotID) as Record<string, any>
+    if (!isCurrent()) return
+    targetSnapshot.value = snapshot
+    planSnapshotID.value = String(snapshot.ID ?? snapshotLookupID.value)
+  } catch (e) { if (isCurrent()) { targetSnapshot.value = null; error.value = errorText(e) } }
+  finally { if (isCurrent()) targetBusy.value = false }
 }
 function operationKey(operation: CatalogOperation) { return operation.id + '@' + operation.version }
 function actionKey(action: CatalogAction) { return action.id + '@' + action.version }
