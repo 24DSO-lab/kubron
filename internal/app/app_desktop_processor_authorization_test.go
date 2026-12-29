@@ -110,12 +110,16 @@ func TestDesktopProcessorProvisioningUsesAuditedServicesAndStrictResourceScope(t
 	if err := f.app.SetDesktopTriggerProcessorPrincipal(processor.ID); err != nil {
 		t.Fatalf("save Processor selection through Desktop configuration service: %v", err)
 	}
+	// Model the process that loaded this Processor before its processing Grant was
+	// created: the grant is now valid, but the worker was not composed at startup.
+	f.app.triggerProcessorActiveID = processor.ID
+	f.app.triggerProcessorReason = "processing_grant_unavailable"
 	state, err := f.app.GetDesktopAutonomousProvisioning()
 	if err != nil {
 		t.Fatalf("read Desktop Processor provisioning state: %v", err)
 	}
-	if state.ConfiguredProcessorPrincipalID != processor.ID || state.ActiveProcessorPrincipalID != "" ||
-		!state.RestartRequired {
+	if state.ConfiguredProcessorPrincipalID != processor.ID || state.ActiveProcessorPrincipalID != processor.ID ||
+		!state.RestartRequired || state.WorkerRunning || state.WorkerReason != "restart_required" {
 		t.Fatalf("saved Processor selection/lifecycle state is inaccurate: %+v", state)
 	}
 	found := false
