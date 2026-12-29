@@ -409,7 +409,6 @@ func firstStmtPermission(stmt ast.Stmt, t *testing.T, method string) (Permission
 	return found, has
 }
 
-
 // Scoped Web APIs use owner/session-aware services instead of the active-cluster permission gate.
 // Keep these exact authorization dependencies visible in source so a helper cannot silently become a bypass.
 func TestScopedAuthorizationHelpersAreBackedByOwnerOrSessionChecks(t *testing.T) {
