@@ -72,13 +72,13 @@
       "principal-stale": "Principal revision changed"
     },
     "localPermissionTitle": "LocalPermissionGrant expiry (metadata only)",
-    "localPermissionScope": "Organization-owned ServicePrincipals and Organization-owned clusters only. Team-owned cluster grants are available only in the matching Team scope.",
+    "localPermissionScope": "This read-only diagnostic lists LocalPermissionGrants for Organization-owned ServicePrincipals on Organization-owned clusters. Team-owned cluster grants are not included in this Overview.",
     "localPermissionUnexpired": "Not expired",
     "localPermissionExpiring": "Expires within 7 days",
     "localPermissionExpired": "Expired",
     "localPermissionRevoked": "Revoked",
     "noLocalPermissionGrants": "No LocalPermissionGrants were returned for Organization-owned clusters.",
-    "localPermissionTeamScopeUnavailable": "LocalPermissionGrant diagnostics for Team-owned clusters require the corresponding Organization-owned ServicePrincipal scope."
+    "localPermissionTeamScopeUnavailable": "LocalPermissionGrants are attached to Organization-owned ServicePrincipals. Team-owned cluster grants are not enumerated in this Overview and remain unknown here."
   },
   "policies": {
     "title": "Policies",

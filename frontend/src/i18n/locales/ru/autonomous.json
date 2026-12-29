@@ -72,13 +72,13 @@
       "principal-stale": "Ревизия identity изменилась"
     },
     "localPermissionTitle": "Срок действия LocalPermissionGrant (только метаданные)",
-    "localPermissionScope": "Только ServicePrincipal уровня Organization и кластеры, принадлежащие Organization. Grants для кластеров Team доступны только в соответствующей области Team.",
+    "localPermissionScope": "Эта диагностика только для чтения показывает LocalPermissionGrant для ServicePrincipal уровня Organization на кластерах Organization. Grants кластеров Team в этот обзор не входят.",
     "localPermissionUnexpired": "Не истёк",
     "localPermissionExpiring": "Истекает в течение 7 дней",
     "localPermissionExpired": "Истёк",
     "localPermissionRevoked": "Отозван",
     "noLocalPermissionGrants": "Для кластеров Organization LocalPermissionGrant не найдены.",
-    "localPermissionTeamScopeUnavailable": "Для диагностики LocalPermissionGrant кластеров Team требуется соответствующая область ServicePrincipal уровня Organization."
+    "localPermissionTeamScopeUnavailable": "LocalPermissionGrant привязаны к ServicePrincipal уровня Organization. Grants кластеров Team в этом обзоре не перечисляются и остаются неизвестными."
   },
   "policies": {
     "title": "Политики",

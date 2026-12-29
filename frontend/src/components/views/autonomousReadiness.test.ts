@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from 'vitest'
-import { summarizeAutonomyConfiguration, summarizeLocalPermissionGrants } from './autonomousReadiness'
+import { summarizeAutonomyConfiguration } from './autonomousReadiness'
 describe('summarizeAutonomyConfiguration', () => {
   it('counts active configuration and resolves binding Profile state', () => {
     const result = summarizeAutonomyConfiguration({

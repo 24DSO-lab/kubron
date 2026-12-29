@@ -72,13 +72,13 @@
       "principal-stale": "主体版本已更改"
     },
     "localPermissionTitle": "LocalPermissionGrant 到期时间（仅元数据）",
-    "localPermissionScope": "仅显示 Organization 所有的 ServicePrincipal 和 Organization 所有的集群。Team 集群授权仅在对应的 Team 范围内提供。",
+    "localPermissionScope": "此只读诊断仅显示 Organization 所有 ServicePrincipal 在 Organization 所有集群上的 LocalPermissionGrant。Team 集群授权不会显示在此概览中。",
     "localPermissionUnexpired": "未到期",
     "localPermissionExpiring": "将在 7 天内到期",
     "localPermissionExpired": "已到期",
     "localPermissionRevoked": "已撤销",
     "noLocalPermissionGrants": "未找到 Organization 所有集群的 LocalPermissionGrant。",
-    "localPermissionTeamScopeUnavailable": "诊断 Team 集群的 LocalPermissionGrant 需要对应的 Organization ServicePrincipal 范围。"
+    "localPermissionTeamScopeUnavailable": "LocalPermissionGrant 绑定到 Organization 所有的 ServicePrincipal。此概览不会枚举 Team 集群授权，因此其状态仍为未知。"
   },
   "policies": {
     "title": "策略",
