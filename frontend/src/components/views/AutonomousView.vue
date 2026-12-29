@@ -670,7 +670,7 @@ async function loadAuthorizationDiagnostics() {
     authorizationDiagnosticsError.value = errorText(e)
     if (owner.kind === 'organization') localPermissionDiagnosticsError.value = errorText(e)
     authorizationDiagnosticsBusy.value = false
-    return
+    principals = []
   }
   try {
     const batches = await Promise.all(principals.map(async principal => {
