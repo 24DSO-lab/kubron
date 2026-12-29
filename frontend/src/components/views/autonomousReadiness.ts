@@ -25,6 +25,7 @@ export function summarizeAutonomyConfiguration(configuration: ConfigurationLike)
 export interface AuthorizationGrantDiagnostic {
   id: string
   principalID: string
+  clusterID: string
   principalState: string
   state: string
   expiresAt: string
@@ -56,6 +57,7 @@ export function summarizeAuthorizationGrants(grants: Array<Record<string, unknow
     return {
       id: String(field(grant, 'ID', 'id') ?? ''),
       principalID: String(grant.principalID ?? ''),
+      clusterID: String(field(grant, 'ClusterID', 'clusterId') ?? ''),
       principalState,
       state,
       expiresAt: rawExpiry,
