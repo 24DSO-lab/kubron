@@ -382,7 +382,9 @@ const expectedReplicas = ref(1)
 const desiredReplicas = ref(2)
 const pendingDraft = ref<{ ID: string; Revision: number } | null>(null)
 function targetOwnerPayload(owner: OwnerOption) { return { Kind: owner.kind, OrgID: owner.orgId, TeamID: owner.teamId ?? '' } }
-\nconst canManagePolicies = computed(() => can(Perm.UsersManage) || can(Perm.ClusterManage))
+
+
+const canManagePolicies = computed(() => can(Perm.UsersManage) || can(Perm.ClusterManage))
 const canOperate = computed(() => can(Perm.Operate))
 const selectedOwner = computed(() => owners.value.find(x => ownerKey(x) === selectedOwnerKey.value) ?? null)
 const organizationOwner = computed(() => owners.value.find(x => x.kind === 'organization') ?? null)

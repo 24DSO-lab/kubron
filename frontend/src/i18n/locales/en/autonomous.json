@@ -60,7 +60,8 @@
     "editTitle": "Edit profile",
     "createTitle": "Create profile",
     "confirmDeactivate": "Deactivate this profile? The change is audited and cannot be undone.",
-    "deactivated": "Profile deactivated."
+    "deactivated": "Profile deactivated.",
+    "title": "Autonomous profiles"
   },
   "bindings": {
     "create": "Create binding",
@@ -76,7 +77,8 @@
     "namespace": "Namespace",
     "targetGroupID": "Target Group ID",
     "confirmDeactivate": "Deactivate this profile binding? The change is audited and cannot be undone.",
-    "deactivated": "Profile binding deactivated."
+    "deactivated": "Profile binding deactivated.",
+    "title": "Profile bindings"
   },
   "identities": {
     "title": "Execution identities and Action Grants",
