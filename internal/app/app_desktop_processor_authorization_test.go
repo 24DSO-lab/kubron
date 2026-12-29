@@ -8,6 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"context"
+	"errors"
+
 	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/target"
@@ -137,5 +140,64 @@ func TestDesktopProcessorProvisioningUsesAuditedServicesAndStrictResourceScope(t
 	revokedIdentity, err := f.app.RevokeDesktopTriggerProcessorPrincipal(processor.ID, processor.Revision, "d3-processor-identity-revoke")
 	if err != nil || revokedIdentity.State != string(identity.IdentityRevoked) {
 		t.Fatalf("revoke Processor through audited identity service: state=%s err=%v", revokedIdentity.State, err)
+	}
+}
+
+
+type desktopProcessorGrantReader struct {
+	grants []authorization.Grant
+	err    error
+}
+
+func (r desktopProcessorGrantReader) ListGrants(context.Context, identity.PrincipalRef) ([]authorization.Grant, error) {
+	return r.grants, r.err
+}
+
+func TestDesktopTriggerProcessingGrantRequiresActiveUnexpiredAuditedReservedScope(t *testing.T) {
+	f := newD3Fixture(t)
+	processor, err := f.app.CreateDesktopTriggerProcessorPrincipal("d3-processor-grant-validation-principal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := f.app.CreateDesktopTriggerProcessingGrant(processor.ID, d3ClusterID,
+		time.Now().UTC().Add(time.Hour).Format(time.RFC3339), "d3-processor-grant-validation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	service, _, err := f.app.desktopProcessorAuthorizationService(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, err := service.GetGrant(ctx, view.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outcomes, ok := f.app.criticalAudit.(authorization.OutcomeReader)
+	if !ok {
+		t.Fatal("Critical Audit recorder does not expose authoritative outcomes")
+	}
+	if err := verifyDesktopTriggerProcessorProcessingGrant(ctx, desktopProcessorGrantReader{grants: []authorization.Grant{grant}},
+		outcomes, processor.ID, time.Now().UTC()); err != nil {
+		t.Fatalf("valid Processor processing grant rejected: %v", err)
+	}
+	cases := map[string]authorization.Grant{
+		"expired": func() authorization.Grant { x := grant; x.ExpiresAt = time.Now().UTC().Add(-time.Minute); return x }(),
+		"revoked": func() authorization.Grant { x := grant; x.State = authorization.GrantRevoked; return x }(),
+		"wrong action": func() authorization.Grant { x := grant; x.Actions = []authorization.OperationAction{{OperationID: "kubernetes.deployment.scale", ActionID: "kubernetes.deployment.scale"}}; return x }(),
+		"team scope": func() authorization.Grant { x := grant; x.Targets.TeamIDs = []string{"team-unexpected"}; return x }(),
+		"missing audit": func() authorization.Grant { x := grant; x.LastAuditEventID = ""; return x }(),
+	}
+	for name, candidate := range cases {
+		t.Run(name, func(t *testing.T) {
+			if err := verifyDesktopTriggerProcessorProcessingGrant(ctx, desktopProcessorGrantReader{grants: []authorization.Grant{candidate}},
+				outcomes, processor.ID, time.Now().UTC()); err == nil {
+				t.Fatal("invalid Processor processing grant was accepted")
+			}
+		})
+	}
+	if err := verifyDesktopTriggerProcessorProcessingGrant(ctx, desktopProcessorGrantReader{err: errors.New("authorization store unavailable")},
+		outcomes, processor.ID, time.Now().UTC()); err == nil {
+		t.Fatal("unavailable authorization store must fail closed")
 	}
 }

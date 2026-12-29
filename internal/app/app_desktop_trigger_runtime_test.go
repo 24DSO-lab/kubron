@@ -74,6 +74,11 @@ func TestDesktopTriggerProcessorRequiresAuditedOrganizationServicePrincipal(t *t
 			copy.State = identity.IdentityRevoked
 			return copy
 		}(), outcomes: outcomes},
+		"suspended principal": {id: ref.ID, principal: func() identity.Identity {
+			copy := principal
+			copy.State = identity.IdentitySuspended
+			return copy
+		}(), outcomes: outcomes},
 		"missing audit outcome": {id: ref.ID, principal: principal, outcomes: desktopTriggerOutcomeReader{err: errors.New("audit unavailable")}},
 		"stale audit revision": {id: ref.ID, principal: principal, outcomes: desktopTriggerOutcomeReader{outcome: func() audit.CriticalOutcome {
 			copy := outcome
