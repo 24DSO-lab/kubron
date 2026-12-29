@@ -85,7 +85,8 @@
     "runCreated": "已收到 Run 创建回执。",
     "confirmApprove": "以 Reviewer 身份批准此不可变 Plan？服务器将强制执行审批职责分离。",
     "confirmReject": "拒绝此不可变 Plan？决定将以追加方式记录并审计。",
-    "confirmRun": "根据此已提交 Plan 创建 Run？Run Engine 将执行全部安全检查。"
+    "confirmRun": "根据此已提交 Plan 创建 Run？Run Engine 将执行全部安全检查。",
+    "commitIDUnavailable": "Plan commit 响应未返回 Plan ID。重试前请检查 Plan 历史记录。"
   },
   "triggers": {
     "explanation": "配置组织级 Trigger source。Source principal、Action Grant 和 credential binding 相互独立，需在 Technical identities 中分别配置。",
@@ -136,7 +137,8 @@
     "enabled": "已启用",
     "disabled": "已禁用",
     "securityNote": "这里只存储公钥。ServicePrincipal 必须处于 active 状态且属于 Organization。Action Grant 和 credential binding 需单独配置。创建时保持禁用，验证配置后再启用。",
-    "revoked": "Trigger source 已撤销。"
+    "revoked": "Trigger source 已撤销。",
+    "title": "Trigger 来源"
   },
   "loading": "正在加载…",
   "yes": "是",

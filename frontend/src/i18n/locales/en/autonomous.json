@@ -85,7 +85,8 @@
     "runCreated": "Run creation receipt received.",
     "confirmApprove": "Approve this immutable Plan as a reviewer? The server will enforce reviewer separation.",
     "confirmReject": "Reject this immutable Plan? The decision is append-only and audited.",
-    "confirmRun": "Create a Run from this committed Plan? The Run Engine will perform all execution checks."
+    "confirmRun": "Create a Run from this committed Plan? The Run Engine will perform all execution checks.",
+    "commitIDUnavailable": "The Plan commit result did not include a Plan ID. Check the Plan history before retrying."
   },
   "triggers": {
     "explanation": "Configure organization-owned Trigger sources. Source principal, Action Grant and credential binding remain separate and must be prepared on Technical identities.",
@@ -136,7 +137,8 @@
     "enabled": "Enabled",
     "disabled": "Disabled",
     "securityNote": "Only a public key is stored. The ServicePrincipal must be active and Organization-owned. Configure its Action Grant and credential binding separately. Create the source disabled, verify configuration, then enable it.",
-    "revoked": "Trigger source revoked."
+    "revoked": "Trigger source revoked.",
+    "title": "Trigger sources"
   },
   "loading": "Loading…",
   "yes": "Yes",

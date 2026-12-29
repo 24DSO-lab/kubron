@@ -85,7 +85,8 @@
     "runCreated": "Получен receipt создания Run.",
     "confirmApprove": "Одобрить этот неизменяемый Plan как reviewer? Сервер проверит разделение полномочий.",
     "confirmReject": "Отклонить этот неизменяемый Plan? Решение будет добавлено в аудит и историю.",
-    "confirmRun": "Создать Run по этому committed Plan? Run Engine выполнит все проверки исполнения."
+    "confirmRun": "Создать Run по этому committed Plan? Run Engine выполнит все проверки исполнения.",
+    "commitIDUnavailable": "Ответ commit не содержит Plan ID. Проверьте историю Plans перед повторной попыткой."
   },
   "triggers": {
     "explanation": "Настройка Trigger sources организации. Source principal, Action Grant и credential binding разделены и настраиваются отдельно в Technical identities.",
@@ -136,7 +137,8 @@
     "enabled": "Включён",
     "disabled": "Отключён",
     "securityNote": "Хранится только публичный ключ. ServicePrincipal должен быть активным и принадлежать Organization. Action Grant и credential binding настраиваются отдельно. Создайте source отключённым, проверьте конфигурацию и только затем включите.",
-    "revoked": "Trigger source отозван."
+    "revoked": "Trigger source отозван.",
+    "title": "Источники Trigger"
   },
   "loading": "Загрузка…",
   "yes": "Да",
