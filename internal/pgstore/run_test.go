@@ -415,8 +415,8 @@ func TestRunStepMigrationIsRegisteredAndReversible(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(migrations) != 42 || migrations[len(migrations)-1].Version != 42 || migrations[len(migrations)-1].Name != "local_permission_grants" {
-		t.Fatalf("expected active migrations 0001..0042 ending in local permission grants, got %d migrations", len(migrations))
+	if len(migrations) != 43 || migrations[len(migrations)-1].Version != 43 || migrations[len(migrations)-1].Name != "critical_audit_owner_pagination" {
+		t.Fatalf("expected active migrations 0001..0043 ending in critical audit owner pagination, got %d migrations", len(migrations))
 	}
 	var runName, runUp, runDown string
 	var organizationClusterName, organizationClusterUp, organizationClusterDown string
