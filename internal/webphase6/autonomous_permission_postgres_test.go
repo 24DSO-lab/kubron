@@ -31,6 +31,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/run/engine"
 	"github.com/24DSO-lab/kubron/internal/run/engine/production"
 	"github.com/24DSO-lab/kubron/internal/run/guardrails"
+	"github.com/24DSO-lab/kubron/internal/secretbox"
 	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/target"
 	"github.com/24DSO-lab/kubron/internal/trigger"
@@ -53,6 +54,7 @@ type autonomousPermissionConnections struct {
 
 type autonomousPermissionFixture struct {
 	pg                 *pgstore.Store
+	keys               *secretbox.Keyring
 	dsn                string
 	owner              plan.OwnerScope
 	catalog            *actioncatalog.Catalog
@@ -481,10 +483,124 @@ func newAutonomousPermissionFixture(t *testing.T, localPermissionTTL time.Durati
 	if err != nil {
 		t.Fatalf("open production Run repository: %v", err)
 	}
-	return &autonomousPermissionFixture{pg: pg, dsn: dsn, owner: plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: pg.OrgID()},
+	return &autonomousPermissionFixture{pg: pg, keys: keys, dsn: dsn, owner: plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: pg.OrgID()},
 		catalog: catalog, processing: processing, processor: processor, plans: plans, runs: runs, boundary: composition.Boundary,
 		runRepo: runRepo, connections: connections, targets: targets, processorPrincipal: processorPrincipal,
 		source: source, triggerID: triggerID, localPermission: localGrant}
+}
+
+// TestPostgresAutonomousReceiptWorkerRecoversAfterProcessorProcessRestart proves that a
+// process which loses its lease after durable Plan/Run creation can be replaced by a newly
+// composed PostgreSQL-backed Worker without duplicating either record.
+func TestPostgresAutonomousReceiptWorkerRecoversAfterProcessorProcessRestart(t *testing.T) {
+	fx := newAutonomousPermissionFixture(t, time.Minute)
+	ctx := context.Background()
+
+	// Simulate the old process completing both durable writes, then crashing before
+	// Worker.Complete can persist the receipt handoff.
+	first, err := processAutonomousPermissionHandoff(t, fx)
+	if err != nil {
+		t.Fatalf("initial durable handoff: %v", err)
+	}
+	if first.Validate() != nil {
+		t.Fatalf("initial handoff is invalid: %+v", first)
+	}
+
+	// Let PostgreSQL, rather than a test double, expose the abandoned lease to recovery.
+	pool, err := pgxpool.New(ctx, fx.dsn)
+	if err != nil {
+		t.Fatalf("open lease-expiry connection: %v", err)
+	}
+	defer pool.Close()
+	if _, err := pool.Exec(ctx, `
+		UPDATE trigger_inbox
+		SET document=jsonb_set(document, '{receipt,LeaseUntil}', to_jsonb(clock_timestamp() - interval '1 second')),
+		    updated_at=clock_timestamp()
+		WHERE organization_id=$1 AND source_id=$2 AND trigger_id=$3
+	`, fx.owner.OrganizationID, fx.source.ID, fx.triggerID); err != nil {
+		t.Fatalf("expire abandoned receipt lease: %v", err)
+	}
+
+	// Reopen the store and rebuild every process-owned service. The new Worker has no
+	// in-memory receipt, Plan, Run, or processor state from the first generation.
+	restartedPG, err := pgstore.Open(ctx, fx.dsn, fx.keys)
+	if err != nil {
+		t.Fatalf("reopen PostgreSQL store: %v", err)
+	}
+	defer restartedPG.Close()
+	verifier, err := NewPostgresAutonomousProcessingVerifier(restartedPG,
+		map[string]string{fx.owner.OrganizationID: fx.processorPrincipal.Ref.ID})
+	if err != nil {
+		t.Fatalf("recompose PostgreSQL processing verifier: %v", err)
+	}
+	identities, err := app.NewWebExecutionIdentityService(restartedPG)
+	if err != nil {
+		t.Fatalf("recompose execution identities: %v", err)
+	}
+	broker, err := app.BuildBroker(app.BrokerOptions{
+		Keyring: fx.keys, Store: restartedPG.Credentials(), Challenges: restartedPG.Challenges(),
+		Identities: identities, Audit: restartedPG.CriticalRecorder(),
+	})
+	if err != nil {
+		t.Fatalf("recompose credential broker: %v", err)
+	}
+	defer broker.Close()
+	objectReader, err := NewPlanBoundPrincipalTargetReader(PlanBoundPrincipalTargetReaderDeps{
+		Identities: identities, Credentials: broker, Broker: broker, Connections: fx.connections,
+		BuildPlan: func(context.Context, credential.Broker, identity.PrincipalRef, string, string, uint64) (k8s.ConnPlan, error) {
+			return k8s.ConnPlan{}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("recompose Plan-bound target reader: %v", err)
+	}
+	targets, err := NewAutonomousTargetResolver(AutonomousTargetResolverDeps{
+		Snapshots: restartedPG, Owners: store.NewTargetOwnership(store.FromPostgres(restartedPG)), Objects: objectReader,
+	})
+	if err != nil {
+		t.Fatalf("recompose Autonomous Target Resolver: %v", err)
+	}
+	plans, runs, err := app.NewWebAutonomousServices(restartedPG, fx.catalog, "lane-g-deployment",
+		map[string]string{fx.owner.OrganizationID: fx.processorPrincipal.Ref.ID}, targets, verifier)
+	if err != nil {
+		t.Fatalf("recompose Autonomous Plan/Run services: %v", err)
+	}
+	processor, err := phase6handoff.New(plans, runs, verifier)
+	if err != nil {
+		t.Fatalf("recompose receipt processor: %v", err)
+	}
+	backend := restartedPG.TriggerBackend()
+	ingress := &trigger.Ingress{Registry: backend, Inbox: backend}
+	worker := &trigger.Worker{
+		Ingress: ingress, Pending: backend, Processor: processor,
+		WorkerID: "lane-g-worker-restarted", Lease: time.Minute, BatchSize: 10,
+	}
+	if processed, err := worker.Tick(ctx); err != nil || processed != 1 {
+		t.Fatalf("restarted Worker must reclaim and complete the receipt: processed=%d err=%v", processed, err)
+	}
+
+	stored, err := backend.GetReceiptByID(ctx, fx.owner.OrganizationID, fx.processing.Receipt().ID)
+	if err != nil || stored.State != trigger.ReceiptCompleted || stored.FencingEpoch != fx.processing.FencingEpoch()+1 ||
+		stored.PlanID != first.PlanID || stored.PlanDigest != first.PlanDigest || stored.RunID != first.RunID {
+		t.Fatalf("recovered receipt must point to the original durable handoff: receipt=%+v err=%v", stored, err)
+	}
+	restartedRuns, err := restartedPG.RunRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, _, err := restartedRuns.ListRuns(ctx, run.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: fx.owner.OrganizationID},
+		run.RunFilter{}, run.PageCursor{}, 20)
+	if err != nil || len(items) != 1 || string(items[0].ID()) != first.RunID {
+		t.Fatalf("restart recovery must retain exactly one original Run: runs=%d err=%v", len(items), err)
+	}
+	commits, err := restartedPG.PlanRepository()
+	if err != nil {
+		t.Fatal(err)
+	}
+	committed, err := commits.GetPlan(ctx, fx.owner, first.PlanID)
+	if err != nil || committed.Digest != first.PlanDigest {
+		t.Fatalf("restart recovery must retain the original committed Plan: plan=%+v err=%v", committed, err)
+	}
 }
 
 func autonomousCommitKey(owner plan.OwnerScope, receiptID string) string {
