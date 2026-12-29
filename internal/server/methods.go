@@ -9,6 +9,14 @@ package server
 // или в deniedMethods (см. TestEveryAppMethodIsClassified). Каждый метод по-прежнему сам
 // проверяет права через authz.
 var allowedMethods = []string{
+	"ListAutonomousTargetGroups",
+	"GetAutonomousTargetGroup",
+	"CreateAutonomousTargetGroup",
+	"UpdateAutonomousTargetGroup",
+	"DeactivateAutonomousTargetGroup",
+	"PreviewAutonomousTargetGroup",
+	"CreateAutonomousTargetSnapshot",
+	"GetAutonomousTargetSnapshot",
 	"ListAutonomousRuns",
 	"GetAutonomousRun",
 	"ListAutonomousRunSteps",
