@@ -301,9 +301,18 @@ const eligibleClusters = computed(() => {
   return clusters.value.filter((c: ClusterStatus) => owner.kind === 'team' ? c.teamId === owner.teamId : !c.teamId)
 })
 
-function isProcessorIdentity(item: TechnicalIdentity) { return isDesktopProcessorIdentity(item, processorIdentityIDs.value) }
-function isSourceIdentity(item: TechnicalIdentity) { return isDesktopSourceIdentity(item, processorIdentityIDs.value) }
-function roleKey(item: TechnicalIdentity) { return technicalIdentityRole(item, processorIdentityIDs.value) }
+function isProcessorIdentity(item: TechnicalIdentity) {
+  return isDesktop.value && processorProvisioningLoaded.value &&
+    isDesktopProcessorIdentity(item, processorIdentityIDs.value)
+}
+function isSourceIdentity(item: TechnicalIdentity) {
+  return isDesktop.value && processorProvisioningLoaded.value &&
+    isDesktopSourceIdentity(item, processorIdentityIDs.value)
+}
+function roleKey(item: TechnicalIdentity) {
+  if (!isDesktop.value || !processorProvisioningLoaded.value) return item.kind === 'team' ? 'team' : 'service'
+  return technicalIdentityRole(item, processorIdentityIDs.value)
+}
 function ownerKey(owner: OwnerScope) { return owner.kind === 'team' ? `team:${owner.teamId}` : `organization:${owner.orgId}` }
 function ownerLabel(owner: OwnerScope) { return owner.kind === 'team' ? t('technicalIdentities.teamScope', { id: owner.teamId }) : t('technicalIdentities.organizationScope') }
 function kindLabel(kind: string) { return kind === 'team' ? t('technicalIdentities.kind.team') : t('technicalIdentities.kind.service') }
