@@ -154,8 +154,8 @@ func (b *AuthorizationBackend) ListLocalPermissionGrantsByOwnerScope(ctx context
 	}
 	rows, err := b.s.pool.Query(ctx, `SELECT g.document
 		FROM local_permission_grants g
-		LEFT JOIN clusters c ON c.id=g.cluster_id AND c.org_id=g.org_id
-		WHERE g.org_id=$1 AND (c.id IS NULL OR COALESCE(c.team_id,'')=$2)
+		JOIN clusters c ON c.id=g.cluster_id AND c.org_id=g.org_id
+		WHERE g.org_id=$1 AND COALESCE(c.team_id,'')=$2
 		ORDER BY g.grant_id`, orgID, ownerTeamID)
 	if err != nil {
 		return nil, authorization.ErrUnavailable
