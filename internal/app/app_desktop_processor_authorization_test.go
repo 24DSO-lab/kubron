@@ -42,7 +42,7 @@ func TestDesktopProcessorProvisioningWailsMethodsAreExportedAndRequirePermission
 	a := &App{} // no authenticated Desktop session
 	future := time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
 	calls := map[string]func() error{
-		"GetDesktopAutonomousProvisioning": func() error { _, err := a.GetDesktopAutonomousProvisioning(); return err },
+		"GetDesktopAutonomousProvisioning":       func() error { _, err := a.GetDesktopAutonomousProvisioning(); return err },
 		"CreateDesktopTriggerProcessorPrincipal": func() error { _, err := a.CreateDesktopTriggerProcessorPrincipal("test-processor-create"); return err },
 		"RevokeDesktopTriggerProcessorPrincipal": func() error {
 			_, err := a.RevokeDesktopTriggerProcessorPrincipal("processor-id", 1, "test-processor-revoke")
