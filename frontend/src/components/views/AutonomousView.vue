@@ -552,6 +552,7 @@ const owners = ref<OwnerOption[]>([])
 const selectedOwnerKey = ref('')
 // Invalidate in-flight reads and mutations whenever the selected tenant scope changes.
 const ownerScopeGeneration = ref(0)
+const runDetailGeneration = ref(0)
 function ownerScopeIsCurrent(generation = ownerScopeGeneration.value, key = selectedOwnerKey.value) {
   return () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value
 }
@@ -632,7 +633,9 @@ function idempotencyKey(kind: string, id: string) {
   return value
 }
 async function loadOwners() {
+  const generation = ownerScopeGeneration.value
   const values = await callApp('ListTechnicalIdentityOwnerScopes') as OwnerOption[]
+  if (generation !== ownerScopeGeneration.value) return
   owners.value = values
   if (!selectedOwnerKey.value && values.length) selectedOwnerKey.value = ownerKey(values[0])
 }
@@ -763,9 +766,11 @@ async function loadConfiguration() {
   } finally { if (isCurrent()) loading.value = false }
 }
 async function refresh() {
+  const generation = ownerScopeGeneration.value
   loading.value = true; error.value = ''
   try {
     await loadOwners()
+    if (generation !== ownerScopeGeneration.value) return
     await Promise.all([
       loadConfiguration(),
       loadAuthorizationDiagnostics(),
@@ -774,8 +779,11 @@ async function refresh() {
       loadTriggerSources(),
       ...(tab.value === 'audit' ? [loadCriticalAudit()] : []),
     ])
-  } catch (e) { error.value = errorText(e) }
-  finally { loading.value = false }
+  } catch (e) {
+    if (generation === ownerScopeGeneration.value) error.value = errorText(e)
+  } finally {
+    if (generation === ownerScopeGeneration.value) loading.value = false
+  }
 }
 function selectTab(next: (typeof tabs)[number]['id']) {
   tab.value = next
@@ -826,6 +834,7 @@ async function loadTriggerSources() {
     triggerSources.value = []
     selectedTriggerSource.value = null
     triggerReceipts.value = []
+    sourceBusy.value = false
     return
   }
   sourceBusy.value = true
@@ -894,7 +903,9 @@ async function loadCriticalAudit(cursor = '', append = false) {
   const generation = ownerScopeGeneration.value
   const owner = selectedOwner.value
   const key = owner ? ownerKey(owner) : ''
-  const isCurrent = () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value
+  const filterSnapshot = JSON.stringify([criticalAuditFilter.value, criticalAuditResourceFilter.value, criticalAuditResultFilter.value, criticalAuditResourceTypeFilter.value, criticalAuditActorKindFilter.value])
+  const isCurrent = () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value &&
+    filterSnapshot === JSON.stringify([criticalAuditFilter.value, criticalAuditResourceFilter.value, criticalAuditResultFilter.value, criticalAuditResourceTypeFilter.value, criticalAuditActorKindFilter.value])
   if (!owner) { criticalAuditPage.value = null; return }
   criticalAuditBusy.value = true
   try {
@@ -930,9 +941,12 @@ async function loadRunSteps(item: Record<string, any>) {
   const owner = selectedOwner.value
   const generation = ownerScopeGeneration.value
   const key = owner ? ownerKey(owner) : ''
-  const isCurrent = () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value
+  const runID = String(item.runId ?? '')
+  const request = ++runDetailGeneration.value
+  const isCurrent = () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value &&
+    request === runDetailGeneration.value && String(selectedRun.value?.runId ?? '') === runID
   if (!owner) return
-  runBusy.value = true; selectedRun.value = item; attemptDetail.value = null
+  runBusy.value = true; selectedRun.value = item; selectedSteps.value = []; attemptDetail.value = null
   try {
     const page = await callApp('ListAutonomousRunSteps', ownerPayload(owner), item.runId, {}, 100) as { items: Array<Record<string, any>> }
     if (isCurrent()) selectedSteps.value = page.items
@@ -943,8 +957,12 @@ async function loadAttempt(step: Record<string, any>) {
   const owner = selectedOwner.value
   const generation = ownerScopeGeneration.value
   const key = owner ? ownerKey(owner) : ''
-  const isCurrent = () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value
-  if (!owner || !step.lastAttemptId) return
+  const runRequest = runDetailGeneration.value
+  const stepID = String(step.stepId ?? '')
+  const attemptID = String(step.lastAttemptId ?? '')
+  const isCurrent = () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value &&
+    runRequest === runDetailGeneration.value && selectedSteps.value.some(item => String(item.stepId ?? '') === stepID && String(item.lastAttemptId ?? '') === attemptID)
+  if (!owner || !attemptID) return
   runBusy.value = true
   try {
     const result = await callApp('GetAutonomousRunAttempt', ownerPayload(owner), step.stepId, step.lastAttemptId)
