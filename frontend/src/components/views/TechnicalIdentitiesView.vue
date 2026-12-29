@@ -106,9 +106,9 @@
       </table>
       <p v-else-if="!bindingsLoading" class="muted">{{ t('technicalIdentities.noBindings') }}</p>
 
-      <CredentialProvisioningPanel v-if="selected" :principal="identityRef(selected)" :bindings="bindings" @changed="loadBindings" />
+      <CredentialProvisioningPanel v-if="selected && isDesktop" :principal="identityRef(selected)" :bindings="bindings" @changed="loadBindings" />
 
-      <section class="identity-grants">
+      <section v-if="isDesktop" class="identity-grants">
         <h3>{{ t('technicalIdentities.sourceGrantsTitle') }}</h3>
         <p class="identity-sub">{{ t('technicalIdentities.sourceGrantsHint') }}</p>
         <div class="identity-assign">
@@ -132,7 +132,7 @@
         <p v-else-if="!grantsLoading" class="muted">{{ t('technicalIdentities.noGrants') }}</p>
       </section>
 
-      <section class="identity-grants">
+      <section v-if="isDesktop" class="identity-grants">
         <h3>{{ t('technicalIdentities.localOperateTitle') }}</h3>
         <p class="identity-sub">{{ t('technicalIdentities.localOperateHint') }}</p>
         <div class="identity-assign">
@@ -183,6 +183,7 @@ import { askConfirm } from '../../resources/confirm'
 import { errorText } from '../../composables/errorText'
 import { useNotifications } from '../../composables/useNotifications'
 import { useClusters } from '../../composables/useClusters'
+import { useCapabilities } from '../../composables/useCapabilities'
 import CredentialProvisioningPanel from '../credential/CredentialProvisioningPanel.vue'
 import DesktopProcessorProvisioningPanel from '../credential/DesktopProcessorProvisioningPanel.vue'
 import type { ClusterStatus } from '../../types'
@@ -233,6 +234,8 @@ interface LocalPermissionGrant {
 const { t } = useI18n()
 const notifications = useNotifications()
 const { clusters, loadClusters } = useClusters()
+const { capabilities, loaded: capabilitiesLoaded, loadCapabilities } = useCapabilities()
+const isDesktop = computed(() => capabilitiesLoaded.value && capabilities.value.fileDialog)
 const owners = ref<OwnerScope[]>([])
 const selectedOwnerKey = ref('')
 const identities = ref<TechnicalIdentity[]>([])
@@ -326,6 +329,7 @@ async function reload() {
   loading.value = true
   loadError.value = ''
   try {
+    await loadCapabilities()
     owners.value = (await callApp('ListTechnicalIdentityOwnerScopes') ?? []) as OwnerScope[]
     if (!owners.value.some(x => ownerKey(x) === selectedOwnerKey.value)) selectedOwnerKey.value = owners.value[0] ? ownerKey(owners.value[0]) : ''
     await Promise.all([loadClusters(), loadIdentities()])
@@ -367,7 +371,7 @@ async function selectIdentity(item: TechnicalIdentity) {
 }
 
 async function loadSourceGrants() {
-  if (!selected.value) { grants.value = []; return }
+  if (!selected.value || !isDesktop.value) { grants.value = []; return }
   grantsLoading.value = true
   try {
     grants.value = (await callApp('ListTechnicalIdentityGrants', identityRef(selected.value)) ?? []) as SourceGrant[]
@@ -379,7 +383,7 @@ async function loadSourceGrants() {
 }
 
 async function loadLocalPermissions() {
-  if (!selected.value || selected.value.kind !== 'service' || selected.value.orgId !== 'local' || selected.value.teamId) {
+  if (!isDesktop.value || !selected.value || selected.value.kind !== 'service' || selected.value.orgId !== 'local' || selected.value.teamId) {
     localPermissions.value = []
     return
   }
