@@ -1,0 +1,52 @@
+// Copyright 2026 The Kubron Authors
+// SPDX-License-Identifier: Apache-2.0
+
+package app
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/24DSO-lab/kubron/internal/autonomy"
+)
+
+func TestAutonomyApplicationAPIRequiresSessionAndUsesAuditedService(t *testing.T) {
+	unauthenticated := startedDesktop(t)
+	if _, err := unauthenticated.GetAutonomyConfiguration(localAutonomyOwner, false); !errors.Is(err, autonomy.ErrForbidden) {
+		t.Fatalf("configuration without an authenticated actor = %v, want forbidden", err)
+	}
+
+	a := startedDesktop(t)
+	admin, err := a.auth.Setup("admin", testPass)
+	if err != nil { t.Fatal(err) }
+	owner := localAutonomyOwner
+	input := localPolicyInput()
+	created, err := a.CreateAutonomyPolicy(owner, input)
+	if err != nil || created.Revision != 1 || created.Owner != owner {
+		t.Fatalf("create policy = %+v, %v", created, err)
+	}
+	snapshot, err := a.GetAutonomyConfiguration(owner, false)
+	if err != nil || len(snapshot.Policies) != 1 || snapshot.Policies[0].ID != created.ID {
+		t.Fatalf("configuration snapshot = %+v, %v", snapshot, err)
+	}
+	updatedInput := input
+	updatedInput.Constraints.ModeCeiling = autonomy.Assisted
+	updated, err := a.UpdateAutonomyPolicy(owner, created.ID, created.Revision, updatedInput)
+	if err != nil || updated.Revision != created.Revision+1 {
+		t.Fatalf("CAS policy update = %+v, %v", updated, err)
+	}
+	if _, err := a.UpdateAutonomyPolicy(owner, created.ID, created.Revision, input); !errors.Is(err, autonomy.ErrConflict) {
+		t.Fatalf("stale policy revision = %v, want conflict", err)
+	}
+	if _, err := a.DeactivateAutonomyPolicy(owner, created.ID, updated.Revision); err != nil {
+		t.Fatalf("deactivate policy = %v", err)
+	}
+	if _, err := a.CreateAutonomyPolicy(autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: "foreign-org"}, input); !errors.Is(err, autonomy.ErrForbidden) {
+		t.Fatalf("foreign owner = %v, want forbidden", err)
+	}
+	_ = admin
+	if pending, err := a.criticalAudit.ListPending(context.Background(), owner.OrganizationID, 10); err != nil || len(pending) != 0 {
+		t.Fatalf("audited mutations left pending intents: %+v, %v", pending, err)
+	}
+}

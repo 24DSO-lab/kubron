@@ -8,7 +8,7 @@ package server
 // Это allowlist: новый экспортируемый метод App НЕ попадает в веб, пока его не добавят сюда
 // или в deniedMethods (см. TestEveryAppMethodIsClassified). Каждый метод по-прежнему сам
 // проверяет права через authz.
-var allowedMethods = []string{
+var allowedMethods = []string{\n\t"GetAutonomyConfiguration",\n\t"CreateAutonomyPolicy",\n\t"UpdateAutonomyPolicy",\n\t"DeactivateAutonomyPolicy",\n\t"CreateAutonomyProfile",\n\t"UpdateAutonomyProfile",\n\t"DeactivateAutonomyProfile",\n\t"CreateAutonomyBinding",\n\t"UpdateAutonomyBinding",\n\t"DeactivateAutonomyBinding",
 	"IncidentOpen",
 	"IncidentRefresh",
 	"IncidentCorrelationRecompute",
