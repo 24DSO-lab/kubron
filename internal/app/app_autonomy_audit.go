@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	runDomain "github.com/24DSO-lab/kubron/internal/run"
 )
@@ -46,6 +47,11 @@ func (a *App) ListAutonomousCriticalAudit(owner autonomy.OwnerScope, limit int) 
 		return AutonomousCriticalAuditPage{}, err
 	}
 	defer cancel()
+	if _, err := a.auth.Check(auth.PermAuditRead); err != nil {
+		if owner.Kind != autonomy.OwnerTeam || a.auth.AuthorizeTeam(auth.PermClusterManage, owner.TeamID) != nil {
+			return AutonomousCriticalAuditPage{}, auth.ErrForbidden
+		}
+	}
 	pg, ok := a.postgresStore()
 	if !ok || pg == nil {
 		return AutonomousCriticalAuditPage{}, runDomain.ErrUnavailable

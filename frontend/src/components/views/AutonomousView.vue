@@ -16,7 +16,7 @@
     <p v-if="notice" class="notice notice-pending" role="status">{{ notice }}</p>
 
     <nav class="autonomous-tabs" :aria-label="t('autonomous.sections')">
-      <button v-for="item in tabs" :key="item.id" type="button"
+      <button v-for="item in tabs.filter(item => item.id !== 'audit' || canReadCriticalAudit)" :key="item.id" type="button"
         :class="['btn', tab === item.id ? 'btn-primary' : 'btn-secondary']"
         :aria-current="tab === item.id ? 'page' : undefined" @click="selectTab(item.id)">
         {{ t(item.label) }}
@@ -505,6 +505,7 @@ function targetOwnerPayload(owner: OwnerOption) { return { Kind: owner.kind, Org
 
 const canManagePolicies = computed(() => can(Perm.UsersManage) || can(Perm.ClusterManage))
 const canOperate = computed(() => can(Perm.Operate))
+const canReadCriticalAudit = computed(() => can(Perm.AuditRead) || can(Perm.ClusterManage))
 const selectedOwner = computed(() => owners.value.find(x => ownerKey(x) === selectedOwnerKey.value) ?? null)
 const organizationOwner = computed(() => owners.value.find(x => x.kind === 'organization') ?? null)
 function ownerKey(owner: OwnerOption) { return [owner.kind, owner.orgId, owner.teamId ?? ''].join('|') }
