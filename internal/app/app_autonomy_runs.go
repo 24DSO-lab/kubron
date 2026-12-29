@@ -21,7 +21,7 @@ type AutonomousRunFilter struct {
 
 // AutonomousPageCursor is an opaque pagination position for a stable backend ordering.
 type AutonomousPageCursor struct {
-	CreatedAt time.Time `json:"createdAt,omitempty"`
+	CreatedAt string `json:"createdAt,omitempty"`
 	ID        string    `json:"id,omitempty"`
 }
 
@@ -45,7 +45,7 @@ type AutonomousRunView struct {
 }
 
 type AutonomousRunPage struct {
-	Items      []AutonomousRunView `json:"items"`
+	Items      []AutonomousRunView  `json:"items"`
 	NextCursor AutonomousPageCursor `json:"nextCursor"`
 }
 
@@ -111,6 +111,20 @@ func (a *App) autonomousRunReader(owner autonomy.OwnerScope) (*pgstore.RunReposi
 	return repository, runDomain.OwnerScope{Kind: plan.OwnerKind(owner.Kind), OrganizationID: owner.OrganizationID, TeamID: owner.TeamID}, ctx, cancel, nil
 }
 
+func parseAutonomousPageCursor(cursor AutonomousPageCursor) (runDomain.PageCursor, error) {
+	if cursor.CreatedAt == "" && cursor.ID == "" {
+		return runDomain.PageCursor{}, nil
+	}
+	if cursor.CreatedAt == "" || cursor.ID == "" {
+		return runDomain.PageCursor{}, runDomain.ErrInvalid
+	}
+	createdAt, err := time.Parse(time.RFC3339Nano, cursor.CreatedAt)
+	if err != nil {
+		return runDomain.PageCursor{}, runDomain.ErrInvalid
+	}
+	return runDomain.PageCursor{CreatedAt: createdAt, ID: cursor.ID}, nil
+}
+
 func runView(value runDomain.Run) AutonomousRunView {
 	s := value.Snapshot()
 	return AutonomousRunView{
@@ -141,16 +155,20 @@ func (a *App) ListAutonomousRuns(owner autonomy.OwnerScope, filter AutonomousRun
 		return AutonomousRunPage{}, err
 	}
 	defer cancel()
+	pageCursor, err := parseAutonomousPageCursor(cursor)
+	if err != nil {
+		return AutonomousRunPage{}, err
+	}
 	states := make([]runDomain.RunState, 0, len(filter.States))
 	for _, state := range filter.States {
 		states = append(states, runDomain.RunState(state))
 	}
 	items, next, err := repo.ListRuns(ctx, runOwner, runDomain.RunFilter{States: states, PlanID: filter.PlanID},
-		runDomain.PageCursor{CreatedAt: cursor.CreatedAt, ID: cursor.ID}, limit)
+		pageCursor, limit)
 	if err != nil {
 		return AutonomousRunPage{}, err
 	}
-	out := AutonomousRunPage{Items: make([]AutonomousRunView, 0, len(items)), NextCursor: AutonomousPageCursor{CreatedAt: next.CreatedAt, ID: next.ID}}
+	out := AutonomousRunPage{Items: make([]AutonomousRunView, 0, len(items)), NextCursor: AutonomousPageCursor{CreatedAt: next.CreatedAt.UTC().Format(time.RFC3339Nano), ID: next.ID}}
 	for _, item := range items {
 		out.Items = append(out.Items, runView(item))
 	}
@@ -179,8 +197,11 @@ func (a *App) ListAutonomousRunSteps(owner autonomy.OwnerScope, runID string, cu
 		return AutonomousStepPage{}, err
 	}
 	defer cancel()
-	items, next, err := repo.ListSteps(ctx, runOwner, runDomain.RunID(runID),
-		runDomain.PageCursor{CreatedAt: cursor.CreatedAt, ID: cursor.ID}, limit)
+	pageCursor, err := parseAutonomousPageCursor(cursor)
+	if err != nil {
+		return AutonomousStepPage{}, err
+	}
+	items, next, err := repo.ListSteps(ctx, runOwner, runDomain.RunID(runID), pageCursor, limit)
 	if err != nil {
 		return AutonomousStepPage{}, err
 	}

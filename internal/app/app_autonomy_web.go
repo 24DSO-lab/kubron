@@ -106,7 +106,9 @@ func (a *App) GetAutonomyConfiguration(owner autonomy.OwnerScope, includeDeactiv
 
 func (a *App) CreateAutonomyPolicy(owner autonomy.OwnerScope, input autonomy.PolicyInput) (autonomy.Policy, error) {
 	svc, actor, ctx, cancel, err := a.autonomyAdminCall(owner)
-	if err != nil { return autonomy.Policy{}, err }
+	if err != nil {
+		return autonomy.Policy{}, err
+	}
 	defer cancel()
 	return svc.CreatePolicy(ctx, actor, owner, input)
 }
@@ -124,7 +126,9 @@ func (a *App) DeactivateAutonomyPolicy(owner autonomy.OwnerScope, id string, exp
 }
 func (a *App) CreateAutonomyProfile(owner autonomy.OwnerScope, input autonomy.ProfileInput) (autonomy.Profile, error) {
 	svc, actor, ctx, cancel, err := a.autonomyAdminCall(owner)
-	if err != nil { return autonomy.Profile{}, err }
+	if err != nil {
+		return autonomy.Profile{}, err
+	}
 	defer cancel()
 	return svc.CreateProfile(ctx, actor, owner, input)
 }
@@ -142,7 +146,9 @@ func (a *App) DeactivateAutonomyProfile(owner autonomy.OwnerScope, id string, ex
 }
 func (a *App) CreateAutonomyBinding(owner autonomy.OwnerScope, input autonomy.BindingInput) (autonomy.Binding, error) {
 	svc, actor, ctx, cancel, err := a.autonomyAdminCall(owner)
-	if err != nil { return autonomy.Binding{}, err }
+	if err != nil {
+		return autonomy.Binding{}, err
+	}
 	defer cancel()
 	return svc.CreateBinding(ctx, actor, owner, input)
 }

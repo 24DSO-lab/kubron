@@ -19,7 +19,9 @@ func TestAutonomyApplicationAPIRequiresSessionAndUsesAuditedService(t *testing.T
 
 	a := startedDesktop(t)
 	admin, err := a.auth.Setup("admin", testPass)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	owner := localAutonomyOwner
 	input := localPolicyInput()
 	created, err := a.CreateAutonomyPolicy(owner, input)
