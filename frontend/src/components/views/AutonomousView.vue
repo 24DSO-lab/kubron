@@ -404,17 +404,15 @@
           <option value="">{{ t('autonomous.audit.anyResult') }}</option>
           <option v-for="result in criticalAuditResults" :key="result" :value="result">{{ criticalAuditResultLabel(result) }}</option>
         </select>
-        <select v-model="criticalAuditResourceTypeFilter" class="form-input" :aria-label="t('autonomous.audit.anyResourceType')">
-          <option value="">{{ t('autonomous.audit.anyResourceType') }}</option>
-          <option v-for="resourceType in criticalAuditResourceTypes" :key="resourceType" :value="resourceType">{{ resourceType }}</option>
-        </select>
+        <input v-model.trim="criticalAuditResourceTypeFilter" class="form-input" type="search"
+          :placeholder="t('autonomous.audit.anyResourceType')" :aria-label="t('autonomous.audit.anyResourceType')" />
         <select v-model="criticalAuditActorKindFilter" class="form-input" :aria-label="t('autonomous.audit.anyActorKind')">
           <option value="">{{ t('autonomous.audit.anyActorKind') }}</option>
-          <option v-for="actorKind in criticalAuditActorKinds" :key="actorKind" :value="actorKind">{{ actorKind }}</option>
+          <option value="user">user</option><option value="service">service</option><option value="system">system</option>
         </select>
+        <button class="btn btn-secondary" type="button" :disabled="criticalAuditBusy" @click="loadCriticalAudit">{{ t('autonomous.audit.applyFilters') }}</button>
       </div>
       <p v-if="criticalAuditBusy" class="hint">{{ t('autonomous.audit.loading') }}</p>
-      <p v-if="criticalAuditPage?.truncated" class="notice notice-pending">{{ t('autonomous.audit.truncated') }}</p>
       <ul v-if="!criticalAuditBusy && filteredCriticalAudit.length" class="autonomous-list">
         <li v-for="entry in filteredCriticalAudit" :key="entry.eventId">
           <div class="autonomous-policy-row">
@@ -433,6 +431,7 @@
         </li>
       </ul>
       <p v-else-if="!criticalAuditBusy" class="hint">{{ t('autonomous.audit.empty') }}</p>
+      <button v-if="criticalAuditPage?.hasMore" class="btn btn-secondary" type="button" :disabled="criticalAuditBusy" @click="loadMoreCriticalAudit">{{ t('autonomous.audit.more') }}</button>
     </section>
     <section v-else-if="tab === 'triggers'" class="panel">
       <div class="autonomous-section-head">
@@ -588,29 +587,13 @@ const selectedRun = ref<Record<string, any> | null>(null)
 const selectedSteps = ref<Array<Record<string, any>>>([])
 const attemptDetail = ref<unknown>(null)
 const criticalAuditBusy = ref(false)
-const criticalAuditPage = ref<{ items: Array<Record<string, any>>; truncated: boolean } | null>(null)
+const criticalAuditPage = ref<{ items: Array<Record<string, any>>; nextCursor: string; hasMore: boolean } | null>(null)
 const criticalAuditFilter = ref('')
 const criticalAuditResourceFilter = ref('')
 const criticalAuditResultFilter = ref('')
 const criticalAuditResourceTypeFilter = ref('')
 const criticalAuditActorKindFilter = ref('')
-const criticalAuditResults = computed(() => [...new Set((criticalAuditPage.value?.items ?? []).map(item => String(item.result ?? '')).filter(Boolean))].sort())
-const criticalAuditResourceTypes = computed(() => [...new Set((criticalAuditPage.value?.items ?? []).map(item => String(item.resourceType ?? '')).filter(Boolean))].sort())
-const criticalAuditActorKinds = computed(() => [...new Set((criticalAuditPage.value?.items ?? []).map(item => String(item.actorKind ?? '')).filter(Boolean))].sort())
-const filteredCriticalAudit = computed(() => {
-  const query = criticalAuditFilter.value.toLowerCase()
-  const resourceQuery = criticalAuditResourceFilter.value.toLowerCase()
-  const items = criticalAuditPage.value?.items ?? []
-  return items.filter(item => {
-    const matchesText = !query || [item.eventId, item.action, item.result, item.actorId, item.resourceType, item.resourceId, item.reasonCode, item.requestDigest]
-      .some(value => String(value ?? '').toLowerCase().includes(query))
-    const matchesResource = !resourceQuery || String(item.resourceId ?? '').toLowerCase().includes(resourceQuery)
-    const matchesResult = !criticalAuditResultFilter.value || item.result === criticalAuditResultFilter.value
-    const matchesResourceType = !criticalAuditResourceTypeFilter.value || item.resourceType === criticalAuditResourceTypeFilter.value
-    const matchesActorKind = !criticalAuditActorKindFilter.value || item.actorKind === criticalAuditActorKindFilter.value
-    return matchesText && matchesResource && matchesResult && matchesResourceType && matchesActorKind
-  })
-})
+const filteredCriticalAudit = computed(() => criticalAuditPage.value?.items ?? [])
 
 const targetBusy = ref(false)
 const targetGroups = ref<Array<Record<string, any>>>([])
@@ -801,15 +784,19 @@ function criticalAuditResultLabel(result: string) {
   }
 }
 
-async function loadCriticalAudit() {
+async function loadCriticalAudit(cursor = '', append = false) {
   if (!selectedOwner.value) { criticalAuditPage.value = null; return }
   criticalAuditBusy.value = true
   try {
-    criticalAuditPage.value = await callApp('ListAutonomousCriticalAudit', ownerPayload(selectedOwner.value), 100) as { items: Array<Record<string, any>>; truncated: boolean }
-  } catch (e) {
-    error.value = errorText(e)
-    criticalAuditPage.value = null
-  } finally { criticalAuditBusy.value = false }
+    const query = { Text: criticalAuditFilter.value, ResourceID: criticalAuditResourceFilter.value, Result: criticalAuditResultFilter.value, ResourceType: criticalAuditResourceTypeFilter.value, ActorKind: criticalAuditActorKindFilter.value }
+    const page = await callApp('ListAutonomousCriticalAuditPage', ownerPayload(selectedOwner.value), query, cursor, 100) as { items: Array<Record<string, any>>; nextCursor: string; hasMore: boolean }
+    criticalAuditPage.value = append && criticalAuditPage.value ? { ...page, items: [...criticalAuditPage.value.items, ...page.items] } : page
+  } catch (e) { error.value = errorText(e); if (!append) criticalAuditPage.value = null }
+  finally { criticalAuditBusy.value = false }
+}
+async function loadMoreCriticalAudit() {
+  const cursor = criticalAuditPage.value?.nextCursor
+  if (cursor) await loadCriticalAudit(cursor, true)
 }
 
 async function loadRuns(cursor: { createdAt?: string; id?: string } = {}) {
