@@ -21,7 +21,7 @@
         </span>
       </p>
       <p><strong>{{ t('technicalIdentities.processor.reason') }}:</strong> {{ reasonLabel(provisioning.workerReason) }}</p>
-      <p><strong>{{ t('technicalIdentities.processor.configuredToast') }}:</strong> <code>{{ provisioning.configuredProcessorPrincipalId || '—' }}</code></p>
+      <p><strong>{{ t('technicalIdentities.processor.configured') }}:</strong> <code>{{ provisioning.configuredProcessorPrincipalId || '—' }}</code></p>
       <p><strong>{{ t('technicalIdentities.processor.active') }}:</strong> <code>{{ provisioning.activeProcessorPrincipalId || '—' }}</code></p>
       <p v-if="provisioning.restartRequired" class="processor-warning" role="status">
         {{ t('technicalIdentities.processor.restartRequired') }}
@@ -173,14 +173,25 @@ function defaultExpiry() {
   return d.toISOString().slice(0, 16)
 }
 function stateLabel(state: string) {
-  return t('technicalIdentities.state.' + (state === 'active' || state === 'suspended' ? state : 'revoked'))
+  if (state === 'active') return t('technicalIdentities.state.active')
+  if (state === 'suspended') return t('technicalIdentities.state.suspended')
+  return t('technicalIdentities.state.revoked')
 }
 function stateClass(state: string) { return state === 'active' ? 'badge-ok' : state === 'revoked' ? 'badge-off' : 'badge-warn' }
 function reasonLabel(reason: string) {
-  const known = ['processor_not_configured', 'processor_configuration_invalid', 'processor_identity_invalid',
-    'processing_grant_unavailable', 'processor_dependencies_unavailable', 'worker_composition_invalid',
-    'worker_not_started', 'restart_required', 'run_engine_unavailable']
-  return reason ? t('technicalIdentities.processor.reasons.' + (known.includes(reason) ? reason : 'unknown')) : t('technicalIdentities.processor.reasons.ready')
+  switch (reason) {
+    case 'processor_not_configured': return t('technicalIdentities.processor.reasons.processor_not_configured')
+    case 'processor_configuration_invalid': return t('technicalIdentities.processor.reasons.processor_configuration_invalid')
+    case 'processor_identity_invalid': return t('technicalIdentities.processor.reasons.processor_identity_invalid')
+    case 'processing_grant_unavailable': return t('technicalIdentities.processor.reasons.processing_grant_unavailable')
+    case 'processor_dependencies_unavailable': return t('technicalIdentities.processor.reasons.processor_dependencies_unavailable')
+    case 'worker_composition_invalid': return t('technicalIdentities.processor.reasons.worker_composition_invalid')
+    case 'worker_not_started': return t('technicalIdentities.processor.reasons.worker_not_started')
+    case 'restart_required': return t('technicalIdentities.processor.reasons.restart_required')
+    case 'run_engine_unavailable': return t('technicalIdentities.processor.reasons.run_engine_unavailable')
+    case '': return t('technicalIdentities.processor.reasons.ready')
+    default: return t('technicalIdentities.processor.reasons.unknown')
+  }
 }
 function principalID(grant: ProcessorGrant) { return grant.principal?.ID ?? grant.principal?.id ?? '—' }
 function grantClusterID(grant: ProcessorGrant) { return grant.targets?.ClusterIDs?.[0] ?? grant.targets?.clusterIds?.[0] ?? '' }
