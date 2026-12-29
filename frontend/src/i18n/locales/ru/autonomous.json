@@ -54,7 +54,7 @@
     "unresolvedBindings": "Активные привязки без активного профиля",
     "profile": "Профиль",
     "noBindings": "Для этой области владельца привязки профилей не настроены.",
-    "authorizationUnknown": "Этот экран не вычисляет разрешение на исполнение. Здесь показаны метаданные Action Grant и LocalPermissionGrant только для кластеров Organization; grants кластеров Team вне выбранной области, валидность credentials, Kubernetes RBAC и доступность dispatch остаются неизвестными. Сервер повторно проверяет prerequisites перед исполнением.",
+    "authorizationUnknown": "Этот экран не вычисляет разрешение на выполнение. Здесь отображаются метаданные Action Grant и LocalPermissionGrant для выбранной области текущего владельца кластера. Действительность credentials, Kubernetes RBAC и доступность live dispatch остаются неизвестными. Перед выполнением сервер повторно проверяет все предпосылки.",
     "grantExpiryTitle": "Сроки Action Grant (только метаданные)",
     "grantsUnexpired": "Не истёк",
     "grantsExpiring": "Истекает в течение 7 дней",
@@ -72,13 +72,13 @@
       "principal-stale": "Ревизия identity изменилась"
     },
     "localPermissionTitle": "Срок действия LocalPermissionGrant (только метаданные)",
-    "localPermissionScope": "Эта диагностика только для чтения показывает LocalPermissionGrant для ServicePrincipal уровня Organization на кластерах Organization. Grants кластеров Team в этот обзор не входят.",
+    "localPermissionScope": "Диагностика только для чтения показывает LocalPermissionGrant Organization ServicePrincipal для кластеров, текущим владельцем которых является выбранная Organization или Team. Посторонние ServicePrincipal не перечисляются.",
     "localPermissionUnexpired": "Не истёк",
     "localPermissionExpiring": "Истекает в течение 7 дней",
     "localPermissionExpired": "Истёк",
     "localPermissionRevoked": "Отозван",
     "noLocalPermissionGrants": "Для кластеров Organization LocalPermissionGrant не найдены.",
-    "localPermissionTeamScopeUnavailable": "LocalPermissionGrant привязаны к ServicePrincipal уровня Organization. Grants кластеров Team в этом обзоре не перечисляются и остаются неизвестными."
+    "localPermissionTeamScopeUnavailable": "Разрешения Team не доступны в этом представлении."
   },
   "policies": {
     "title": "Политики",
