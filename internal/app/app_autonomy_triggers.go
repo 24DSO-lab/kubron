@@ -251,14 +251,14 @@ func (a *App) PutWebTriggerSource(input WebTriggerSourceInput, expectedRevision 
 }
 
 func (a *App) ListWebTriggerReceipts(sourceID string, limit int) ([]WebTriggerReceiptView, error) {
-	if limit < 1 || limit > 100 || !identity.ValidID(sourceID) {
-		return nil, trigger.ErrInvalid
-	}
 	ctx, cancel, pg, backend, _, _, err := a.webTriggerSourceDependencies()
 	if err != nil {
 		return nil, err
 	}
 	defer cancel()
+	if limit < 1 || limit > 100 || !identity.ValidID(sourceID) {
+		return nil, trigger.ErrInvalid
+	}
 	if _, err := backend.GetSourceByID(ctx, pg.OrgID(), sourceID); err != nil {
 		return nil, trigger.ErrNotFound
 	}

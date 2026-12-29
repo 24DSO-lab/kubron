@@ -154,14 +154,14 @@ func stepView(value runDomain.Step) AutonomousStepView {
 }
 
 func (a *App) ListAutonomousRuns(owner autonomy.OwnerScope, filter AutonomousRunFilter, cursor AutonomousPageCursor, limit int) (AutonomousRunPage, error) {
-	if limit < 1 || limit > 100 {
-		return AutonomousRunPage{}, runDomain.ErrInvalid
-	}
 	repo, runOwner, ctx, cancel, err := a.autonomousRunReader(owner)
 	if err != nil {
 		return AutonomousRunPage{}, err
 	}
 	defer cancel()
+	if limit < 1 || limit > 100 {
+		return AutonomousRunPage{}, runDomain.ErrInvalid
+	}
 	pageCursor, err := parseAutonomousPageCursor(cursor)
 	if err != nil {
 		return AutonomousRunPage{}, err
@@ -196,14 +196,14 @@ func (a *App) GetAutonomousRun(owner autonomy.OwnerScope, runID string) (Autonom
 }
 
 func (a *App) ListAutonomousRunSteps(owner autonomy.OwnerScope, runID string, cursor AutonomousPageCursor, limit int) (AutonomousStepPage, error) {
-	if limit < 1 || limit > 100 || runID == "" {
-		return AutonomousStepPage{}, runDomain.ErrInvalid
-	}
 	repo, runOwner, ctx, cancel, err := a.autonomousRunReader(owner)
 	if err != nil {
 		return AutonomousStepPage{}, err
 	}
 	defer cancel()
+	if limit < 1 || limit > 100 || runID == "" {
+		return AutonomousStepPage{}, runDomain.ErrInvalid
+	}
 	pageCursor, err := parseAutonomousPageCursor(cursor)
 	if err != nil {
 		return AutonomousStepPage{}, err
@@ -220,14 +220,14 @@ func (a *App) ListAutonomousRunSteps(owner autonomy.OwnerScope, runID string, cu
 }
 
 func (a *App) GetAutonomousRunAttempt(owner autonomy.OwnerScope, stepID, attemptID string) (AutonomousAttemptView, error) {
-	if stepID == "" || attemptID == "" {
-		return AutonomousAttemptView{}, runDomain.ErrInvalid
-	}
 	repo, runOwner, ctx, cancel, err := a.autonomousRunReader(owner)
 	if err != nil {
 		return AutonomousAttemptView{}, err
 	}
 	defer cancel()
+	if stepID == "" || attemptID == "" {
+		return AutonomousAttemptView{}, runDomain.ErrInvalid
+	}
 	value, err := repo.GetAttempt(ctx, runOwner, runDomain.StepID(stepID), runDomain.AttemptID(attemptID))
 	if err != nil {
 		return AutonomousAttemptView{}, err
