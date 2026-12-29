@@ -220,7 +220,7 @@ async function configureProcessor() {
   busy.value = true
   try {
     await callApp('SetDesktopTriggerProcessorPrincipal', selectedProcessorId.value)
-    notifications.notifySuccess(t('technicalIdentities.processor.configured'))
+    notifications.notifySuccess(t('technicalIdentities.processor.configuredToast'))
     await reload()
   } catch (e) { notifications.notifyError(errorText(e)) }
   finally { busy.value = false }

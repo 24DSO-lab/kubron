@@ -261,51 +261,37 @@ After the first launch, add a cluster from **Settings → Clusters** or the clus
 
 ## Desktop Autonomous Trigger processing (advanced)
 
-Desktop Autonomous Trigger processing is opt-in. The receipt worker runs inside the Kubron Desktop process; it does not require Kubron Server or a background daemon. The current Desktop mutating allowlist is limited to the reviewed `kubernetes.deployment.scale@1` action. A configured processor does not enable other actions.
+Desktop Autonomous Trigger processing is opt-in. The receipt worker runs inside the Kubron Desktop process; Kubron Server and a background daemon are not required. The current Desktop mutating allowlist is limited to the reviewed `kubernetes.deployment.scale@1` action. Processor provisioning does not enable any other action.
 
-### Processor identity and processing grant
+### Configure the Processor in Desktop
 
-Use a signed-in local administrator with **Cluster management** permission. The processor must be a real, active ServicePrincipal owned by the local Organization (`local`), with no Team owner. Do not copy an ID from an example or create a placeholder identity.
+Sign in to Kubron Desktop as a local administrator with **Cluster management** permission, then open **Technical identities** from the bottom of the sidebar. The Desktop Autonomous Processor panel is shown only in the native Desktop application. Its administrative Wails methods remain unavailable through Web RPC.
 
-The Wails App exposes these audited administrative methods (there is currently no dedicated Settings screen for this setup):
+1. Click **Create Processor identity**. Kubron creates a real ServicePrincipal in Organization `local`, without a Team owner, and records the operation through the existing Identity service and Critical Audit.
+2. Select that Processor identity. Choose a local Organization cluster, set a future expiry, and click **Create processing grant**. The grant contains only the reserved Trigger processing operation/action and the selected cluster. It does not grant Source actions or Kubernetes RBAC.
+3. Click **Use selected Processor**. Kubron saves the selected identity in its application-managed Desktop configuration. No environment-variable editing, file editing, DevTools, curl or Web RPC is needed for the normal setup.
+4. Fully quit and restart Kubron Desktop. The panel distinguishes the saved Processor from the identity actually loaded by the current process and displays whether a restart is required.
+5. After restart, refresh the panel. It shows the Trigger worker state, the active Processor identity, processing grants (state, expiry and revision), and a diagnostic reason if the worker is stopped.
 
-1. Create the processor principal with `CreateDesktopTriggerProcessorPrincipal(mutationID)`. Keep the returned `id`; it is the value for the environment variable below.
-2. Create its cluster-scoped processing grant with `CreateDesktopTriggerProcessingGrant(principalID, clusterID, expiresAt, mutationID)`. The grant is limited to the reserved Trigger processing operation/action and the selected local cluster. Supply a real cluster ID and a future RFC3339 expiry.
-3. Keep the returned principal and grant IDs/revisions with your operational records. The create/revoke methods write through the existing Identity/Authorization services and Critical Audit; do not edit Kubron's files directly.
+Use **Revoke grant** to revoke a processing grant, or **Revoke identity** to permanently revoke the Processor ServicePrincipal. Both operations require the current revision, use a unique mutation ID and pass through the audited application services. The UI asks for confirmation because revocation can stop receipt processing. A stale revision or insufficient administrator permission is rejected by the application.
 
-The Trigger Source execution principal is a separate identity. It must independently have the Action-specific Grant and credential binding required by the selected Action. It also needs a short-lived local `operate` LocalPermissionGrant for the target cluster, created with `CreateDesktopLocalPermissionGrant(sourcePrincipalID, clusterID, expiresAt, mutationID)`. This local permission belongs to the Source execution principal, not automatically to the processor principal.
+The environment variable `KUBRON_DESKTOP_TRIGGER_PROCESSOR_PRINCIPAL_ID` remains an optional deployment override. If it is set, it takes precedence over the identity saved in the UI and can cause a configured/active mismatch. For ordinary administrator provisioning, leave it unset. If an override was previously configured, remove it from the launching environment before restarting to use the saved Desktop selection.
 
-The current autonomous Scale approval contract requires one approval from a reviewer distinct from the initiating processor principal. The processor cannot approve its own Plan. Use the existing Plan approval workflow; until approval is recorded, the receipt handoff remains incomplete and no Kubernetes dispatch occurs.
+### Source execution identity is separate
 
-**These permissions are not interchangeable:** the processor processing Grant authorizes receipt processing only; the Source Action Grant authorizes the exact Kubron Action; the local `operate` grant is a Kubron-local permission. None of them proves Kubernetes RBAC. The Scale execution path independently asks the Kubernetes Authorization API and performs typed preflight before mutation. A denial, unavailable response or incomplete authorization review fails closed.
+The Source execution principal is not the Processor. In **Technical identities**, select the Source ServicePrincipal (not the Processor identity) and configure its cluster assignment and credential through **Credential setup**. Then create the required Source Action grant and short-lived local `operate` LocalPermissionGrant for the target cluster.
 
-### Configure the environment
+The current Desktop Source grant UI exposes only the reviewed Deployment Scale Action. The local `operate` permission belongs to the Source execution principal. Do not assign Processor processing authority to the Source, or Source Action/credential permissions to the Processor.
 
-Set `KUBRON_DESKTOP_TRIGGER_PROCESSOR_PRINCIPAL_ID` to the exact ID returned when creating the processor. Set it in the environment inherited by Kubron, then fully quit and restart the Desktop application.
+### Authorization boundaries and approval
 
-PowerShell example for launching from the same shell:
-
-```powershell
-$env:KUBRON_DESKTOP_TRIGGER_PROCESSOR_PRINCIPAL_ID = "<returned-principal-id>"
-Start-Process "<path-to-Kubron.exe>"
-```
-
-Linux/macOS example:
-
-```sh
-export KUBRON_DESKTOP_TRIGGER_PROCESSOR_PRINCIPAL_ID="<returned-principal-id>"
-kubron
-```
-
-A shell-local export affects only applications launched from that shell. If Kubron is started from a Start Menu, Dock or desktop launcher, configure the user/system environment before launching it there. A running process does not reload environment variables.
+The Processor processing Grant authorizes receipt processing only; the Source Action Grant authorizes the exact Kubron Action; the local `operate` grant is a Kubron-local permission. None of these proves Kubernetes RBAC. Before a Scale mutation, Kubron independently asks the Kubernetes Authorization API and performs typed ActionPreflight. Critical Audit and independent reviewer approval remain mandatory. The Processor cannot approve its own Plan. Any denial, unavailable or incomplete authorization response, unknown state, expired grant or revoked identity fails closed. There is no fallback to the interactive user.
 
 ### Verification and failure diagnosis
 
-At startup Kubron resolves the configured ID as a ServicePrincipal in Organization `local` and verifies that it is active, Organization-owned, revisioned and backed by a successful Critical Audit outcome. A missing, malformed, unknown, suspended or revoked principal prevents the Trigger worker from being composed. The process log contains the warning **“Desktop Trigger processing is disabled; trusted processor composition is unavailable”**; there is no dedicated in-app processor health panel yet.
+The Processor panel reports whether the worker is running, the configured and active identity IDs, and whether a restart is required. It distinguishes missing/invalid configuration, unavailable or revoked/suspended Processor identity, missing/expired processing grant, unavailable Desktop dependencies and worker composition errors. Inspect the Desktop process diagnostics for the underlying error; do not try to repair state by creating placeholder IDs or editing Kubron's files.
 
-Processing and execution grants are revalidated at their respective durable boundaries. An expired or revoked processing Grant blocks receipt-to-Plan/Run handoff; an expired or revoked local `operate` grant blocks the execution path. No interactive-user fallback or permissive grant fallback is used. Grant changes do not require a process restart for revalidation, but changing the processor environment variable does.
-
-To revoke access, use `RevokeDesktopTriggerProcessorPrincipal`, `RevokeDesktopTriggerProcessingGrant` and `RevokeDesktopLocalPermissionGrant` with the exact resource ID, current expected revision and a unique mutation ID. Revoke the Source Action Grant and its credential binding through their owning authorization/credential administration flow as well. A revoked or expired grant must not be replaced with a fabricated ID.
+Changes to the saved Processor selection require a full Desktop restart. Grant revocation and expiry are checked again at the durable processing boundaries; revoking the active processing grant stops the local worker when no valid processing grant remains. The application never treats local `operate` as evidence of Kubernetes permissions.
 
 ### Process lifetime and session behavior
 
