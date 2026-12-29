@@ -48,6 +48,33 @@
         </li>
       </ul>
       <p v-else-if="configuration" class="hint">{{ t('autonomous.overview.noPolicies') }}</p>
+      <section class="autonomous-subsections">
+        <h4>{{ t('autonomous.overview.decisionTitle') }}</h4>
+        <template v-if="policyDecisionSnapshot">
+          <p class="hint">{{ t('autonomous.overview.decisionSource', { id: policyDecisionSnapshot.id, source: t('autonomous.overview.sources.' + policyDecisionSnapshot.source) }) }}</p>
+          <p v-if="policyDecisionSnapshot.stale" class="notice notice-pending">{{ t('autonomous.overview.decisionStale') }}</p>
+          <div class="autonomous-summary">
+            <div class="autonomous-stat"><strong>{{ policyDecisionSnapshot.decision.mode || t('autonomous.unknown') }}</strong><span>{{ t('autonomous.overview.effectiveMode') }}</span></div>
+            <div class="autonomous-stat"><strong>{{ policyDecisionSnapshot.decision.risk ?? t('autonomous.unknown') }}</strong><span>{{ t('autonomous.overview.effectiveRisk') }}</span></div>
+            <div class="autonomous-stat"><strong>{{ policyDecisionSnapshot.decision.mutatingAllowed ? t('autonomous.yes') : t('autonomous.no') }}</strong><span>{{ t('autonomous.overview.mutatingAllowed') }}</span></div>
+          </div>
+          <p v-if="policyDecisionSnapshot.decision.noApplicablePolicy" class="notice notice-pending">{{ t('autonomous.overview.noApplicablePolicy') }}</p>
+          <h5>{{ t('autonomous.overview.actionDecisions') }}</h5>
+          <ul class="autonomous-list">
+            <li v-for="action in policyDecisionSnapshot.actions" :key="action.id + '@' + action.version">
+              <strong>{{ action.id }}@{{ action.version }}</strong>
+              <span>{{ action.mode }} · {{ t('autonomous.overview.allowed') }}: {{ action.allowed ? t('autonomous.yes') : t('autonomous.no') }} · {{ t('autonomous.overview.mutatingAllowed') }}: {{ action.mutatingAllowed ? t('autonomous.yes') : t('autonomous.no') }}</span>
+              <span v-if="action.reasonCodes.length">{{ t('autonomous.overview.reasonCodes') }}: {{ action.reasonCodes.join(', ') }}</span>
+              <span v-if="action.unknownInputs.length">{{ t('autonomous.overview.unknownInputs') }}: {{ action.unknownInputs.join(', ') }}</span>
+            </li>
+          </ul>
+          <details><summary>{{ t('autonomous.overview.decisionDetails') }}</summary>
+            <pre class="autonomous-json">{{ JSON.stringify(policyDecisionSnapshot.raw, null, 2) }}</pre>
+          </details>
+        </template>
+        <p v-else class="hint">{{ t('autonomous.overview.noDecision') }}</p>
+        <p class="notice notice-pending">{{ t('autonomous.overview.decisionBoundary') }}</p>
+      </section>
       <p class="notice notice-pending">{{ t('autonomous.overview.noExecutionClaim') }}</p>
     </section>
 
@@ -752,6 +779,44 @@ const draftNeedsUpdate = computed(() => {
   if (!pendingDraft.value) return false
   try { return JSON.stringify(planDraftPayload()) !== JSON.stringify(pendingDraft.value.InputPayload) }
   catch { return true }
+})
+
+function readDecisionField(value: Record<string, any>, upper: string, lower: string) {
+  return value?.[upper] ?? value?.[lower]
+}
+const policyDecisionSnapshot = computed(() => {
+  const draftPayload = pendingDraft.value?.Payload ?? (pendingDraft.value as any)?.payload
+  const committedPayload = planData.value?.payload ?? (planData.value as any)?.Payload
+  const payload = draftPayload ?? committedPayload
+  const raw = payload && typeof payload === 'object'
+    ? ((payload as Record<string, any>).Policy ?? (payload as Record<string, any>).policy) : null
+  if (!raw || typeof raw !== 'object') return null
+  const actionValues = readDecisionField(raw, 'ActionDecisions', 'action_decisions') ?? []
+  const actions = Array.isArray(actionValues) ? actionValues.map((item: Record<string, any>) => {
+    const action = readDecisionField(item, 'Action', 'action') ?? {}
+    return {
+      id: readDecisionField(action, 'ID', 'id') ?? '',
+      version: readDecisionField(action, 'Version', 'version') ?? 0,
+      mode: readDecisionField(item, 'Decision', 'decision') ?? '',
+      allowed: Boolean(readDecisionField(item, 'Allowed', 'allowed')),
+      mutatingAllowed: Boolean(readDecisionField(item, 'MutatingAllowed', 'mutating_allowed')),
+      reasonCodes: readDecisionField(item, 'ReasonCodes', 'reason_codes') ?? [],
+      unknownInputs: readDecisionField(item, 'UnknownInputs', 'unknown_inputs') ?? [],
+    }
+  }) : []
+  return {
+    source: draftPayload ? 'draft' : 'committed',
+    id: pendingDraft.value?.ID ?? planData.value?.id ?? '',
+    stale: Boolean(draftPayload && draftNeedsUpdate.value),
+    raw,
+    actions,
+    decision: {
+      mode: readDecisionField(raw, 'Decision', 'decision') ?? '',
+      risk: readDecisionField(raw, 'Risk', 'risk'),
+      mutatingAllowed: Boolean(readDecisionField(raw, 'MutatingAllowed', 'mutating_allowed')),
+      noApplicablePolicy: Boolean(readDecisionField(raw, 'NoApplicablePolicy', 'no_applicable_policy')),
+    },
+  }
 })
 async function savePlanDraft() {
   if (!canOperate.value) return

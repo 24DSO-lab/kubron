@@ -28,7 +28,25 @@
     "bindings": "绑定",
     "policyCeilings": "策略上限",
     "noPolicies": "此所有者范围没有策略。缺少策略时，后端对变更执行采用 Observe/deny。",
-    "noExecutionClaim": "策略模式上限不等于执行授权。身份授权、凭据、审批、Kubernetes RBAC、预算和 dispatch 检查仍然独立。"
+    "noExecutionClaim": "策略模式上限不等于执行授权。身份授权、凭据、审批、Kubernetes RBAC、预算和 dispatch 检查仍然独立。",
+    "decisionTitle": "服务器解析的有效策略决策",
+    "decisionSource": "基于{source} {id}",
+    "sources": {
+      "draft": "Draft 预览",
+      "committed": "已提交的 Plan"
+    },
+    "decisionStale": "此预览生成后 Draft 输入已更改。请先更新 Draft，再依赖此决策。",
+    "effectiveMode": "有效模式",
+    "effectiveRisk": "有效风险",
+    "mutatingAllowed": "策略允许的变更 Action",
+    "noApplicablePolicy": "未找到适用策略。决策为 Observe/deny。",
+    "actionDecisions": "各 Action 决策",
+    "allowed": "允许",
+    "reasonCodes": "原因代码",
+    "unknownInputs": "未知输入",
+    "decisionDetails": "完整服务器决策",
+    "noDecision": "尚无服务器解析的决策。创建 Plan Draft 或加载已提交的 Plan 以查看策略快照。",
+    "decisionBoundary": "这是 Plan 的不可变策略决策，不是 grant 或 dispatch 授权。Identity、凭据、审批、预算、Kubernetes RBAC 和最终 SecurityGate 检查仍然独立。"
   },
   "policies": {
     "title": "策略",

@@ -28,7 +28,25 @@
     "bindings": "Привязки",
     "policyCeilings": "Ограничения политик",
     "noPolicies": "Для этой области владельца политики не найдены. При отсутствии политики backend использует Observe/deny для изменяющего исполнения.",
-    "noExecutionClaim": "Режим политики не выдаёт право на исполнение. Grants, credentials, approvals, Kubernetes RBAC, budgets и dispatch checks остаются независимыми."
+    "noExecutionClaim": "Режим политики не выдаёт право на исполнение. Grants, credentials, approvals, Kubernetes RBAC, budgets и dispatch checks остаются независимыми.",
+    "decisionTitle": "Решение эффективной политики от сервера",
+    "decisionSource": "Основано на {source} {id}",
+    "sources": {
+      "draft": "предпросмотре Draft",
+      "committed": "зафиксированном Plan"
+    },
+    "decisionStale": "После этого предпросмотра параметры Draft изменились. Обновите Draft, прежде чем полагаться на решение.",
+    "effectiveMode": "Эффективный режим",
+    "effectiveRisk": "Эффективный риск",
+    "mutatingAllowed": "Разрешение на изменяющие Actions по политике",
+    "noApplicablePolicy": "Применимая политика не найдена. Решение — Observe/deny.",
+    "actionDecisions": "Решения по каждому Action",
+    "allowed": "Разрешён",
+    "reasonCodes": "Коды причин",
+    "unknownInputs": "Неизвестные входные данные",
+    "decisionDetails": "Полное решение сервера",
+    "noDecision": "Решение сервера пока недоступно. Создайте Plan Draft или загрузите зафиксированный Plan, чтобы увидеть снимок политики.",
+    "decisionBoundary": "Это неизменяемое решение политики для Plan, а не grant и не разрешение на dispatch. Identity, credentials, approvals, budgets, Kubernetes RBAC и финальные проверки SecurityGate остаются независимыми."
   },
   "policies": {
     "title": "Политики",

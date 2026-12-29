@@ -28,7 +28,25 @@
     "bindings": "Bindings",
     "policyCeilings": "Policy ceilings",
     "noPolicies": "No policy is configured for this owner scope. The backend treats missing policy as Observe/deny for mutating execution.",
-    "noExecutionClaim": "A configured mode ceiling is not an execution grant. Identity grants, credentials, approvals, Kubernetes RBAC, budgets and dispatch checks remain independent."
+    "noExecutionClaim": "A configured mode ceiling is not an execution grant. Identity grants, credentials, approvals, Kubernetes RBAC, budgets and dispatch checks remain independent.",
+    "decisionTitle": "Server-resolved policy decision",
+    "decisionSource": "Based on {source} {id}",
+    "sources": {
+      "draft": "Draft preview",
+      "committed": "committed Plan"
+    },
+    "decisionStale": "The Draft inputs changed after this preview. Refresh the Draft before relying on this decision.",
+    "effectiveMode": "Effective mode",
+    "effectiveRisk": "Effective risk",
+    "mutatingAllowed": "Mutating Actions allowed by policy",
+    "noApplicablePolicy": "No applicable policy was found. The decision is Observe/deny.",
+    "actionDecisions": "Per-Action decisions",
+    "allowed": "Allowed",
+    "reasonCodes": "Reason codes",
+    "unknownInputs": "Unknown inputs",
+    "decisionDetails": "Full server decision",
+    "noDecision": "No server-resolved decision is available yet. Create a Plan Draft or load a committed Plan to inspect its policy snapshot.",
+    "decisionBoundary": "This is the immutable Plan policy decision, not a grant or a dispatch authorization. Identity, credentials, approvals, budgets, Kubernetes RBAC and final SecurityGate checks remain independent."
   },
   "policies": {
     "title": "Policies",
