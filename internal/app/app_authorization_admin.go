@@ -215,6 +215,9 @@ func (a *App) CreateTechnicalIdentityGrant(ref identity.PrincipalRef, actions []
 	if err != nil {
 		return AuthorizationGrantView{}, err
 	}
+	if err := a.rejectDesktopProcessorPrincipal(ctx, ref); err != nil {
+		return AuthorizationGrantView{}, err
+	}
 	item, err := svc.CreateGrant(ctx, authorization.CreateGrantRequest{
 		Actor: actor, Principal: ref, Actions: actions, Targets: targets, Constraints: constraintsValue,
 		ExpiresAt: expires, MutationID: mutationID,
@@ -244,6 +247,13 @@ func (a *App) UpdateTechnicalIdentityGrant(id string, expectedRevision uint64, a
 	if err != nil {
 		return AuthorizationGrantView{}, err
 	}
+	current, err := svc.GetGrant(ctx, id)
+	if err != nil {
+		return AuthorizationGrantView{}, err
+	}
+	if err := a.rejectDesktopProcessorPrincipal(ctx, current.Principal); err != nil {
+		return AuthorizationGrantView{}, err
+	}
 	item, err := svc.UpdateGrant(ctx, authorization.UpdateGrantRequest{
 		Actor: actor, ID: id, ExpectedRevision: expectedRevision, Actions: actions, Targets: targets,
 		Constraints: constraintsValue, ExpiresAt: expires, MutationID: mutationID,
@@ -263,6 +273,13 @@ func (a *App) RevokeTechnicalIdentityGrant(id string, expectedRevision uint64, m
 	defer cancel()
 	svc, actor, _, err := a.authorizationAdmin(ctx)
 	if err != nil {
+		return AuthorizationGrantView{}, err
+	}
+	current, err := svc.GetGrant(ctx, id)
+	if err != nil {
+		return AuthorizationGrantView{}, err
+	}
+	if err := a.rejectDesktopProcessorPrincipal(ctx, current.Principal); err != nil {
 		return AuthorizationGrantView{}, err
 	}
 	item, err := svc.RevokeGrant(ctx, authorization.RevokeGrantRequest{
@@ -288,6 +305,9 @@ func (a *App) ListTechnicalIdentityDelegations(service identity.PrincipalRef, ow
 	if service.Kind != identity.PrincipalService || service.OrgID != orgID ||
 		(webIdentityAdminAuthorizer{app: a}).authorizeDelegationOwner(ctx, actor, ownerTeamID) != nil {
 		return nil, authorization.ErrForbidden
+	}
+	if err := a.rejectDesktopProcessorPrincipal(ctx, service); err != nil {
+		return nil, err
 	}
 	items, err := svc.ListDelegations(ctx, service, ownerTeamID)
 	if err != nil {
@@ -319,6 +339,9 @@ func (a *App) CreateTechnicalIdentityDelegation(ownerTeamID string, service iden
 	if err != nil {
 		return AuthorizationDelegationView{}, err
 	}
+	if err := a.rejectDesktopProcessorPrincipal(ctx, service); err != nil {
+		return AuthorizationDelegationView{}, err
+	}
 	item, err := svc.CreateDelegation(ctx, authorization.CreateDelegationRequest{
 		Actor: actor, OrgID: orgID, OwnerTeamID: ownerTeamID, ServicePrincipal: service,
 		Actions: actions, Targets: targets, Constraints: constraintsValue, ExpiresAt: expires, MutationID: mutationID,
@@ -348,6 +371,13 @@ func (a *App) UpdateTechnicalIdentityDelegation(id string, expectedRevision uint
 	if err != nil {
 		return AuthorizationDelegationView{}, err
 	}
+	current, err := svc.GetDelegation(ctx, id)
+	if err != nil {
+		return AuthorizationDelegationView{}, err
+	}
+	if err := a.rejectDesktopProcessorPrincipal(ctx, current.ServicePrincipal); err != nil {
+		return AuthorizationDelegationView{}, err
+	}
 	item, err := svc.UpdateDelegation(ctx, authorization.UpdateDelegationRequest{
 		Actor: actor, ID: id, ExpectedRevision: expectedRevision, Actions: actions, Targets: targets,
 		Constraints: constraintsValue, ExpiresAt: expires, MutationID: mutationID,
@@ -363,6 +393,13 @@ func (a *App) transitionTechnicalIdentityDelegation(id string, expectedRevision 
 	defer cancel()
 	svc, actor, _, err := a.authorizationAdmin(ctx)
 	if err != nil {
+		return AuthorizationDelegationView{}, err
+	}
+	current, err := svc.GetDelegation(ctx, id)
+	if err != nil {
+		return AuthorizationDelegationView{}, err
+	}
+	if err := a.rejectDesktopProcessorPrincipal(ctx, current.ServicePrincipal); err != nil {
 		return AuthorizationDelegationView{}, err
 	}
 	item, err := transition(ctx, svc, authorization.DelegationTransitionRequest{
