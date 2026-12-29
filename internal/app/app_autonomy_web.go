@@ -176,4 +176,3 @@ func (a *App) DeactivateAutonomyBinding(owner autonomy.OwnerScope, id string, ex
 	defer cancel()
 	return svc.DeactivateBinding(ctx, actor, owner, id, expectedRevision)
 }
-
