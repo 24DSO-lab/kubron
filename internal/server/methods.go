@@ -28,6 +28,7 @@ var allowedMethods = []string{
 	"GetAutonomousRun",
 	"ListAutonomousRunSteps",
 	"GetAutonomousRunAttempt",
+	"ListAutonomousCriticalAudit",
 	"GetAutonomyConfiguration",
 	"CreateAutonomyPolicy",
 	"UpdateAutonomyPolicy",

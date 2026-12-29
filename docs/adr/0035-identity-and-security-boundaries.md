@@ -33,6 +33,7 @@
 - Обычный audit logger остаётся best-effort для обычных событий. Security-sensitive mutations и внешние side effects требуют error-returning Critical Audit intent/outcome.
 - Durable intent фиксируется до mutation. Ошибка intent запрещает mutation. Неизвестный outcome — unknown, не success; повтор side effect вслепую запрещён.
 - Audit связывает событие с canonical request digest, mutation, owner, actor, expected revision и opaque resource references. Секреты и credentials в Plan/audit/logs/events не попадают.
+- Web exposes a bounded read projection of immutable Critical Audit intents and outcomes. Every read is authorized against the exact Organization/Team Plan-read scope; the projection contains opaque identifiers, digests and safe reason codes only, and reports missing outcomes as pending rather than success.
 - Domain mutations используют revision/CAS и общий Revision Fence/Coordinator. Audit, revision update и mutation должны иметь согласованную атомарную границу backend.
 
 ## Authentication и HTTP boundary

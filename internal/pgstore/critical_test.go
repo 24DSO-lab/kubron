@@ -26,6 +26,44 @@ func TestCriticalRecorderContract(t *testing.T) {
 }
 
 // Записи неизменяемы на уровне БД: даже прямой UPDATE/DELETE отклоняется.
+func TestCriticalHistoryIsTenantAndTeamScoped(t *testing.T) {
+	t.Parallel()
+	s := newTestStore(t, keyString("k1"))
+	ctx := context.Background()
+	r := s.CriticalRecorder()
+	one := criticaltest.Intent("org-a", "history-one")
+	one.TeamID = "team-a"
+	one.OccurredAt = one.OccurredAt.Add(time.Second)
+	two := criticaltest.Intent("org-a", "history-two")
+	two.TeamID = "team-b"
+	two.OccurredAt = two.OccurredAt.Add(2 * time.Second)
+	foreign := criticaltest.Intent("org-b", "history-foreign")
+	foreign.TeamID = "team-a"
+	if err := r.AppendIntent(ctx, one); err != nil { t.Fatal(err) }
+	if err := r.AppendOutcome(ctx, criticaltest.Outcome("history-one", audit.CriticalSucceeded)); err != nil { t.Fatal(err) }
+	if err := r.AppendIntent(ctx, two); err != nil { t.Fatal(err) }
+	if err := r.AppendOutcome(ctx, criticaltest.Outcome("history-two", audit.CriticalUnknown)); err != nil { t.Fatal(err) }
+	if err := r.AppendIntent(ctx, foreign); err != nil { t.Fatal(err) }
+	reader, ok := r.(audit.CriticalHistoryReader)
+	if !ok { t.Fatal("PostgreSQL critical recorder does not implement CriticalHistoryReader") }
+	all, err := reader.ListHistory(ctx, "org-a", "", 10)
+	if err != nil || len(all) != 2 { t.Fatalf("organization history = %+v, %v", all, err) }
+	if all[0].Intent.EventID != two.EventID || all[0].Outcome == nil || all[0].Outcome.Result != audit.CriticalUnknown {
+		t.Fatalf("newest outcome missing or order incorrect: %+v", all[0])
+	}
+	if all[1].Intent.EventID != one.EventID || all[1].Outcome == nil || all[1].Outcome.Result != audit.CriticalSucceeded {
+		t.Fatalf("older outcome missing: %+v", all[1])
+	}
+	team, err := reader.ListHistory(ctx, "org-a", "team-a", 10)
+	if err != nil || len(team) != 1 || team[0].Intent.EventID != one.EventID {
+		t.Fatalf("team history crossed scope: %+v, %v", team, err)
+	}
+	pending, err := reader.ListHistory(ctx, "org-b", "team-a", 10)
+	if err != nil || len(pending) != 1 || pending[0].Outcome != nil {
+		t.Fatalf("pending history = %+v, %v", pending, err)
+	}
+}
+
 func TestCriticalRecordsAreImmutableInDB(t *testing.T) {
 	t.Parallel()
 	s := newTestStore(t, keyString("k1"))

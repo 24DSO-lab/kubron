@@ -137,6 +137,22 @@ type CriticalIntentReader interface {
 	GetIntent(ctx context.Context, orgID, eventID string) (CriticalIntent, error)
 }
 
+// CriticalHistoryRecord is one immutable intent and its optional durable outcome.
+type CriticalHistoryRecord struct {
+	Intent  CriticalIntent
+	Outcome *CriticalOutcome
+}
+
+// CriticalHistoryReader exposes a bounded, tenant-scoped view of immutable critical audit records.
+type CriticalHistoryReader interface {
+	ListHistory(ctx context.Context, orgID, teamID string, limit int) ([]CriticalHistoryRecord, error)
+}
+
+const (
+	CriticalHistoryDefaultLimit = 100
+	CriticalHistoryMaxLimit = 500
+)
+
 // CriticalRecorder — контракт критичного журнала (см. Phase 1 Contract Freeze §7.1).
 // GetOutcome и ListPending ограничены организацией: чужие записи не видны и не отличимы от отсутствующих.
 type CriticalRecorder interface {
