@@ -44,18 +44,47 @@ func TestDesktopProcessorProvisioningWailsMethodsAreExportedAndRequirePermission
 	calls := map[string]func() error{
 		"GetDesktopAutonomousProvisioning": func() error { _, err := a.GetDesktopAutonomousProvisioning(); return err },
 		"CreateDesktopTriggerProcessorPrincipal": func() error { _, err := a.CreateDesktopTriggerProcessorPrincipal("test-processor-create"); return err },
-		"RevokeDesktopTriggerProcessorPrincipal": func() error { _, err := a.RevokeDesktopTriggerProcessorPrincipal("processor-id", 1, "test-processor-revoke"); return err },
-		"CreateDesktopTriggerProcessingGrant": func() error { _, err := a.CreateDesktopTriggerProcessingGrant("processor-id", "cluster-id", future, "test-processing-create"); return err },
-		"RevokeDesktopTriggerProcessingGrant": func() error { _, err := a.RevokeDesktopTriggerProcessingGrant("grant-id", 1, "test-processing-revoke"); return err },
+		"RevokeDesktopTriggerProcessorPrincipal": func() error {
+			_, err := a.RevokeDesktopTriggerProcessorPrincipal("processor-id", 1, "test-processor-revoke")
+			return err
+		},
+		"CreateDesktopTriggerProcessingGrant": func() error {
+			_, err := a.CreateDesktopTriggerProcessingGrant("processor-id", "cluster-id", future, "test-processing-create")
+			return err
+		},
+		"RevokeDesktopTriggerProcessingGrant": func() error {
+			_, err := a.RevokeDesktopTriggerProcessingGrant("grant-id", 1, "test-processing-revoke")
+			return err
+		},
 		"SetDesktopTriggerProcessorPrincipal": func() error { return a.SetDesktopTriggerProcessorPrincipal("processor-id") },
-		"CreateDesktopLocalPermissionGrant": func() error { _, err := a.CreateDesktopLocalPermissionGrant("source-id", "cluster-id", future, "test-local-create"); return err },
-		"RevokeDesktopLocalPermissionGrant": func() error { _, err := a.RevokeDesktopLocalPermissionGrant("grant-id", 1, "test-local-revoke"); return err },
+		"CreateDesktopLocalPermissionGrant": func() error {
+			_, err := a.CreateDesktopLocalPermissionGrant("source-id", "cluster-id", future, "test-local-create")
+			return err
+		},
+		"RevokeDesktopLocalPermissionGrant": func() error {
+			_, err := a.RevokeDesktopLocalPermissionGrant("grant-id", 1, "test-local-revoke")
+			return err
+		},
 		"ListDesktopLocalPermissionGrants": func() error { _, err := a.ListDesktopLocalPermissionGrants("source-id"); return err },
-		"CreateDesktopSourceScaleGrant": func() error { _, err := a.CreateDesktopSourceScaleGrant("source-id", "cluster-id", future, "test-source-create"); return err },
-		"BeginDesktopPrincipalCredentialProvisioning": func() error { _, err := a.BeginDesktopPrincipalCredentialProvisioning("source-id", "cluster-id"); return err },
-		"AnswerDesktopPrincipalCredentialProvisioning": func() error { _, err := a.AnswerDesktopPrincipalCredentialProvisioning("session", "event", "source-id", 1, "cluster-id", "binding", 1, "challenge", credential.Answer{}); return err },
-		"PollDesktopPrincipalCredentialProvisioning": func() error { _, err := a.PollDesktopPrincipalCredentialProvisioning("session", "event", "source-id", 1, "cluster-id", "binding", 1, "challenge"); return err },
-		"CancelDesktopPrincipalCredentialProvisioning": func() error { return a.CancelDesktopPrincipalCredentialProvisioning("session", "event", "source-id", 1, "cluster-id", "binding", 1, "challenge") },
+		"CreateDesktopSourceScaleGrant": func() error {
+			_, err := a.CreateDesktopSourceScaleGrant("source-id", "cluster-id", future, "test-source-create")
+			return err
+		},
+		"BeginDesktopPrincipalCredentialProvisioning": func() error {
+			_, err := a.BeginDesktopPrincipalCredentialProvisioning("source-id", "cluster-id")
+			return err
+		},
+		"AnswerDesktopPrincipalCredentialProvisioning": func() error {
+			_, err := a.AnswerDesktopPrincipalCredentialProvisioning("session", "event", "source-id", 1, "cluster-id", "binding", 1, "challenge", credential.Answer{})
+			return err
+		},
+		"PollDesktopPrincipalCredentialProvisioning": func() error {
+			_, err := a.PollDesktopPrincipalCredentialProvisioning("session", "event", "source-id", 1, "cluster-id", "binding", 1, "challenge")
+			return err
+		},
+		"CancelDesktopPrincipalCredentialProvisioning": func() error {
+			return a.CancelDesktopPrincipalCredentialProvisioning("session", "event", "source-id", 1, "cluster-id", "binding", 1, "challenge")
+		},
 	}
 	for _, name := range methods {
 		t.Run(name, func(t *testing.T) {
@@ -147,7 +176,6 @@ func TestDesktopProcessorProvisioningUsesAuditedServicesAndStrictResourceScope(t
 	}
 }
 
-
 type desktopProcessorGrantReader struct {
 	grants []authorization.Grant
 	err    error
@@ -188,9 +216,17 @@ func TestDesktopTriggerProcessingGrantRequiresActiveUnexpiredAuditedReservedScop
 	cases := map[string]authorization.Grant{
 		"expired": func() authorization.Grant { x := grant; x.ExpiresAt = time.Now().UTC().Add(-time.Minute); return x }(),
 		"revoked": func() authorization.Grant { x := grant; x.State = authorization.GrantRevoked; return x }(),
-		"wrong action": func() authorization.Grant { x := grant; x.Actions = []authorization.OperationAction{{OperationID: "kubernetes.deployment.scale", ActionID: "kubernetes.deployment.scale"}}; return x }(),
-		"extra action": func() authorization.Grant { x := grant; x.Actions = append(x.Actions, authorization.OperationAction{OperationID: "other", ActionID: "other"}); return x }(),
-		"team scope": func() authorization.Grant { x := grant; x.Targets.TeamIDs = []string{"team-unexpected"}; return x }(),
+		"wrong action": func() authorization.Grant {
+			x := grant
+			x.Actions = []authorization.OperationAction{{OperationID: "kubernetes.deployment.scale", ActionID: "kubernetes.deployment.scale"}}
+			return x
+		}(),
+		"extra action": func() authorization.Grant {
+			x := grant
+			x.Actions = append(x.Actions, authorization.OperationAction{OperationID: "other", ActionID: "other"})
+			return x
+		}(),
+		"team scope":    func() authorization.Grant { x := grant; x.Targets.TeamIDs = []string{"team-unexpected"}; return x }(),
 		"missing audit": func() authorization.Grant { x := grant; x.LastAuditEventID = ""; return x }(),
 	}
 	for name, candidate := range cases {
