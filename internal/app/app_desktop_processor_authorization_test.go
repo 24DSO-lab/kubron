@@ -108,6 +108,32 @@ func TestDesktopProcessorProvisioningUsesAuditedServicesAndStrictResourceScope(t
 		processor.DisplayName != desktopTriggerProcessorDisplayName {
 		t.Fatalf("created Processor is not an active local Organization ServicePrincipal: %+v", processor)
 	}
+	processorRef := identity.PrincipalRef{Kind: identity.PrincipalService, ID: processor.ID, OrgID: target.LocalOrgID}
+	if _, err := f.app.CreateTechnicalIdentity("service", target.LocalOrgID, "", desktopTriggerProcessorDisplayName, "d3-generic-processor-create"); err == nil {
+		t.Fatal("generic identity creation can manufacture a reserved Processor identity")
+	}
+	if _, err := f.app.UpdateTechnicalIdentityDisplayName(f.principal.Ref, f.principal.Revision,
+		desktopTriggerProcessorDisplayName, "d3-source-rename-to-processor"); err == nil {
+		t.Fatal("generic identity update can rename a Source principal into a Processor")
+	}
+	if _, err := f.app.AssignTechnicalIdentityCredentialBinding(processorRef, d3ClusterID, "d3-processor-binding"); err == nil {
+		t.Fatal("generic credential binding can be assigned to the Processor identity")
+	}
+	if _, err := f.app.SuspendTechnicalIdentity(processorRef, processor.Revision, "d3-generic-processor-suspend"); err == nil {
+		t.Fatal("generic identity transition can suspend the Processor outside its dedicated lifecycle")
+	}
+	if _, err := f.app.CreateTechnicalIdentityGrant(processorRef,
+		[]authorization.OperationAction{{OperationID: "kubernetes.deployment.scale", ActionID: "kubernetes.deployment.scale"}},
+		authorization.TargetScope{OrgID: target.LocalOrgID, ClusterIDs: []string{d3ClusterID}},
+		AuthorizationConstraintView{}, time.Now().UTC().Add(time.Hour).Format(time.RFC3339), "d3-generic-processor-action"); err == nil {
+		t.Fatal("generic Source Action grant can be issued to the Processor identity")
+	}
+	if _, err := f.app.CreateTechnicalIdentityDelegation("", processorRef,
+		[]authorization.OperationAction{{OperationID: "kubernetes.deployment.scale", ActionID: "kubernetes.deployment.scale"}},
+		authorization.TargetScope{OrgID: target.LocalOrgID, ClusterIDs: []string{d3ClusterID}},
+		AuthorizationConstraintView{}, time.Now().UTC().Add(time.Hour).Format(time.RFC3339), "d3-generic-processor-delegation"); err == nil {
+		t.Fatal("generic delegation can be created for the Processor identity")
+	}
 
 	// The generic Source identity must never be accepted as a Processor.
 	if _, err := f.app.CreateDesktopTriggerProcessingGrant(f.principal.Ref.ID, d3ClusterID,
@@ -152,6 +178,15 @@ func TestDesktopProcessorProvisioningUsesAuditedServicesAndStrictResourceScope(t
 		grant.Actions[0].ActionID != authorization.ProcessingActionID || grant.State != string(authorization.GrantActive) ||
 		grant.Revision == 0 || grant.ExpiresAt == "" {
 		t.Fatalf("processing Grant is broader than the reserved action/cluster scope: %+v", grant)
+	}
+	if _, err := f.app.UpdateTechnicalIdentityGrant(grant.ID, grant.Revision,
+		[]authorization.OperationAction{{OperationID: "kubernetes.deployment.scale", ActionID: "kubernetes.deployment.scale"}},
+		authorization.TargetScope{OrgID: target.LocalOrgID, ClusterIDs: []string{d3ClusterID}},
+		AuthorizationConstraintView{}, time.Now().UTC().Add(time.Hour).Format(time.RFC3339), "d3-generic-processor-grant-update"); err == nil {
+		t.Fatal("generic grant update can mutate the reserved Processor processing Grant")
+	}
+	if _, err := f.app.RevokeTechnicalIdentityGrant(grant.ID, grant.Revision, "d3-generic-processor-grant-revoke"); err == nil {
+		t.Fatal("generic grant revoke can mutate the reserved Processor processing Grant")
 	}
 
 	if err := f.app.SetDesktopTriggerProcessorPrincipal(processor.ID); err != nil {
