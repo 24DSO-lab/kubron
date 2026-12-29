@@ -82,7 +82,8 @@
       <form class="autonomous-form" @submit.prevent="createTargetGroup">
         <h4>{{ t('autonomous.targets.createGroup') }}</h4>
         <label><span>{{ t('autonomous.targets.groupName') }}</span><input v-model.trim="targetGroupForm.name" class="form-input" required /></label>
-        <label><span>{{ t('autonomous.targets.clusterIDs') }}</span><input v-model.trim="targetGroupForm.clusterIDs" class="form-input" required /></label>
+        <label><span>{{ t('autonomous.targets.clusterID') }}</span><input v-model.trim="targetGroupForm.clusterID" class="form-input" required />
+        <label><span>{{ t('autonomous.targets.deploymentName') }}</span><input v-model.trim="targetGroupForm.deploymentName" class="form-input" required /></label></label>
         <label><span>{{ t('autonomous.targets.namespace') }}</span><input v-model.trim="targetGroupForm.namespace" class="form-input" required /></label>
         <div class="actions"><button class="btn" type="submit" :disabled="targetBusy || !selectedOwner">{{ t('autonomous.targets.createGroup') }}</button></div>
       </form>
@@ -491,16 +492,16 @@ async function loadTargetGroups() {
 }
 async function createTargetGroup() {
   if (!selectedOwner.value) return
-  const clusterIDs = targetGroupForm.clusterIDs.split(',').map(x => x.trim()).filter(Boolean)
-  if (!clusterIDs.length) { error.value = t('autonomous.targets.clusterRequired'); return }
+  const clusterID = targetGroupForm.clusterID.trim()
+  if (!clusterID || !targetGroupForm.deploymentName.trim()) { error.value = t('autonomous.targets.clusterRequired'); return }
   targetBusy.value = true; error.value = ''
   try {
     await callApp('CreateAutonomousTargetGroup', targetOwnerPayload(selectedOwner.value), {
       Name: targetGroupForm.name,
-      Selector: { Members: [], Queries: [{ ClusterIDs: clusterIDs, Group: 'apps', Version: 'v1', Kind: 'Deployment', Namespaces: [targetGroupForm.namespace], Labels: { MatchLabels: {}, MatchExpressions: [] }, Fields: [] }] },
+      Selector: { Members: [{ ClusterID: clusterID, Group: 'apps', Version: 'v1', Kind: 'Deployment', Resource: 'deployments', Namespace: targetGroupForm.namespace, Name: targetGroupForm.deploymentName }], Queries: [] },
       Sharing: { SharedWith: [] },
     })
-    targetGroupForm.name = ''; await loadTargetGroups()
+    targetGroupForm.name = ''; targetGroupForm.deploymentName = ''; await loadTargetGroups()
   } catch (e) { error.value = errorText(e) }
   finally { targetBusy.value = false }
 }
@@ -527,12 +528,12 @@ async function createOrCommitPlan() {
   targetBusy.value = true; error.value = ''; notice.value = ''
   try {
     if (!pendingDraft.value) {
-      const clusterIDs = [...new Set((targetSnapshot.value.Targets ?? []).map((item: any) => item.Identity?.ClusterID).filter(Boolean))]
-      if (!clusterIDs.length) throw new Error(t('autonomous.targets.snapshotHasNoTargets'))
+      const targetCount = (targetSnapshot.value.Targets ?? []).length
+      if (targetCount !== 1) throw new Error(t('autonomous.targets.requiresSingleTarget'))
       const draft = await callApp('CreatePlanDraft', {
-        Target: { SnapshotRef: targetSnapshot.value.ID },
-        Operation: { Operation: { ID: 'kubernetes.deployment.scale', Version: 1 }, Actions: [{ Action: { ID: 'kubernetes.deployment.scale', Version: 1 }, CanonicalInputs: { expectedReplicas: expectedReplicas.value, replicas: desiredReplicas.value } }] },
-        Identities: clusterIDs.map((clusterID: string) => ({ ClusterID: clusterID, PrincipalRef: principalSelector(planPrincipalID.value) })),
+        target: { snapshot_ref: targetSnapshot.value.ID },
+        operation: { operation: { id: 'kubernetes.deployment.scale', version: 1 }, actions: [{ action: { id: 'kubernetes.deployment.scale', version: 1 }, canonical_inputs: { expectedReplicas: expectedReplicas.value, replicas: desiredReplicas.value } }] },
+        identities: [{ principal_ref: principalSelector(planPrincipalID.value) }],
       }) as Record<string, any>
       pendingDraft.value = { ID: draft.ID ?? draft.id, Revision: draft.Revision ?? draft.revision }
     }
