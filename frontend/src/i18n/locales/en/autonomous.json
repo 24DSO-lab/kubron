@@ -54,7 +54,7 @@
     "unresolvedBindings": "Active bindings without an active Profile",
     "profile": "Profile",
     "noBindings": "No Profile bindings are configured for this owner scope.",
-    "authorizationUnknown": "Execution authorization is not evaluated here. The current Web read API does not expose Action Grant or LocalPermissionGrant expiry, credential validity, Kubernetes RBAC or dispatch availability. Treat these prerequisites as unknown; the server revalidates them before execution.",
+    "authorizationUnknown": "This view does not evaluate execution authorization. It shows technical Action Grant metadata, but not LocalPermissionGrant expiry, credential validity, Kubernetes RBAC or live dispatch availability. Treat these prerequisites as unknown; the server revalidates them before execution.",
     "grantExpiryTitle": "Action Grant expiry (metadata only)",
     "grantsUnexpired": "Not expired",
     "grantsExpiring": "Expires within 7 days",

@@ -54,7 +54,7 @@
     "unresolvedBindings": "Активные привязки без активного профиля",
     "profile": "Профиль",
     "noBindings": "Для этой области владельца привязки профилей не настроены.",
-    "authorizationUnknown": "Здесь не вычисляется право на исполнение. Текущий Web read API не предоставляет сроки действия Action Grant и LocalPermissionGrant, валидность credentials, Kubernetes RBAC или доступность dispatch. Считайте эти условия неизвестными: сервер повторно проверяет их перед исполнением.",
+    "authorizationUnknown": "Этот экран не вычисляет право на исполнение. Здесь показаны метаданные технических Action Grant, но не сроки действия LocalPermissionGrant, валидность credentials, Kubernetes RBAC или доступность dispatch. Считайте эти условия неизвестными: сервер повторно проверяет их перед исполнением.",
     "grantExpiryTitle": "Сроки Action Grant (только метаданные)",
     "grantsUnexpired": "Не истёк",
     "grantsExpiring": "Истекает в течение 7 дней",
