@@ -563,6 +563,7 @@ const authorizationDiagnosticsRequestGeneration = ref(0)
 const ownerListRequestGeneration = ref(0)
 const triggerSourceRequestGeneration = ref(0)
 const triggerReceiptRequestGeneration = ref(0)
+const configurationRequestGeneration = ref(0)
 function ownerScopeIsCurrent(generation = ownerScopeGeneration.value, key = selectedOwnerKey.value) {
   return () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value
 }
@@ -652,6 +653,7 @@ async function loadOwners() {
 }
 async function ownerChanged() {
   ownerScopeGeneration.value += 1
+  configurationRequestGeneration.value += 1
   ownerListRequestGeneration.value += 1
   triggerSourceRequestGeneration.value += 1
   triggerReceiptRequestGeneration.value += 1
@@ -772,9 +774,10 @@ async function loadAuthorizationDiagnostics() {
 }
 async function loadConfiguration() {
   const generation = ownerScopeGeneration.value
+  const request = ++configurationRequestGeneration.value
   const owner = selectedOwner.value
   const key = owner ? ownerKey(owner) : ''
-  const isCurrent = () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value
+  const isCurrent = () => generation === ownerScopeGeneration.value && request === configurationRequestGeneration.value && key === selectedOwnerKey.value
   if (!owner) { configuration.value = null; return }
   loading.value = true; error.value = ''
   try {
