@@ -15,50 +15,77 @@ import (
 
 type localPermissionListBackend struct {
 	grants []LocalPermissionGrant
-	err error
+	err    error
 }
-func (b *localPermissionListBackend) CreateLocalPermissionGrant(context.Context, LocalPermissionGrant) (LocalPermissionGrant, error) { return LocalPermissionGrant{}, ErrUnavailable }
-func (b *localPermissionListBackend) GetLocalPermissionGrant(context.Context, string) (LocalPermissionGrant, error) { return LocalPermissionGrant{}, ErrNotFound }
+
+func (b *localPermissionListBackend) CreateLocalPermissionGrant(context.Context, LocalPermissionGrant) (LocalPermissionGrant, error) {
+	return LocalPermissionGrant{}, ErrUnavailable
+}
+
+func (b *localPermissionListBackend) GetLocalPermissionGrant(context.Context, string) (LocalPermissionGrant, error) {
+	return LocalPermissionGrant{}, ErrNotFound
+}
 func (b *localPermissionListBackend) ListLocalPermissionGrants(_ context.Context, principal identity.PrincipalRef) ([]LocalPermissionGrant, error) {
-	if b.err != nil { return nil, b.err }
+	if b.err != nil {
+		return nil, b.err
+	}
 	out := make([]LocalPermissionGrant, 0, len(b.grants))
-	for _, grant := range b.grants { if grant.Principal == principal { out = append(out, grant) } }
+	for _, grant := range b.grants {
+		if grant.Principal == principal {
+			out = append(out, grant)
+		}
+	}
 	return out, nil
 }
-func (b *localPermissionListBackend) RevokeLocalPermissionGrant(context.Context, string, uint64, string, string) (LocalPermissionGrant, error) { return LocalPermissionGrant{}, ErrUnavailable }
+func (b *localPermissionListBackend) RevokeLocalPermissionGrant(context.Context, string, uint64, string, string) (LocalPermissionGrant, error) {
+	return LocalPermissionGrant{}, ErrUnavailable
+}
 
 type localPermissionListOwners struct {
 	facts map[string]TargetFacts
-	errs map[string]error
+	errs  map[string]error
 }
+
 func (o localPermissionListOwners) ResolveTargetFacts(_ context.Context, ref TargetRef) (TargetFacts, error) {
-	if err := o.errs[ref.ClusterID]; err != nil { return TargetFacts{}, err }
+	if err := o.errs[ref.ClusterID]; err != nil {
+		return TargetFacts{}, err
+	}
 	facts, ok := o.facts[ref.ClusterID]
-	if !ok { return TargetFacts{}, ErrNotFound }
+	if !ok {
+		return TargetFacts{}, ErrNotFound
+	}
 	return facts, nil
 }
 
-type localPermissionListAdmin struct { deniedCluster string; calls []string }
-func (a *localPermissionListAdmin) AuthorizeLocalPermissionGrant(_ context.Context, _ identity.ActorRef, _ identity.PrincipalRef,
+type localPermissionListAdmin struct {
+	deniedCluster string
+	calls         []string
+}
+
+func (a *localPermissionListAdmin)} AuthorizeLocalPermissionGrant(_ context.Context, _ identity.ActorRef, _ identity.PrincipalRef,
 	clusterID, _ string, action LocalPermissionAdminAction, _ identity.ActorRef) error {
 	a.calls = append(a.calls, clusterID+":"+string(action))
-	if clusterID == a.deniedCluster { return identity.ErrForbidden }
+	if a.deniedCluster != "" && clusterID == a.deniedCluster {
+		return identity.ErrForbidden
+	}
 	return nil
 }
 func (a *localPermissionListAdmin) AuthorizeLocalPermissionOwnerScope(_ context.Context, _ identity.ActorRef, _ identity.PrincipalRef, ownerTeamID string) error {
 	a.calls = append(a.calls, "scope:"+ownerTeamID)
-	if ownerTeamID == a.deniedCluster { return identity.ErrForbidden }
+	if a.deniedCluster != "" && ownerTeamID == a.deniedCluster {
+		return identity.ErrForbidden
+	}
 	return nil
 }
 
 func localPermissionListGrant(id, clusterID, storedTeam string) LocalPermissionGrant {
 	return LocalPermissionGrant{
 		ID: id, Revision: 1,
-		Principal: identity.PrincipalRef{Kind: identity.PrincipalService, ID: "service-a", OrgID: "org-a"},
+		Principal:         identity.PrincipalRef{Kind: identity.PrincipalService, ID: "service-a", OrgID: "org-a"},
 		PrincipalRevision: 1, Permission: auth.PermOperate, ClusterID: clusterID, TeamID: storedTeam,
 		State: LocalPermissionActive, ExpiresAt: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
-		CreatedBy: identity.ActorRef{Kind: identity.ActorUser, ID: "user-a"},
-		LastMutationID: "mutation-"+id, LastAuditEventID: "event-"+id,
+		CreatedBy:      identity.ActorRef{Kind: identity.ActorUser, ID: "user-a"},
+		LastMutationID: "mutation-" + id, LastAuditEventID: "event-" + id,
 	}
 }
 
@@ -70,8 +97,8 @@ func TestListLocalPermissionGrantsUsesCurrentOwnerScope(t *testing.T) {
 		localPermissionListGrant("grant-org", "cluster-org", ""),
 	}}
 	owners := localPermissionListOwners{facts: map[string]TargetFacts{
-		"cluster-a": {OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-a"},
-		"cluster-b": {OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-b"},
+		"cluster-a":   {OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-a"},
+		"cluster-b":   {OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-b"},
 		"cluster-org": {OrgID: "org-a", OwnerKind: identity.OwnerOrganization},
 	}}
 	admin := &localPermissionListAdmin{}
@@ -100,10 +127,10 @@ func TestListLocalPermissionGrantsFailsClosedWithoutPartialResults(t *testing.T)
 	}}
 	actor := identity.ActorRef{Kind: identity.ActorUser, ID: "user-a"}
 	for _, tc := range []struct {
-		name string
+		name   string
 		owners localPermissionListOwners
-		admin *localPermissionListAdmin
-		want error
+		admin  *localPermissionListAdmin
+		want   error
 	}{
 		{name: "owner lookup failure", owners: localPermissionListOwners{facts: owners.facts, errs: map[string]error{"cluster-b": errors.New("owner catalog unavailable")}}, admin: &localPermissionListAdmin{}, want: ErrUnavailable},
 		{name: "authorization failure", owners: owners, admin: &localPermissionListAdmin{deniedCluster: "cluster-b"}, want: ErrForbidden},
@@ -123,8 +150,8 @@ func TestListLocalPermissionGrantsAuthorizesEmptyOwnerScope(t *testing.T) {
 	admin := &localPermissionListAdmin{deniedCluster: "team-secret"}
 	svc := &Service{
 		localPermissions: &localPermissionListBackend{},
-		localAdmin: admin,
-		owners: localPermissionListOwners{facts: map[string]TargetFacts{}},
+		localAdmin:       admin,
+		owners:           localPermissionListOwners{facts: map[string]TargetFacts{}},
 	}
 	got, err := svc.ListLocalPermissionGrants(context.Background(), ListLocalPermissionGrantRequest{
 		Actor: identity.ActorRef{Kind: identity.ActorUser, ID: "user-a"}, Principal: principal, OwnerTeamID: "team-secret",
