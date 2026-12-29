@@ -559,6 +559,7 @@ const attemptDetailGeneration = ref(0)
 const targetRequestGeneration = ref(0)
 const targetGroupListGeneration = ref(0)
 const criticalAuditRequestGeneration = ref(0)
+const authorizationDiagnosticsRequestGeneration = ref(0)
 function ownerScopeIsCurrent(generation = ownerScopeGeneration.value, key = selectedOwnerKey.value) {
   return () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value
 }
@@ -647,6 +648,7 @@ async function loadOwners() {
 }
 async function ownerChanged() {
   ownerScopeGeneration.value += 1
+  authorizationDiagnosticsRequestGeneration.value += 1
   runDetailGeneration.value += 1
   targetRequestGeneration.value += 1
   loading.value = false
@@ -694,8 +696,9 @@ async function ownerChanged() {
 }
 async function loadAuthorizationDiagnostics() {
   const generation = ownerScopeGeneration.value
+  const request = ++authorizationDiagnosticsRequestGeneration.value
   const owner = selectedOwner.value
-  const isCurrent = () => generation === ownerScopeGeneration.value && ownerKey(owner ?? { kind: '', orgId: '' }) === selectedOwnerKey.value
+  const isCurrent = () => generation === ownerScopeGeneration.value && request === authorizationDiagnosticsRequestGeneration.value && ownerKey(owner ?? { kind: '', orgId: '' }) === selectedOwnerKey.value
   authorizationGrants.value = []
   authorizationDiagnosticsError.value = ''
   localPermissionGrants.value = []
