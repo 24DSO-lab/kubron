@@ -39,10 +39,13 @@ type AutonomousWebFactsDeps struct {
 	Grants           authorization.Evaluator
 	LocalPermissions authorization.LocalPermissionGrantBackend
 	Autonomy         WebPlanAutonomy
+	Rollouts         autonomy.RolloutEvidenceReader
 	Outcomes         authorization.OutcomeReader
 	Catalog          CatalogAdapter
 	DeploymentID     string
 	Clock            func() time.Time
+	// FenceDomain is "organization" for Web and "local" for standalone Desktop.
+	FenceDomain string
 }
 
 // AutonomousWebFactsResolver resolves one exact Action for one Source ServicePrincipal. The
@@ -58,7 +61,24 @@ func NewAutonomousWebFactsResolver(d AutonomousWebFactsDeps) (*AutonomousWebFact
 	if d.Clock == nil {
 		d.Clock = time.Now
 	}
+	var err error
+	d.FenceDomain, err = normalizeAutonomousFenceDomain(d.FenceDomain)
+	if err != nil {
+		return nil, err
+	}
 	return &AutonomousWebFactsResolver{d: d}, nil
+}
+
+// normalizeAutonomousFenceDomain keeps backend selection explicit while preserving the
+// existing Web default for callers that predate standalone Desktop composition.
+func normalizeAutonomousFenceDomain(domain string) (string, error) {
+	if domain == "" {
+		return "organization", nil
+	}
+	if domain != "organization" && domain != "local" {
+		return "", ErrInvalid
+	}
+	return domain, nil
 }
 
 func (r *AutonomousWebFactsResolver) ResolveAutonomousPlanFacts(ctx context.Context, req AutonomousFactsRequest) (AutonomousPlanFacts, error) {
@@ -135,6 +155,38 @@ func (r *AutonomousWebFactsResolver) ResolveAutonomousPlanFacts(ctx context.Cont
 		return AutonomousPlanFacts{}, ErrForbidden
 	}
 
+	processingTarget := authorization.TargetRef{
+		ClusterID: tid.ClusterID, Group: tid.Group, Version: tid.Version, Resource: tid.Resource,
+		Namespace: tid.Namespace, Name: tid.Name, UID: tid.UID,
+	}
+	processingDecision, err := authorization.EvaluatePhase6ProcessingGrant(ctx, r.d.Grants,
+		identity.PrincipalRef{Kind: identity.PrincipalService, ID: req.Processor.ID, OrgID: req.Owner.OrganizationID},
+		req.Owner.OrganizationID, processingTarget)
+	if err != nil || processingDecision.PrincipalRevision != req.Processor.Revision ||
+		len(processingDecision.GrantIDs) == 0 || len(processingDecision.GrantIDs) != len(processingDecision.GrantRevisions) {
+		return AutonomousPlanFacts{}, ErrForbidden
+	}
+	processingAuthorization := ProcessingAuthorizationProvenance{
+		OperationID: authorization.ProcessingOperationID, ActionID: authorization.ProcessingActionID,
+		PrincipalRevision: processingDecision.PrincipalRevision,
+	}
+	for i, grantID := range processingDecision.GrantIDs {
+		processingAuthorization.Grants = append(processingAuthorization.Grants, AuthorizationRevision{
+			ID: grantID, Revision: processingDecision.GrantRevisions[i],
+		})
+	}
+	if processingDecision.DelegationID != "" || processingDecision.DelegationRevision != 0 {
+		if processingDecision.DelegationID == "" || processingDecision.DelegationRevision == 0 {
+			return AutonomousPlanFacts{}, ErrForbidden
+		}
+		processingAuthorization.Delegation = &AuthorizationRevision{
+			ID: processingDecision.DelegationID, Revision: processingDecision.DelegationRevision,
+		}
+	}
+	if processingAuthorization.Validate(req.Processor) != nil {
+		return AutonomousPlanFacts{}, ErrForbidden
+	}
+
 	actionFacts, err := r.d.Catalog.ActionFacts(operation, action)
 	if err != nil || actionFacts.Execution != actioncatalog.ExecutionMutating {
 		return AutonomousPlanFacts{}, ErrForbidden
@@ -189,6 +241,7 @@ func (r *AutonomousWebFactsResolver) ResolveAutonomousPlanFacts(ctx context.Cont
 
 	revisions := append([]Revision(nil), identityRevisions...)
 	revisions = append(revisions, localPermissionRevisions...)
+	revisions = append(revisions, Revision{Domain: "processor-principal", Ref: req.Processor.ID, Value: req.Processor.Revision})
 	for i, id := range grant.GrantIDs {
 		revisions = append(revisions, Revision{Domain: "grant", Ref: id, Value: grant.GrantRevisions[i]})
 	}
@@ -215,13 +268,13 @@ func (r *AutonomousWebFactsResolver) ResolveAutonomousPlanFacts(ctx context.Cont
 	if err != nil {
 		return AutonomousPlanFacts{}, ErrUnavailable
 	}
-	approvals, err := desktopApprovalRequirementsForActions([]actioncatalog.ActionFacts{actionFacts}, decision)
+	approvals, err := autonomousApprovalRequirementsForActions([]actioncatalog.ActionFacts{actionFacts}, decision)
 	if err != nil {
 		return AutonomousPlanFacts{}, err
 	}
 	// The same Catalog contract check CommitPlan applies: Plan eligibility, target constraints,
 	// capabilities, execution budget, Approval floor and strict inputs.
-	if err := ValidateCommitAction(r.d.Catalog.Catalog, normalized, inputs[0], resolved, approvals); err != nil {
+	if err := ValidateAutonomousCommitAction(r.d.Catalog.Catalog, normalized, inputs[0], resolved, approvals); err != nil {
 		return AutonomousPlanFacts{}, err
 	}
 	budgets := make([]BudgetProvenance, 0, len(decision.Effective.BudgetRules))
@@ -244,6 +297,47 @@ func (r *AutonomousWebFactsResolver) ResolveAutonomousPlanFacts(ctx context.Cont
 		timeWindow = &TimeWindowProvenance{RuleRef: window.ID, RuleRevision: window.Revision,
 			TimeZone: window.TimeZone, TZDataVersion: autonomy.PinnedTimeZoneDatabaseID}
 	}
+	var rollout *RolloutProvenance
+	if r.d.Rollouts != nil {
+		scope := autonomy.RolloutScope{DeploymentID: r.d.DeploymentID, OrganizationID: req.Owner.OrganizationID, ClusterID: tid.ClusterID}
+		record, readErr := r.d.Rollouts.Read(ctx, scope)
+		if readErr != nil || record.Revision == 0 || record.Validate() != nil || record.Config.Scope != scope ||
+			record.Config.Stage == autonomy.RolloutObserveOnly {
+			return AutonomousPlanFacts{}, ErrForbidden
+		}
+		rolloutTarget := autonomy.TargetRef{ClusterID: tid.ClusterID, APIGroup: tid.Group, APIVersion: tid.Version,
+			Kind: tid.Kind, APIResource: tid.Resource, Namespace: tid.Namespace, Name: tid.Name, UID: tid.UID}
+		actionAllowed, targetAllowed := false, false
+		for _, candidate := range record.Config.Actions {
+			if candidate == (autonomy.ActionRef{ID: action.ID, Version: action.Version}) {
+				actionAllowed = true
+				break
+			}
+		}
+		for _, candidate := range record.Config.Targets {
+			if candidate == rolloutTarget {
+				targetAllowed = true
+				break
+			}
+		}
+		if !actionAllowed || !targetAllowed {
+			return AutonomousPlanFacts{}, ErrForbidden
+		}
+		if record.Config.Stage == autonomy.RolloutControlledExpansion {
+			basisMatched := false
+			for _, profile := range applicableProfiles {
+				if profile.ID == record.Config.Basis.ProfileID && profile.Revision == record.Config.Basis.ProfileRevision {
+					basisMatched = true
+					break
+				}
+			}
+			if !basisMatched {
+				return AutonomousPlanFacts{}, ErrForbidden
+			}
+		}
+		rollout = &RolloutProvenance{ID: scope.Key(), Revision: record.Revision, Stage: string(record.Config.Stage), Target: rolloutTarget}
+		revisions = append(revisions, Revision{Domain: "rollout", Ref: scope.Key(), Value: record.Revision})
+	}
 	triggerEvent := req.Processing.Trigger()
 	eventVersion, err := strconv.ParseUint(triggerEvent.EventVersion, 10, 32)
 	if err != nil || eventVersion == 0 {
@@ -265,7 +359,8 @@ func (r *AutonomousWebFactsResolver) ResolveAutonomousPlanFacts(ctx context.Cont
 		DeploymentID:       r.d.DeploymentID,
 		Target: autonomy.TargetRef{ClusterID: tid.ClusterID, APIGroup: tid.Group, APIVersion: tid.Version,
 			Kind: tid.Kind, APIResource: tid.Resource, Namespace: tid.Namespace, Name: tid.Name, UID: tid.UID},
-		Action: action, ActionInputDigest: inputs[0].InputDigest, Budgets: budgets, TimeWindow: timeWindow,
+		Action: action, ActionInputDigest: inputs[0].InputDigest, Budgets: budgets, TimeWindow: timeWindow, Rollout: rollout,
+		ProcessingAuthorization: processingAuthorization.canonical(),
 	}
 	after, err := r.d.Fence(ctx, req.Owner.OrganizationID)
 	if err != nil || after == 0 {
@@ -281,8 +376,8 @@ func (r *AutonomousWebFactsResolver) ResolveAutonomousPlanFacts(ctx context.Cont
 		Identities: []IdentityBinding{identityBinding},
 		Provenance: Provenance{Initiator: ActorRef{Kind: req.Processor.Kind, ID: req.Processor.ID},
 			TriggerKind: TriggerKindAutonomous, TriggerRef: receipt.TriggerID, CreatedAt: now},
-		Revisions: RevisionVector{FenceDomain: "organization", FenceRevision: before, Items: revisions}.canonical(),
-		Policy:    desktopAggregateActionDecisions(decision.ActionDecisions, policyRefs, profileRefs, bindingRefs),
+		Revisions: RevisionVector{FenceDomain: r.d.FenceDomain, FenceRevision: before, Items: revisions}.canonical(),
+		Policy:    canonicalPolicyDecision(desktopAggregateActionDecisions(decision.ActionDecisions, policyRefs, profileRefs, bindingRefs)),
 		Approvals: approvals, Expiry: ExpiryConstraints{CommitExpiresAt: now.Add(5 * time.Minute)},
 		Autonomous: prov,
 	}

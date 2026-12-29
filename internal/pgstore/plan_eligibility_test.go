@@ -21,7 +21,10 @@ func productionEligibilityValidator(t *testing.T) PlanActionValidator {
 		t.Fatal(err)
 	}
 	return func(payload plan.OperationPayload, in plan.ActionInput, resolved target.ResolvedTarget,
-		approvals plan.ApprovalRequirements) error {
+		approvals plan.ApprovalRequirements, autonomous bool) error {
+		if autonomous {
+			return plan.ValidateAutonomousCommitAction(catalog, payload, in, resolved, approvals)
+		}
 		return plan.ValidateCommitAction(catalog, payload, in, resolved, approvals)
 	}
 }
@@ -39,7 +42,7 @@ func TestPostgresPlanValidateForExecutionAppliesActionEligibility(t *testing.T) 
 	}
 
 	var calls atomic.Int32
-	repo.actionValidator = func(plan.OperationPayload, plan.ActionInput, target.ResolvedTarget, plan.ApprovalRequirements) error {
+	repo.actionValidator = func(plan.OperationPayload, plan.ActionInput, target.ResolvedTarget, plan.ApprovalRequirements, bool) error {
 		calls.Add(1)
 		return plan.ErrForbidden
 	}

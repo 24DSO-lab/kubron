@@ -104,7 +104,10 @@ func bindPostgresPlanCatalog(pg *pgstore.Store, catalog *actioncatalog.Catalog) 
 		return err
 	}
 	return pg.SetPlanActionValidator(func(payload plan.OperationPayload, in plan.ActionInput,
-		resolved target.ResolvedTarget, approvals plan.ApprovalRequirements) error {
+		resolved target.ResolvedTarget, approvals plan.ApprovalRequirements, autonomous bool) error {
+		if autonomous {
+			return plan.ValidateAutonomousCommitAction(catalog, payload, in, resolved, approvals)
+		}
 		return plan.ValidateCommitAction(catalog, payload, in, resolved, approvals)
 	})
 }

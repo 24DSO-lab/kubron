@@ -7,6 +7,9 @@ import (
 	"context"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/store/phase3file"
+	"github.com/24DSO-lab/kubron/internal/target"
+
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/store"
@@ -65,9 +68,56 @@ func technicalIdentityBindingView(v identity.CredentialBinding) TechnicalIdentit
 	}
 }
 
+func rejectDesktopProcessorPrincipal(ctx context.Context, svc *identity.Service, ref identity.PrincipalRef) error {
+	if ref.Kind != identity.PrincipalService || ref.OrgID != target.LocalOrgID {
+		return nil
+	}
+	if svc == nil || ctx == nil || ctx.Err() != nil {
+		return identity.ErrUnavailable
+	}
+	principal, err := svc.Resolve(ctx, ref)
+	if err != nil {
+		return err
+	}
+	if principal.DisplayName == desktopTriggerProcessorDisplayName {
+		return identity.ErrForbidden
+	}
+	return nil
+}
+
+func (a *App) rejectDesktopProcessorPrincipal(ctx context.Context, ref identity.PrincipalRef) error {
+	svc, _, err := a.technicalIdentityAdmin(ctx)
+	if err != nil {
+		return err
+	}
+	return rejectDesktopProcessorPrincipal(ctx, svc, ref)
+}
+
 func (a *App) technicalIdentityAdmin(ctx context.Context) (*identity.Service, identity.ActorRef, error) {
-	if a == nil || ctx == nil || ctx.Err() != nil || !a.sessionView || a.auth == nil || a.criticalAudit == nil {
+	if a == nil || ctx == nil || ctx.Err() != nil || a.auth == nil || a.criticalAudit == nil {
 		return nil, identity.ActorRef{}, identity.ErrUnavailable
+	}
+	if !a.sessionView {
+		if err := a.authz(auth.PermClusterManage); err != nil {
+			return nil, identity.ActorRef{}, identity.ErrForbidden
+		}
+		graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store })
+		if !ok || graphStore.Phase3Graph() == nil {
+			return nil, identity.ActorRef{}, identity.ErrUnavailable
+		}
+		user, err := a.auth.Current()
+		if err != nil || user == nil || user.Disabled || user.MustChangePassword {
+			return nil, identity.ActorRef{}, identity.ErrForbidden
+		}
+		actor := identity.ActorRef{Kind: identity.ActorUser, ID: user.ID}
+		if actor.Validate() != nil {
+			return nil, identity.ActorRef{}, identity.ErrForbidden
+		}
+		svc, err := a.newDesktopIdentityService(graphStore.Phase3Graph(), a.criticalAudit)
+		if err != nil {
+			return nil, identity.ActorRef{}, identity.ErrUnavailable
+		}
+		return svc, actor, nil
 	}
 	pg, ok := a.postgresStore()
 	if !ok {
@@ -98,7 +148,13 @@ func (a *App) authorizeTechnicalIdentityRead(ctx context.Context, actor identity
 	if err != nil {
 		return identity.ErrNotFound
 	}
-	if err := (webIdentityAdminAuthorizer{app: a}).AuthorizeIdentityAdmin(ctx, actor, identity.AdminRead, owner); err != nil {
+	var readErr error
+	if !a.sessionView {
+		readErr = (desktopIdentityAdminAuthorizer{app: a}).AuthorizeIdentityAdmin(ctx, actor, identity.AdminRead, owner)
+	} else {
+		readErr = (webIdentityAdminAuthorizer{app: a}).AuthorizeIdentityAdmin(ctx, actor, identity.AdminRead, owner)
+	}
+	if readErr != nil {
 		return identity.ErrForbidden
 	}
 	return nil
@@ -113,6 +169,12 @@ type TechnicalIdentityOwnerView struct {
 
 // ListTechnicalIdentityOwnerScopes returns only the owner scopes the current session may administer.
 func (a *App) ListTechnicalIdentityOwnerScopes() ([]TechnicalIdentityOwnerView, error) {
+	if a != nil && !a.sessionView {
+		if err := a.authz(auth.PermClusterManage); err != nil {
+			return nil, identity.ErrForbidden
+		}
+		return []TechnicalIdentityOwnerView{{Kind: string(identity.OwnerOrganization), OrgID: target.LocalOrgID}}, nil
+	}
 	if err := a.authzAny(auth.PermClusterManage, auth.PermUsersManage); err != nil {
 		return nil, err
 	}
@@ -153,7 +215,13 @@ func (a *App) ListTechnicalIdentities(owner identity.OwnerScope) ([]TechnicalIde
 	if err != nil {
 		return nil, err
 	}
-	if err := (webIdentityAdminAuthorizer{app: a}).AuthorizeIdentityAdmin(ctx, actor, identity.AdminRead, owner); err != nil {
+	var readErr error
+	if !a.sessionView {
+		readErr = (desktopIdentityAdminAuthorizer{app: a}).AuthorizeIdentityAdmin(ctx, actor, identity.AdminRead, owner)
+	} else {
+		readErr = (webIdentityAdminAuthorizer{app: a}).AuthorizeIdentityAdmin(ctx, actor, identity.AdminRead, owner)
+	}
+	if readErr != nil {
 		return nil, identity.ErrForbidden
 	}
 	items, err := svc.List(ctx, owner)
@@ -195,6 +263,9 @@ func (a *App) CreateTechnicalIdentity(kind, orgID, teamID, displayName, mutation
 	}
 	ctx, cancel := a.planOpCtx(15 * time.Second)
 	defer cancel()
+	if displayName == desktopTriggerProcessorDisplayName {
+		return TechnicalIdentityView{}, identity.ErrForbidden
+	}
 	svc, actor, err := a.technicalIdentityAdmin(ctx)
 	if err != nil {
 		return TechnicalIdentityView{}, err
@@ -220,6 +291,12 @@ func (a *App) UpdateTechnicalIdentityDisplayName(ref identity.PrincipalRef, expe
 	if err != nil {
 		return TechnicalIdentityView{}, err
 	}
+	if displayName == desktopTriggerProcessorDisplayName {
+		return TechnicalIdentityView{}, identity.ErrForbidden
+	}
+	if err := rejectDesktopProcessorPrincipal(ctx, svc, ref); err != nil {
+		return TechnicalIdentityView{}, err
+	}
 	item, err := svc.UpdateDisplayName(ctx, actor, ref, expectedRevision, displayName, mutationID)
 	if err != nil {
 		return TechnicalIdentityView{}, err
@@ -232,6 +309,9 @@ func (a *App) transitionTechnicalIdentity(ref identity.PrincipalRef, expectedRev
 	defer cancel()
 	svc, actor, err := a.technicalIdentityAdmin(ctx)
 	if err != nil {
+		return TechnicalIdentityView{}, err
+	}
+	if err := rejectDesktopProcessorPrincipal(ctx, svc, ref); err != nil {
 		return TechnicalIdentityView{}, err
 	}
 	item, err := transition(ctx, svc, identity.TransitionRequest{Actor: actor, Ref: ref, ExpectedRevision: expectedRevision, MutationID: mutationID})
@@ -307,6 +387,9 @@ func (a *App) AssignTechnicalIdentityCredentialBinding(ref identity.PrincipalRef
 	if err != nil {
 		return TechnicalIdentityBindingView{}, err
 	}
+	if err := rejectDesktopProcessorPrincipal(ctx, svc, ref); err != nil {
+		return TechnicalIdentityBindingView{}, err
+	}
 	item, err := svc.AssignBinding(ctx, identity.AssignBindingRequest{Actor: actor, Principal: ref, ClusterID: clusterID, MutationID: mutationID})
 	if err != nil {
 		return TechnicalIdentityBindingView{}, err
@@ -319,6 +402,9 @@ func (a *App) transitionTechnicalIdentityBinding(ref identity.PrincipalRef, clus
 	defer cancel()
 	svc, actor, err := a.technicalIdentityAdmin(ctx)
 	if err != nil {
+		return TechnicalIdentityBindingView{}, err
+	}
+	if err := rejectDesktopProcessorPrincipal(ctx, svc, ref); err != nil {
 		return TechnicalIdentityBindingView{}, err
 	}
 	item, err := transition(ctx, svc, identity.BindingTransitionRequest{

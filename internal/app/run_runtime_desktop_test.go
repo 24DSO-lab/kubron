@@ -438,7 +438,7 @@ func TestDesktopAppStartupAndShutdownDriveTheRunEngineWorkers(t *testing.T) {
 	a.startRunRuntime()
 	rt := a.runRuntime
 	if rt == nil || rt.AllowedActions() != 0 {
-		t.Fatalf("startup must start the workers with the empty Phase 4 allowlist: %+v", rt)
+		t.Fatalf("startup without trusted Plan-bound identity/client dependencies must keep Scale denied: %+v", rt)
 	}
 	a.startRunRuntime() // idempotent: no second worker set
 	if a.runRuntime != rt {

@@ -24,6 +24,22 @@ Target — точная Kubernetes resource identity, а Target Group — пол
 - Mutating Plan по умолчанию all-or-nothing. Partial execution допустим только если typed Operation явно определяет независимость целей и одобряет partial outcomes.
 - После создания Plan изменение группы не меняет старый snapshot. Новый состав требует нового resolution, Plan и approvals.
 
+### Stable resolution reason codes
+
+Resolution reports expose only these stable machine-readable reason codes; they never include raw Kubernetes errors or foreign-tenant metadata:
+
+- `cluster_unavailable`
+- `cluster_not_visible`
+- `selector_invalid`
+- `selector_limit_exceeded`
+- `target_not_found`
+- `target_identity_incomplete`
+- `ownership_unresolved`
+- `group_revision_changed`
+- `resolution_timeout`
+
+These values are a public compatibility contract: existing values are not renamed or reused.
+
 ### Persistence
 
 Target Group — versioned aggregate с immutable OwnerScope, monotonic Revision, CAS/ExpectedRevision и Critical Audit. File/Desktop использует общий Revision Coordinator и atomic durable replacement; Web/PostgreSQL — transaction/CAS. Отсутствие доказательства ownership или revision consistency означает deny.

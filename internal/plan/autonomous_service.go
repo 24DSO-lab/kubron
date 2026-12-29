@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/authorization"
@@ -68,6 +69,9 @@ type AutonomousServiceDeps struct {
 	ProcessorPrincipals     map[string]string
 	Audit                   CriticalAudit
 	Clock                   ServiceClock
+	// FenceDomain selects the backend's authoritative revision fence. Web defaults to
+	// "organization"; standalone Desktop must explicitly select "local".
+	FenceDomain string
 }
 
 // AutonomousService creates Autonomous Plans through the same Draft → Commit pipeline as
@@ -81,6 +85,7 @@ type AutonomousService struct {
 	targets             trigger.TargetResolver
 	processingAuthz     authorization.Evaluator
 	processorPrincipals map[string]string
+	fenceDomain         string
 }
 
 func NewAutonomousService(d AutonomousServiceDeps) (*AutonomousService, error) {
@@ -89,6 +94,12 @@ func NewAutonomousService(d AutonomousServiceDeps) (*AutonomousService, error) {
 	}
 	if d.Clock == nil {
 		d.Clock = time.Now
+	}
+	if d.FenceDomain == "" {
+		d.FenceDomain = "organization"
+	}
+	if d.FenceDomain != "organization" && d.FenceDomain != "local" {
+		return nil, invalid("autonomous_service_fence_domain")
 	}
 	// access is intentionally nil: the interactive Authorizer is never consulted. Authority comes
 	// from the verified processing context, the configured Organization processor and its explicit
@@ -105,7 +116,7 @@ func NewAutonomousService(d AutonomousServiceDeps) (*AutonomousService, error) {
 	base := &Service{drafts: d.Drafts, commits: d.Commits, catalog: d.Catalog, audit: d.Audit, clock: d.Clock}
 	return &AutonomousService{
 		base: base, auto: d.AutonomousCommits, facts: d.Facts, targets: d.Targets,
-		processingAuthz: d.ProcessingAuthorization, processorPrincipals: principals,
+		processingAuthz: d.ProcessingAuthorization, processorPrincipals: principals, fenceDomain: d.FenceDomain,
 	}, nil
 }
 
@@ -171,7 +182,7 @@ func (s *AutonomousService) CreateAutonomousPlan(ctx context.Context, c Autonomo
 	}
 	binding, err := c.Processing.TargetBinding()
 	if err != nil || exactTarget.Validate() != nil || exactTarget.SnapshotRef != binding.SnapshotRef {
-		return Plan{}, ErrConflict
+		return Plan{}, fmt.Errorf("%w: fresh target binding mismatch", ErrConflict)
 	}
 	facts, err := s.facts.ResolveAutonomousPlanFacts(ctx, AutonomousFactsRequest{
 		Owner: owner, Processing: c.Processing, Processor: c.Processor, Target: exactTarget,
@@ -186,7 +197,7 @@ func (s *AutonomousService) CreateAutonomousPlan(ctx context.Context, c Autonomo
 	// Delegation and technical-identity mutation advances that same fence. The commit compares
 	// this snapshot while holding the fence FOR UPDATE, closing revocation races between this
 	// fresh Evaluator decision and the durable Plan insert.
-	if facts.Revisions.FenceDomain != "organization" || facts.Revisions.FenceRevision == 0 {
+	if facts.Revisions.FenceDomain != s.fenceDomain || facts.Revisions.FenceRevision == 0 {
 		return Plan{}, ErrUnavailable
 	}
 	processor := identity.PrincipalRef{
@@ -202,7 +213,7 @@ func (s *AutonomousService) CreateAutonomousPlan(ctx context.Context, c Autonomo
 	}
 	if facts.Autonomous == nil || processingDecision.PrincipalRevision != c.Processor.Revision ||
 		len(processingDecision.GrantIDs) == 0 || len(processingDecision.GrantIDs) != len(processingDecision.GrantRevisions) {
-		return Plan{}, ErrConflict
+		return Plan{}, fmt.Errorf("%w: processing authorization provenance mismatch", ErrConflict)
 	}
 	// Preserve the exact existing Grant/Delegation revisions used by the Evaluator. PostgreSQL
 	// rechecks these records, their expiry and Critical Audit inside the Plan commit transaction.
@@ -218,7 +229,7 @@ func (s *AutonomousService) CreateAutonomousPlan(ctx context.Context, c Autonomo
 	}
 	if processingDecision.DelegationID != "" || processingDecision.DelegationRevision != 0 {
 		if processingDecision.DelegationID == "" || processingDecision.DelegationRevision == 0 {
-			return Plan{}, ErrConflict
+			return Plan{}, fmt.Errorf("%w: incomplete processing delegation provenance", ErrConflict)
 		}
 		processingAuthorization.Delegation = &AuthorizationRevision{
 			ID: processingDecision.DelegationID, Revision: processingDecision.DelegationRevision,
@@ -277,7 +288,7 @@ func (s *AutonomousService) CreateAutonomousPlan(ctx context.Context, c Autonomo
 	// commitDraft answers a concurrent earlier commit of the same key without consulting the
 	// repository; whatever it returns must still be bound to this context.
 	if !boundToReceipt(p, c) {
-		return Plan{}, ErrConflict
+		return Plan{}, fmt.Errorf("%w: committed Plan is not bound to the processing receipt", ErrConflict)
 	}
 	return p, nil
 }
@@ -288,7 +299,7 @@ func (s *AutonomousService) CreateAutonomousPlan(ctx context.Context, c Autonomo
 // the ones of the original commit, so a changed request can never match.
 func (s *AutonomousService) replay(ctx context.Context, prior CommitReceipt, commitKey string, c AutonomousPlanCommand) (Plan, error) {
 	if !boundToReceipt(prior.Plan, c) {
-		return Plan{}, ErrConflict
+		return Plan{}, fmt.Errorf("%w: idempotent Plan replay is not bound to the processing receipt", ErrConflict)
 	}
 	receipt, err := s.auto.CommitAutonomousPlan(ctx, AutonomousCommitRequest{
 		CommitRequest: CommitRequest{Owner: c.Owner, IdempotencyKey: commitKey, RequestDigest: prior.RequestDigest,
@@ -298,7 +309,7 @@ func (s *AutonomousService) replay(ctx context.Context, prior CommitReceipt, com
 		return Plan{}, normalize(err)
 	}
 	if !receipt.Replayed || receipt.Plan.ID != prior.Plan.ID || receipt.Plan.Digest != prior.Plan.Digest || !boundToReceipt(receipt.Plan, c) {
-		return Plan{}, ErrConflict
+		return Plan{}, fmt.Errorf("%w: autonomous Plan replay receipt mismatch", ErrConflict)
 	}
 	if err := s.base.confirmAudit(ctx, receipt.AuditEventID, receipt.Plan); err != nil {
 		return Plan{}, err

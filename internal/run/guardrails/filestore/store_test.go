@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 	"github.com/24DSO-lab/kubron/internal/run/guardrails"
 	"github.com/24DSO-lab/kubron/internal/store/atomicfile"
+	"github.com/24DSO-lab/kubron/internal/store/filejournal"
 )
 
 func TestConcurrentReservationsNeverExceedLimit(t *testing.T) {
@@ -445,5 +447,73 @@ func TestTargetGroupBudgetRequiresTrustedEvidence(t *testing.T) {
 	// Denied attempts consumed nothing: the second slot is still free.
 	if _, err := store.Reserve(context.Background(), groupScopedCommand(t, "run-second")); err != nil {
 		t.Fatalf("budget was charged by a denied command: %v", err)
+	}
+}
+
+func TestSharedDataRootJournalPersistsBudgetLedger(t *testing.T) {
+	root := t.TempDir()
+	coord, err := revisioncoord.OpenFile(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, "budgets")
+	opts := Options{JournalRoot: root}
+	store, err := Open(dir, coord, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := command(t, "run-shared-journal", autonomy.BudgetActionAttempts, 1, autonomy.BudgetWindowFixed, time.Now().UTC())
+	cmd.KeyBase.StepID, cmd.KeyBase.AttemptID = "step-shared", "attempt-shared"
+	receipt, err := store.Reserve(context.Background(), cmd)
+	if err != nil || len(receipt.Reservations) != 1 {
+		t.Fatalf("reserve through shared journal: %+v %v", receipt, err)
+	}
+	reopened, err := Open(dir, coord, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := reopened.Get(context.Background(), []guardrails.ReservationKey{receipt.Reservations[0].Key})
+	if err != nil || len(got.Reservations) != 1 || got.Reservations[0].ID != receipt.Reservations[0].ID {
+		t.Fatalf("shared-journal state did not survive reopen: %+v %v", got, err)
+	}
+}
+
+func TestPrepareDispatchConsumeIsCallerOwnedAndJournalRecoverable(t *testing.T) {
+	root := t.TempDir()
+	coord, err := revisioncoord.OpenFile(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(filepath.Join(root, "budgets"), coord, Options{JournalRoot: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().UTC()
+	cmd := command(t, "run-atomic", autonomy.BudgetActionAttempts, 1, autonomy.BudgetWindowFixed, at)
+	cmd.KeyBase.StepID, cmd.KeyBase.AttemptID = "step-atomic", "attempt-atomic"
+	reserved, err := store.Reserve(context.Background(), cmd)
+	if err != nil || len(reserved.Reservations) != 1 {
+		t.Fatalf("reserve: %+v %v", reserved, err)
+	}
+	var change filejournal.Change
+	var refs []string
+	err = coord.WithExclusive(context.Background(), func(locked context.Context) error {
+		var prepareErr error
+		change, refs, prepareErr = store.PrepareDispatchConsume(locked, []guardrails.ReservationKey{reserved.Reservations[0].Key}, at.Add(time.Second), "dispatch-command-1")
+		if prepareErr != nil {
+			return prepareErr
+		}
+		return store.journal.Apply([]filejournal.Change{change})
+	})
+	if err != nil || len(refs) != 1 {
+		t.Fatalf("atomic preparation: refs=%v err=%v", refs, err)
+	}
+	reopened, err := Open(filepath.Join(root, "budgets"), coord, Options{JournalRoot: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := reopened.Get(context.Background(), []guardrails.ReservationKey{reserved.Reservations[0].Key})
+	if err != nil || len(got.Reservations) != 1 || got.Reservations[0].State != guardrails.ReservationConsumed || !got.Reservations[0].Charged {
+		t.Fatalf("dispatch consume did not persist: %+v %v", got, err)
 	}
 }

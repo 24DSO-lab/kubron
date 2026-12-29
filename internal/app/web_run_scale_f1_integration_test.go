@@ -521,7 +521,7 @@ func (e *f1Env) startRuntime(brokerFault func(*d3Broker), configure func(*d3Kube
 	}
 	rt := &f1Runtime{broker: broker}
 	rt.audit = &d3RecordingAudit{CriticalRecorder: e.pg.CriticalRecorder()}
-	server, client, state := newD3KubeAPI(e.t, rt.audit.actionConfirmed.Load)
+	server, client, _, state := newD3KubeAPI(e.t, rt.audit.actionConfirmed.Load)
 	e.t.Cleanup(server.Close)
 	rt.state = state
 	if configure != nil {

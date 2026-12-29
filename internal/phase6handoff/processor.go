@@ -12,9 +12,14 @@ import (
 	"reflect"
 	"strconv"
 
+	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/authorization"
+	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/run"
+	"github.com/24DSO-lab/kubron/internal/target"
 	"github.com/24DSO-lab/kubron/internal/trigger"
 )
 
@@ -60,7 +65,7 @@ func (p *Processor) ProcessReceipt(ctx context.Context, processing trigger.Proce
 	owner := plan.OwnerScope{Kind: plan.OwnerOrganization, OrganizationID: receipt.OrganizationID}
 	facts, err := p.verifier.VerifyProcessing(ctx, owner, receipt.ID)
 	if err != nil {
-		return trigger.Handoff{}, ClassifyError(err)
+		return trigger.Handoff{}, processorFailure(trigger.ProcessorStageVerifyProcessing, err)
 	}
 	if facts.FencingEpoch != receipt.FencingEpoch || facts.ReceiptState != string(trigger.ReceiptProcessing) {
 		return trigger.Handoff{}, trigger.ErrConflict
@@ -82,7 +87,7 @@ func (p *Processor) ProcessReceipt(ctx context.Context, processing trigger.Proce
 		Owner: owner, Processing: processing, Processor: processor,
 	})
 	if err != nil {
-		return trigger.Handoff{}, ClassifyError(err)
+		return trigger.Handoff{}, processorFailure(trigger.ProcessorStageCreatePlan, err)
 	}
 	if committed.Validate() != nil || !committed.Owner.Equal(owner) || !committedPlanMatchesReceipt(committed, receipt, processing.MappingDigest(), facts, processor) {
 		return trigger.Handoff{}, permanentHandoffRejection(trigger.ErrConflict)
@@ -95,7 +100,7 @@ func (p *Processor) ProcessReceipt(ctx context.Context, processing trigger.Proce
 		IdempotencyKey: run.IdempotencyKey(key),
 	})
 	if err != nil {
-		return trigger.Handoff{}, ClassifyError(err)
+		return trigger.Handoff{}, processorFailure(trigger.ProcessorStageCreateRun, err)
 	}
 	handoff := trigger.Handoff{PlanID: committed.ID, PlanDigest: committed.Digest, RunID: string(runReceipt.Run().ID())}
 	if handoff.Validate() != nil {
@@ -141,6 +146,42 @@ func ClassifyError(err error) error {
 	return err
 }
 
+func processorFailure(stage trigger.ProcessorStage, cause error) error {
+	reason := trigger.ProcessorFailureUnknown
+	switch {
+	case errors.Is(cause, plan.ErrConflict), errors.Is(cause, run.ErrIdempotencyConflict), errors.Is(cause, trigger.ErrConflict),
+		errors.Is(cause, autonomy.ErrConflict), errors.Is(cause, authorization.ErrConflict), errors.Is(cause, identity.ErrConflict),
+		errors.Is(cause, target.ErrConflict), errors.Is(cause, audit.ErrCriticalConflict), errors.Is(cause, credential.ErrVersionConflict):
+		reason = trigger.ProcessorFailureConflict
+	case errors.Is(cause, plan.ErrUnavailable), errors.Is(cause, run.ErrUnavailable), errors.Is(cause, trigger.ErrUnavailable),
+		errors.Is(cause, autonomy.ErrUnavailable), errors.Is(cause, authorization.ErrUnavailable), errors.Is(cause, target.ErrUnavailable),
+		errors.Is(cause, audit.ErrCriticalDurability), errors.Is(cause, audit.ErrOutcomeUnknown):
+		reason = trigger.ProcessorFailureUnavailable
+	case errors.Is(cause, plan.ErrForbidden), errors.Is(cause, run.ErrForbidden), errors.Is(cause, autonomy.ErrForbidden),
+		errors.Is(cause, authorization.ErrForbidden), errors.Is(cause, target.ErrForbidden):
+		reason = trigger.ProcessorFailureForbidden
+	case errors.Is(cause, plan.ErrInvalid), errors.Is(cause, plan.ErrNotFound), errors.Is(cause, run.ErrInvalid),
+		errors.Is(cause, trigger.ErrInvalid), errors.Is(cause, autonomy.ErrInvalid), errors.Is(cause, authorization.ErrInvalid),
+		errors.Is(cause, target.ErrInvalid):
+		reason = trigger.ProcessorFailureInvalid
+	}
+	return &trigger.ProcessorFailure{Stage: stage, Reason: reason, ReasonCode: processorFailureReasonCode(cause), CauseType: processorErrorType(cause), Cause: ClassifyError(cause)}
+}
+
+func processorErrorType(err error) string {
+	for err != nil {
+		next := errors.Unwrap(err)
+		if next == nil {
+			break
+		}
+		err = next
+	}
+	if err == nil {
+		return ""
+	}
+	return reflect.TypeOf(err).String()
+}
+
 func permanentHandoffRejection(cause error) error {
 	return &trigger.PermanentError{ReasonCode: "autonomous_handoff_rejected", Cause: cause}
 }
@@ -157,4 +198,21 @@ func nilDependency(dependency any) bool {
 	}
 	value := reflect.ValueOf(dependency)
 	return (value.Kind() == reflect.Pointer || value.Kind() == reflect.Interface) && value.IsNil()
+}
+
+func processorFailureReasonCode(err error) string {
+	var coded interface{ SafeReasonCode() string }
+	if errors.As(err, &coded) && coded != nil {
+		code := coded.SafeReasonCode()
+		if code == "" || len(code) > 64 {
+			return ""
+		}
+		for _, r := range code {
+			if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' {
+				return ""
+			}
+		}
+		return code
+	}
+	return ""
 }

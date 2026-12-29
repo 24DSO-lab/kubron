@@ -105,6 +105,47 @@ func EvaluateDispatchControls(f DispatchFacts, snap ControlsSnapshot, expected *
 	return proof, nil
 }
 
+// EvaluateKillSwitchControls validates the complete Kill Switch scope set without
+// requiring a Rollout. Assisted/manual dispatches must remain protected by every
+// applicable switch even when no Autonomous Rollout is configured.
+func EvaluateKillSwitchControls(f DispatchFacts, snap ControlsSnapshot, expected *ControlsProof) (ControlsProof, error) {
+	scopes, err := f.KillScopes()
+	if err != nil {
+		return ControlsProof{}, err
+	}
+	if len(snap.Switches) != len(scopes) {
+		return ControlsProof{}, fmt.Errorf("%w: switch snapshot", ErrControlsUnproven)
+	}
+	byKey := make(map[string]KillSwitchRecord, len(snap.Switches))
+	for _, record := range snap.Switches {
+		if record.Validate() != nil {
+			return ControlsProof{}, fmt.Errorf("%w: switch record", ErrControlsUnproven)
+		}
+		key := record.Scope.Key()
+		if _, exists := byKey[key]; exists {
+			return ControlsProof{}, fmt.Errorf("%w: duplicate scope", ErrControlsUnproven)
+		}
+		byKey[key] = record
+	}
+	proof := ControlsProof{Switches: make([]ObservedRevision, 0, len(scopes))}
+	active := false
+	for _, scope := range scopes {
+		record, ok := byKey[scope.Key()]
+		if !ok {
+			return ControlsProof{}, fmt.Errorf("%w: missing scope", ErrControlsUnproven)
+		}
+		proof.Switches = append(proof.Switches, ObservedRevision{Key: scope.Key(), Revision: record.Revision})
+		active = active || record.Active
+	}
+	if active {
+		return ControlsProof{}, ErrKillSwitchActive
+	}
+	if expected != nil && (expected.RolloutRevision != 0 || !sameProof(*expected, proof)) {
+		return ControlsProof{}, ErrKillSwitchStale
+	}
+	return proof, nil
+}
+
 func sameProof(a, b ControlsProof) bool {
 	if a.RolloutRevision != b.RolloutRevision || len(a.Switches) != len(b.Switches) {
 		return false

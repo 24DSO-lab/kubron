@@ -528,6 +528,11 @@ func (b *FileBackend) Create(ctx context.Context, in Identity) (Identity, error)
 }
 
 // Get — см. Backend.
+// Resolve implements the read-only PrincipalResolver contract used by trusted Trigger processing.
+func (b *FileBackend) Resolve(ctx context.Context, ref PrincipalRef) (Identity, error) {
+	return b.Get(ctx, ref)
+}
+
 func (b *FileBackend) Get(ctx context.Context, ref PrincipalRef) (Identity, error) {
 	var out Identity
 	err := b.read(ctx, func(s *snapshot) error {

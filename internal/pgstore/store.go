@@ -78,7 +78,7 @@ func (s *Store) SetPlanActionFactsResolver(resolve func(operationID, actionID st
 // Catalog during CommitPlan: Phase 5 eligibility, strict Action Inputs, Target Snapshot facts and
 // Approval requirements. Target Identity is supplied by the committed Snapshot, never by inputs.
 type PlanActionValidator func(payload plan.OperationPayload, in plan.ActionInput,
-	resolved target.ResolvedTarget, approvals plan.ApprovalRequirements) error
+	resolved target.ResolvedTarget, approvals plan.ApprovalRequirements, autonomous bool) error
 
 // SetPlanActionValidator binds the trusted Action contract validator used by CommitPlan.
 // CommitPlan fails closed while no validator is bound.

@@ -18,6 +18,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"time"
 
@@ -298,7 +299,17 @@ func New(c Config) (*Gate, error) {
 	return &Gate{c: c}, nil
 }
 
-func (g *Gate) Revalidate(ctx context.Context, req engine.SecurityRequest) (engine.SecurityDecision, error) {
+func (g *Gate) Revalidate(ctx context.Context, req engine.SecurityRequest) (decision engine.SecurityDecision, retErr error) {
+	autonomousRequest := req.Plan.Payload.Provenance.TriggerKind == plan.TriggerKindAutonomous || req.Plan.Payload.Autonomous != nil
+	if autonomousRequest {
+		defer func() {
+			if retErr != nil {
+				slog.Warn("Autonomous security revalidation denied",
+					"plan", req.Plan.ID, "run", req.Run.ID,
+					"before_dispatch", req.BeforeDispatch, "error", retErr)
+			}
+		}()
+	}
 	if g == nil || ctx.Err() != nil {
 		return engine.SecurityDecision{}, engine.ErrBlocked
 	}
@@ -365,7 +376,10 @@ func (g *Gate) Revalidate(ctx context.Context, req engine.SecurityRequest) (engi
 	if err != nil {
 		return engine.SecurityDecision{}, fmt.Errorf("%w: approval evaluation", engine.ErrBlocked)
 	}
-	if isScale {
+	// Distinct human approval is an Assisted-mode precondition for mutating Scale.
+	// Autonomous Runs use their own explicit policy decision and evidence chain; their
+	// committed Plan intentionally has no Assisted approval quorum.
+	if isScale && !isAutonomous {
 		if p.Payload.Approvals.Quorum < 1 || !p.Payload.Approvals.RequireApproverDistinctFromInitiator ||
 			summary.State != plan.ApprovalApproved {
 			return engine.SecurityDecision{}, fmt.Errorf("%w: scale Action requires distinct human approval", engine.ErrBlocked)
@@ -420,7 +434,7 @@ func (g *Gate) Revalidate(ctx context.Context, req engine.SecurityRequest) (engi
 		})
 		cancel()
 		if evErr != nil {
-			return engine.SecurityDecision{}, fmt.Errorf("%w: autonomous evidence unavailable", engine.ErrBlocked)
+			return engine.SecurityDecision{}, fmt.Errorf("%w: autonomous evidence unavailable: %v", engine.ErrBlocked, evErr)
 		}
 		if err := verifyAutonomousEvidence(g.c.Clock().UTC(), g.c.MaxEvidenceAge, p, run.ID, ev, rbacReview); err != nil {
 			return engine.SecurityDecision{}, err

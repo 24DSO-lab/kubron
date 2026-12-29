@@ -12,7 +12,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/authorization"
+	"github.com/24DSO-lab/kubron/internal/autonomy/controlfile"
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/credential/filestore"
 	"github.com/24DSO-lab/kubron/internal/identity"
@@ -27,6 +29,8 @@ import (
 	"github.com/24DSO-lab/kubron/internal/store/fileprocesslock"
 	"github.com/24DSO-lab/kubron/internal/store/filetarget"
 	"github.com/24DSO-lab/kubron/internal/target"
+	"github.com/24DSO-lab/kubron/internal/trigger"
+	triggerfile "github.com/24DSO-lab/kubron/internal/trigger/filestore"
 )
 
 // Store is the single-process Phase 3 File persistence graph. All components below
@@ -42,6 +46,8 @@ type Store struct {
 	Plans         *planfile.Store
 	Runs          *runfile.Store
 	Budgets       *budgetfile.Store
+	Controls      *controlfile.Store
+	Triggers      *triggerfile.Store
 	Schedules     *schedule.File
 	processLock   *fileprocesslock.Lock
 	closeMu       sync.Mutex
@@ -105,8 +111,21 @@ func openRepositories(root string, sealer *credential.Sealer, processLock *filep
 	if err != nil {
 		return nil, err
 	}
-	budgets, err := budgetfile.Open(filepath.Join(root, "budgets"), coord, budgetfile.Options{})
+	budgets, err := budgetfile.Open(filepath.Join(root, "budgets"), coord, budgetfile.Options{JournalRoot: root})
 	if err != nil {
+		_ = runs.Close()
+		return nil, err
+	}
+	controls, err := controlfile.OpenWithJournal(filepath.Join(root, "autonomy-controls"), root, coord)
+	if err != nil {
+		_ = runs.Close()
+		return nil, err
+	}
+	if err := runs.SetStepOutcomeHook(controls); err != nil {
+		_ = runs.Close()
+		return nil, err
+	}
+	if err := runs.SetStopStateReader(controls); err != nil {
 		_ = runs.Close()
 		return nil, err
 	}
@@ -117,7 +136,7 @@ func openRepositories(root string, sealer *credential.Sealer, processLock *filep
 	}
 	cleanup = false
 	return &Store{
-		root: root, Coord: coord, Target: t, Autonomy: a, Identity: i, Authorization: authz, Credentials: creds, Runs: runs, Budgets: budgets, Schedules: schedules,
+		root: root, Coord: coord, Target: t, Autonomy: a, Identity: i, Authorization: authz, Credentials: creds, Runs: runs, Budgets: budgets, Controls: controls, Schedules: schedules,
 		processLock: func() *fileprocesslock.Lock {
 			if ownLock {
 				return processLock
@@ -135,6 +154,11 @@ func (s *Store) Close() error {
 	}
 	s.closeMu.Lock()
 	defer s.closeMu.Unlock()
+	if s.Triggers != nil {
+		if err := s.Triggers.Close(); err != nil {
+			return err
+		}
+	}
 	if s.Runs != nil {
 		if err := s.Runs.Close(); err != nil {
 			return err
@@ -150,6 +174,26 @@ func (s *Store) Close() error {
 
 // OpenPlans attaches Plan persistence after the trusted source validator has been built.
 // It is a one-time startup operation; missing dependencies and duplicate attachment fail closed.
+// OpenTriggers attaches the standalone Desktop Trigger registry/inbox to the same
+// Revision Coordinator and data-root journal as Run, Budget and Controls.
+func (s *Store) OpenTriggers(outcomes interface {
+	GetOutcome(context.Context, string, string) (audit.CriticalOutcome, error)
+}) error {
+	if s == nil || s.root == "" || s.Coord == nil || s.Identity == nil || s.Triggers != nil || outcomes == nil {
+		return trigger.ErrUnavailable
+	}
+	intents, ok := outcomes.(audit.CriticalIntentReader)
+	if !ok {
+		return trigger.ErrUnavailable
+	}
+	triggers, err := triggerfile.Open(filepath.Join(s.root, "triggers"), s.root, s.Coord, s.Identity, outcomes, intents)
+	if err != nil {
+		return err
+	}
+	s.Triggers = triggers
+	return nil
+}
+
 func (s *Store) OpenPlans(revisions interface {
 	ValidateRevisionVector(context.Context, plan.OwnerScope, plan.RevisionVector) error
 }, clock func() time.Time) error {

@@ -257,3 +257,46 @@ Kubron не смог прочитать `~/.kubron/users.json` и остаётс
 - [Возможности продукта](/ru/features/)
 - [Горячие клавиши](/ru/guide/shortcuts)
 - [Выбрать другую версию](/ru/guide/getting-started)
+
+
+## Автономная обработка Trigger в Desktop (расширенная настройка)
+
+Автономная обработка Trigger включается явно. Receipt worker работает внутри процесса Kubron Desktop; Kubron Server и фоновый daemon не требуются. Текущий список mutating-действий Desktop ограничен проверенным действием `kubernetes.deployment.scale@1`. Настройка Processor не включает другие действия.
+
+### Настройка Processor в Desktop
+
+Войдите в Kubron Desktop под локальным администратором с правом **Cluster management** и откройте **Technical identities** в нижней части бокового меню. Панель Desktop Autonomous Processor отображается только в нативном Desktop. Административные Wails-методы этой панели по-прежнему запрещены через Web RPC.
+
+1. Нажмите **Create Processor identity**. Kubron создаст реальный ServicePrincipal в Organization `local` без владельца-Team. Операция проходит через существующий Identity service и Critical Audit.
+2. Выберите созданную Processor identity. Укажите локальный кластер Organization и будущий срок действия, затем нажмите **Create processing grant**. Grant содержит только зарезервированные operation/action для обработки Trigger и выбранный кластер. Он не выдаёт Source Action и не подтверждает Kubernetes RBAC.
+3. Нажмите **Use selected Processor**. Kubron сохранит выбранную identity в управляемой приложением Desktop-конфигурации. Для штатной настройки не нужны переменные окружения, ручное редактирование файлов, DevTools, curl или Web RPC.
+4. Полностью закройте и перезапустите Kubron Desktop. Панель отдельно показывает сохранённый Processor и identity, фактически загруженную текущим процессом, а также необходимость перезапуска.
+5. После перезапуска обновите панель. Она показывает состояние Trigger worker, активную Processor identity, processing grants (состояние, срок действия и revision), а при остановленном worker — диагностическую причину.
+
+Кнопка **Revoke grant** отзывает processing Grant, а **Revoke identity** безвозвратно отзывает Processor ServicePrincipal. Оба действия используют актуальную revision, уникальный mutation ID и существующие audited application services. Интерфейс запрашивает подтверждение, поскольку отзыв может остановить обработку receipts. Устаревшая revision или отсутствие полномочий администратора блокируют операцию на стороне приложения.
+
+Переменная окружения `KUBRON_DESKTOP_TRIGGER_PROCESSOR_PRINCIPAL_ID` сохранена как необязательное deployment-переопределение. Если она задана, то имеет приоритет над выбором, сохранённым в UI, и может вызвать несовпадение configured/active identity. Для обычной настройки администратором оставьте её незаданной. Если override использовался ранее, удалите его из окружения запуска до перезапуска, чтобы применить сохранённый в Desktop выбор.
+
+### Source execution identity — отдельный сценарий
+
+Source execution principal — это не Processor. В разделе **Technical identities** выберите Source ServicePrincipal (не Processor identity), настройте его cluster assignment и credential через **Credential setup**. Затем создайте необходимый Source Action Grant и краткоживущий локальный LocalPermissionGrant `operate` для целевого кластера.
+
+Текущий UI Source grants предоставляет только проверенное действие Deployment Scale. Локальное разрешение `operate` принадлежит Source execution principal. Не выдавайте Source полномочия обработки Trigger, а Processor — Source Action или credential permissions.
+
+### Границы авторизации и подтверждение
+
+Processing Grant Processor разрешает только обработку receipt; Source Action Grant разрешает конкретное Kubron Action; локальный `operate` — это разрешение внутри Kubron. Ни одно из них не подтверждает Kubernetes RBAC. Перед Scale Kubron независимо обращается к Kubernetes Authorization API и выполняет типизированный ActionPreflight. Critical Audit и независимое reviewer approval остаются обязательными. Processor не может подтверждать собственный Plan. Любой отказ, недоступность или неполный ответ Authorization API, неизвестное состояние, истёкший Grant или отозванная identity приводят к fail-closed. Fallback на интерактивного пользователя отсутствует.
+
+### Проверка состояния и диагностика
+
+Панель Processor показывает, запущен ли worker, ID сохранённой и активной identity и требуется ли перезапуск. Она различает отсутствующую/некорректную конфигурацию, недоступную, приостановленную или отозванную Processor identity, отсутствующий/истёкший processing Grant, недоступные Desktop-зависимости и ошибку сборки worker. Для подробной причины проверяйте диагностику процесса Desktop; не исправляйте состояние фиктивными ID или ручным редактированием файлов Kubron.
+
+Изменение сохранённого выбора Processor требует полного перезапуска Desktop. Отзыв и истечение Grant повторно проверяются на durable processing boundaries; отзыв активного processing Grant останавливает локальный worker, если не осталось другого действующего processing Grant. Приложение никогда не использует локальный `operate` как доказательство Kubernetes permissions.
+
+### Жизненный цикл процесса и пользовательской сессии
+
+Trigger worker принадлежит процессу Desktop. Сворачивание окна или блокировка операционной системы сами по себе не останавливают процесс. При закрытии Kubron запускается shutdown: Trigger worker отменяется, а Kubron дожидается завершения выполняющейся receipt-операции перед закрытием File-хранилищ. При принудительном завершении процесса receipt в состоянии processing остаётся durable; после истечения lease следующий запуск может забрать его и прочитать те же idempotency keys Plan/Run.
+
+Границы crash/reopen гарантии важны: автоматический crash-тест имитирует сбой worker после durable-создания Plan и Run, но до завершения receipt; затем File-граф закрывается и открывается заново, после чего проверяется восстановление того же handoff. Это не буквальное убийство OS-процесса и не моделирование сбоя после Kubernetes-запроса. Неопределённый результат внешнего исполнения обрабатывается через reconciliation/Unknown в Run Engine и не должен приводить к слепому повтору side effect.
+
+Автоматический выход Kubron по бездействию меняет интерактивную пользовательскую сессию. Блокировка экрана ОС и выход из учётной записи Kubron — разные события; не следует считать, что выход из Kubron эквивалентен сохранению неизменного аутентифицированного execution context. Проверьте желаемую политику workstation/session при ручной приёмке.

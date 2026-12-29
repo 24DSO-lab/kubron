@@ -13,12 +13,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/autonomy"
 	"github.com/24DSO-lab/kubron/internal/revisioncoord"
 	"github.com/24DSO-lab/kubron/internal/run/guardrails"
 	"github.com/24DSO-lab/kubron/internal/store/atomicfile"
+	"github.com/24DSO-lab/kubron/internal/store/filejournal"
 )
 
 const (
@@ -28,14 +30,19 @@ const (
 )
 
 type Options struct {
-	Clock func() time.Time
-	FS    atomicfile.FS
+	Clock       func() time.Time
+	FS          atomicfile.FS
+	JournalRoot string // when set, use the data-root journal shared with Run persistence
 }
 type Store struct {
-	path   string
-	coord  *revisioncoord.Coordinator
-	fs     atomicfile.FS
-	writer atomicfile.Writer
+	path        string
+	journalPath string
+	journalRoot string
+	coord       *revisioncoord.Coordinator
+	fs          atomicfile.FS
+	writer      atomicfile.Writer
+	journal     *filejournal.Journal
+	poisoned    bool
 }
 
 type frequencyRecord struct {
@@ -68,8 +75,34 @@ func Open(dir string, coord *revisioncoord.Coordinator, options Options) (*Store
 	}
 	_ = now // injected clock is carried by commands; the adapter never samples wall time itself.
 	s := &Store{path: filepath.Join(dir, fileName), coord: coord, fs: fs, writer: atomicfile.Writer{FS: fs}}
-	atomicfile.CleanTemps(fs, dir)
+	journalRoot := ""
+	if options.JournalRoot != "" {
+		var err error
+		journalRoot, err = filepath.Abs(options.JournalRoot)
+		if err != nil {
+			return nil, guardrails.ErrUnavailable
+		}
+		statePath, err := filepath.Abs(s.path)
+		if err != nil {
+			return nil, guardrails.ErrUnavailable
+		}
+		rel, err := filepath.Rel(journalRoot, statePath)
+		if err != nil || rel == "." || rel == ".." || filepath.IsAbs(rel) || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return nil, guardrails.ErrUnavailable
+		}
+		s.journalPath = filepath.ToSlash(rel)
+		s.journalRoot = journalRoot
+	} else {
+		atomicfile.CleanTemps(fs, dir)
+	}
 	err := coord.WithExclusive(context.Background(), func(ctx context.Context) error {
+		if journalRoot != "" {
+			journal, err := filejournal.Open(journalRoot)
+			if err != nil {
+				return guardrails.ErrUnavailable
+			}
+			s.journal = journal
+		}
 		_, err := fs.ReadFile(s.path, maxFileSize)
 		if errors.Is(err, os.ErrNotExist) {
 			return s.write(document{Version: fileVersion, Reservations: []guardrails.Reservation{}, Transitions: []guardrails.ReservationTransition{}, Frequencies: []frequencyRecord{}})
@@ -84,6 +117,14 @@ func Open(dir string, coord *revisioncoord.Coordinator, options Options) (*Store
 		return nil, guardrails.ErrUnavailable
 	}
 	return s, nil
+}
+
+// JournalRoot reports the canonical root used for shared multi-file transactions.
+func (s *Store) JournalRoot() string {
+	if s == nil {
+		return ""
+	}
+	return s.journalRoot
 }
 
 func (s *Store) Reserve(ctx context.Context, cmd guardrails.ReservationCommand) (guardrails.ReservationReceipt, error) {
@@ -103,6 +144,8 @@ func (s *Store) Reserve(ctx context.Context, cmd guardrails.ReservationCommand) 
 		keys := make([]guardrails.ReservationKey, 0, len(cmd.Charges))
 		for _, charge := range cmd.Charges {
 			key := cmd.KeyBase
+			key.Action = cmd.Action
+			key.TargetDigest = targetDigest
 			key.Owner = charge.Rule.Owner
 			key.BudgetID = charge.Rule.ID
 			key.BudgetRevision = charge.Rule.Revision
@@ -166,6 +209,58 @@ func (s *Store) Reserve(ctx context.Context, cmd guardrails.ReservationCommand) 
 		return guardrails.ReservationReceipt{}, mapError(err)
 	}
 	return receipt, nil
+}
+
+// PrepareDispatchConsume builds the Budget ledger replacement for an atomic dispatch.
+// The caller MUST hold this store's shared Revision Coordinator exclusively and include the
+// returned change in the same filejournal.Apply as the Run/Step/Attempt and receipt changes.
+// This method never writes independently; a crash is recovered by the shared data-root journal.
+func (s *Store) PrepareDispatchConsume(ctx context.Context, keys []guardrails.ReservationKey, at time.Time, evidenceRef string) (filejournal.Change, []string, error) {
+	if s == nil || ctx == nil || s.coord == nil || s.journal == nil || s.journalPath == "" || s.coord.RequireHeld(ctx) != nil ||
+		len(keys) == 0 || at.IsZero() || evidenceRef == "" {
+		return filejournal.Change{}, nil, guardrails.ErrInvalid
+	}
+	doc, err := s.read()
+	if err != nil {
+		return filejournal.Change{}, nil, err
+	}
+	seen := make(map[string]bool, len(keys))
+	indices := make([]int, 0, len(keys))
+	refs := make([]string, 0, len(keys))
+	for _, key := range keys {
+		if key.Validate() != nil || key.Dimension != autonomy.BudgetActionAttempts || seen[key.Digest()] {
+			return filejournal.Change{}, nil, guardrails.ErrInvalid
+		}
+		seen[key.Digest()] = true
+		i := find(doc.Reservations, key)
+		if i < 0 {
+			return filejournal.Change{}, nil, guardrails.ErrNotFound
+		}
+		reservation := doc.Reservations[i]
+		if reservation.State != guardrails.ReservationReserved || reservation.Charged || at.Before(reservation.UpdatedAt) {
+			return filejournal.Change{}, nil, guardrails.ErrConflict
+		}
+		indices = append(indices, i)
+		refs = append(refs, reservation.ID)
+	}
+	for _, i := range indices {
+		reservation := doc.Reservations[i]
+		doc.Reservations[i].State = guardrails.ReservationConsumed
+		doc.Reservations[i].Charged = true
+		doc.Reservations[i].UpdatedAt = at.UTC()
+		doc.Transitions = append(doc.Transitions, guardrails.ReservationTransition{
+			ReservationID: reservation.ID, From: reservation.State, To: guardrails.ReservationConsumed,
+			At: at.UTC(), EvidenceRef: evidenceRef, ReasonCode: "dispatch_boundary_committed",
+		})
+	}
+	if err := validateDocument(doc); err != nil {
+		return filejournal.Change{}, nil, guardrails.ErrUnavailable
+	}
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		return filejournal.Change{}, nil, guardrails.ErrUnavailable
+	}
+	return filejournal.Change{Path: s.journalPath, Data: raw, Mode: 0o600}, refs, nil
 }
 
 func (s *Store) Get(ctx context.Context, keys []guardrails.ReservationKey) (guardrails.ReservationReceipt, error) {
@@ -374,7 +469,7 @@ func newID() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 func (s *Store) read() (document, error) {
-	if s.writer.Poisoned() {
+	if s.poisoned || (s.journal == nil && s.writer.Poisoned()) {
 		return document{}, guardrails.ErrUnavailable
 	}
 	raw, err := s.fs.ReadFile(s.path, maxFileSize)
@@ -389,7 +484,17 @@ func (s *Store) read() (document, error) {
 }
 func (s *Store) write(d document) error {
 	raw, err := json.Marshal(d)
-	if err != nil || !s.writer.Replace(s.path, raw) {
+	if err != nil {
+		return guardrails.ErrUnavailable
+	}
+	if s.journal != nil {
+		if err := s.journal.Apply([]filejournal.Change{{Path: s.journalPath, Data: raw, Mode: 0o600}}); err != nil {
+			s.poisoned = true
+			return guardrails.ErrUnavailable
+		}
+		return nil
+	}
+	if !s.writer.Replace(s.path, raw) {
 		return guardrails.ErrUnavailable
 	}
 	return nil

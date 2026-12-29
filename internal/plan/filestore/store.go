@@ -32,18 +32,25 @@ type revisionValidator interface {
 	ValidateRevisionVector(context.Context, plan.OwnerScope, plan.RevisionVector) error
 }
 
+// autonomousCommitValidator rechecks receipt/source/processor/authorization provenance
+// while the shared Phase 3 revision fence is held around the Plan+idempotency journal commit.
+type autonomousCommitValidator interface {
+	ValidateAutonomousPlan(context.Context, plan.AutonomousCommitRequest) error
+}
+
 type Options struct {
 	Clock func() time.Time
 }
 
 type Store struct {
-	root      string
-	coord     *revisioncoord.Coordinator
-	journal   *filejournal.Journal
-	revisions revisionValidator
-	now       func() time.Time
-	mu        sync.Mutex
-	poisoned  atomic.Bool
+	root                      string
+	coord                     *revisioncoord.Coordinator
+	journal                   *filejournal.Journal
+	revisions                 revisionValidator
+	autonomousCommitValidator autonomousCommitValidator
+	now                       func() time.Time
+	mu                        sync.Mutex
+	poisoned                  atomic.Bool
 }
 
 type draftDoc struct {
@@ -88,6 +95,7 @@ type approvalIdem struct {
 
 var _ plan.DraftRepository = (*Store)(nil)
 var _ plan.CommitRepository = (*Store)(nil)
+var _ plan.AutonomousCommitRepository = (*Store)(nil)
 
 // Open initializes the journal and completes recovery before the repository is returned.
 // A coordinator and revision validator are mandatory: without them CommitPlan fails closed.
@@ -301,6 +309,61 @@ func (s *Store) with(ctx context.Context, fn func(context.Context) error) error 
 	}
 	return err
 }
+
+// SetAutonomousCommitValidator installs the mandatory transaction-fenced proof for
+// trigger-backed Plan commits. It is a startup-only dependency; absence denies Autonomous.
+func (s *Store) SetAutonomousCommitValidator(validator interface {
+	ValidateAutonomousPlan(context.Context, plan.AutonomousCommitRequest) error
+}) error {
+	if s == nil || validator == nil {
+		return plan.ErrUnavailable
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.poisoned.Load() {
+		return plan.ErrUnavailable
+	}
+	// Worker composition may be retried after a lease expires or a late dependency
+	// becomes available. Preserve the first trusted validator; never replace the
+	// authority already guarding durable Autonomous Plan commits.
+	if s.autonomousCommitValidator != nil {
+		return nil
+	}
+	s.autonomousCommitValidator = validator
+	return nil
+}
+
+// CommitAutonomousPlan is the File/Desktop counterpart of the PostgreSQL transaction
+// boundary. The validator and CommitPlan run under the same shared revision fence, and
+// CommitPlan journals the Plan and idempotency record together. It deliberately refuses
+// Autonomous writes until a production validator has been composed.
+func (s *Store) CommitAutonomousPlan(ctx context.Context, req plan.AutonomousCommitRequest) (plan.CommitReceipt, error) {
+	if s == nil || req.Plan.Validate() != nil ||
+		req.Plan.Payload.Autonomous == nil ||
+		req.Plan.Payload.Provenance.TriggerKind != plan.TriggerKindAutonomous {
+		return plan.CommitReceipt{}, plan.ErrInvalid
+	}
+	var out plan.CommitReceipt
+	err := s.with(ctx, func(locked context.Context) error {
+		s.mu.Lock()
+		validator := s.autonomousCommitValidator
+		s.mu.Unlock()
+		if validator == nil {
+			return plan.ErrUnavailable
+		}
+		if err := validator.ValidateAutonomousPlan(locked, req); err != nil {
+			return err
+		}
+		var err error
+		out, err = s.CommitPlan(locked, req.CommitRequest)
+		return err
+	})
+	if err != nil {
+		return plan.CommitReceipt{}, err
+	}
+	return out, nil
+}
+
 func (s *Store) path(name string) string { return filepath.Join(s.root, name) }
 
 func readJSON[T any](path string, dst *T) error {

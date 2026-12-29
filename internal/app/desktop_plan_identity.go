@@ -24,6 +24,25 @@ import (
 	"github.com/24DSO-lab/kubron/internal/target"
 )
 
+type desktopCredentialProvisioningAuthorizer struct{ app *App }
+
+func (a desktopCredentialProvisioningAuthorizer) AuthorizeProvisioning(ctx context.Context, by credential.ProvisioningContext, principal identity.PrincipalRef) error {
+	if ctx == nil || ctx.Err() != nil || a.app == nil || a.app.auth == nil ||
+		by.SessionID == "" || by.EventID == "" || by.Actor.Kind != identity.ActorUser ||
+		principal.Kind != identity.PrincipalService || principal.OrgID != target.LocalOrgID || principal.TeamID != "" ||
+		principal.ID == a.app.triggerProcessorActiveID {
+		return credential.ErrProvisioningDenied
+	}
+	if err := a.app.authz(auth.PermClusterManage); err != nil {
+		return credential.ErrProvisioningDenied
+	}
+	user, err := a.app.auth.Current()
+	if err != nil || user == nil || user.ID != by.Actor.ID || user.Disabled || user.MustChangePassword {
+		return credential.ErrProvisioningDenied
+	}
+	return nil
+}
+
 // desktopIdentityAdminAuthorizer keeps identity administration behind the existing Desktop RBAC.
 // The runtime uses identity.Service for trusted reads; background execution does not gain mutation
 // authority from a UI-provided actor.
@@ -179,6 +198,19 @@ func (r desktopActionFactsResolver) ResolveActionFacts(ctx context.Context, oper
 
 // newDesktopPlanIdentityServices composes D1 trusted identity and grant/delegation evaluation
 // over the one process-owned Phase 3 graph. It runs before Plan and Run services are exposed.
+func (a *App) newDesktopIdentityService(graph *phase3file.Store, recorder audit.CriticalRecorder) (*identity.Service, error) {
+	if a == nil || graph == nil || graph.Identity == nil || graph.Coord == nil || recorder == nil || a.store == nil {
+		return nil, plan.ErrUnavailable
+	}
+	owners := store.NewTargetOwnership(a.store)
+	ids, err := identity.NewService(graph.Identity, recorder,
+		desktopIdentityAdminAuthorizer{app: a}, desktopIdentityClusterOwners{owners: owners})
+	if err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
 func (a *App) newDesktopPlanIdentityServices(graph *phase3file.Store, recorder audit.CriticalRecorder) (*planidentity.TrustedResolver, authorization.Evaluator, error) {
 	if a == nil || graph == nil || graph.Identity == nil || graph.Authorization == nil ||
 		graph.Credentials == nil || graph.Coord == nil || recorder == nil ||
@@ -186,8 +218,7 @@ func (a *App) newDesktopPlanIdentityServices(graph *phase3file.Store, recorder a
 		return nil, nil, plan.ErrUnavailable
 	}
 	owners := store.NewTargetOwnership(a.store)
-	ids, err := identity.NewService(graph.Identity, recorder,
-		desktopIdentityAdminAuthorizer{app: a}, desktopIdentityClusterOwners{owners: owners})
+	ids, err := a.newDesktopIdentityService(graph, recorder)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -199,6 +230,17 @@ func (a *App) newDesktopPlanIdentityServices(graph *phase3file.Store, recorder a
 	}
 	if err := configurer.ConfigurePrincipalIdentity(ids, recorder); err != nil {
 		return nil, nil, err
+	}
+	if _, supportsProvisioning := a.broker.(credential.ProvisioningBroker); supportsProvisioning {
+		provisioningConfigurer, ok := a.broker.(interface {
+			ConfigureProvisioningAuthorizer(credential.ProvisioningAuthorizer) error
+		})
+		if !ok {
+			return nil, nil, plan.ErrUnavailable
+		}
+		if err := provisioningConfigurer.ConfigureProvisioningAuthorizer(desktopCredentialProvisioningAuthorizer{app: a}); err != nil {
+			return nil, nil, err
+		}
 	}
 	credentials, ok := a.broker.(planidentity.PrincipalCredentialLister)
 	if !ok {

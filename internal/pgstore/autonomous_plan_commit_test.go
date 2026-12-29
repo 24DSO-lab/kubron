@@ -135,6 +135,7 @@ func (f *autoFacts) ResolveAutonomousPlanFacts(ctx context.Context, req plan.Aut
 		return plan.AutonomousPlanFacts{}, err
 	}
 	revisions := f.execution.apply(f.base.Revisions)
+	revisions.Items = append(revisions.Items, plan.Revision{Domain: "processor-principal", Ref: req.Processor.ID, Value: req.Processor.Revision})
 	revisions.FenceRevision = fence
 	action := f.base.Operation.Actions[0]
 	rule := autonomy.BudgetRule{SchemaVersion: 1, ID: "attempts", Owner: autonomy.OwnerScope{Kind: autonomy.OwnerOrganization, OrganizationID: f.owner.OrganizationID},
@@ -281,6 +282,28 @@ func TestAutonomousPlanCommitFreshThenReplayReturnsTheSamePlan(t *testing.T) {
 	}
 	if e.facts.calls.Load() != 1 || committedPlanCount(t, e.s) != 1 {
 		t.Fatalf("replay re-resolved facts or created another Plan: calls=%d plans=%d", e.facts.calls.Load(), committedPlanCount(t, e.s))
+	}
+}
+
+func TestAutonomousPlanExecutionRevalidatesProcessorPrincipalRevision(t *testing.T) {
+	t.Parallel()
+	e := newAutoEnv(t, "proc-exec")
+	ctx := context.Background()
+	p, err := e.svc.CreateAutonomousPlan(ctx, e.command)
+	if err != nil {
+		t.Fatalf("commit Autonomous Plan: %v", err)
+	}
+	if err := e.repo.ValidateForExecution(ctx, e.owner, p); err != nil {
+		t.Fatalf("fresh processor principal revision should validate: %v", err)
+	}
+	if _, err := e.s.pool.Exec(ctx, `UPDATE technical_identities
+		SET revision=revision+1, document=jsonb_set(document,'{Revision}',to_jsonb(revision+1))
+		WHERE principal_kind='service' AND principal_id=$1 AND org_id=$2 AND team_id=''`,
+		e.command.Processor.ID, e.owner.OrganizationID); err != nil {
+		t.Fatalf("advance processor principal revision: %v", err)
+	}
+	if err := e.repo.ValidateForExecution(ctx, e.owner, p); !errors.Is(err, plan.ErrConflict) {
+		t.Fatalf("stale processor principal revision must deny execution: %v", err)
 	}
 }
 

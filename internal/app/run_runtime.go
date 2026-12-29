@@ -14,6 +14,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/auth"
+	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/pgstore"
 	"github.com/24DSO-lab/kubron/internal/plan"
 	"github.com/24DSO-lab/kubron/internal/planidentity"
@@ -24,6 +25,8 @@ import (
 	"github.com/24DSO-lab/kubron/internal/run/engine/securitygate"
 	"github.com/24DSO-lab/kubron/internal/run/worker"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
+	"github.com/24DSO-lab/kubron/internal/target"
+	triggerfile "github.com/24DSO-lab/kubron/internal/trigger/filestore"
 )
 
 // RunRuntimeTuning holds operational timings. It is deliberately not part of any user-facing
@@ -119,9 +122,8 @@ func (r *RunRuntime) releaseOnce() error {
 	return r.relErr
 }
 
-// buildRunRuntime composes the shared Engine for any backend. registry is the execution
-// allowlist: production callers pass production.Production() (empty in Phase 4); only tests in
-// this package pass another registry.
+// buildRunRuntime composes the shared Engine for any backend. registry is the immutable,
+// backend-specific execution allowlist, built only from trusted Plan-bound dependencies.
 func buildRunRuntime(parts runRuntimeParts, registry *production.Registry, tuning RunRuntimeTuning) (*RunRuntime, error) {
 	if parts.Runs == nil || parts.Plans == nil || parts.Facts == nil || parts.Audit == nil || parts.Catalog == nil || registry == nil {
 		return nil, errors.New("run engine runtime: a required production dependency is missing")
@@ -129,9 +131,9 @@ func buildRunRuntime(parts runRuntimeParts, registry *production.Registry, tunin
 	if (parts.Boundary == nil) != (parts.Trust == nil) || (parts.Boundary == nil) != (parts.Budget == nil) {
 		return nil, errors.New("run engine runtime: atomic boundary, dispatch trust and budget lifecycle must be configured together")
 	}
-	// The production execution allowlist stays empty in Phase 5 (ADR-0052):
-	// kubernetes.deployment.scale@1 remains planning-only until a dedicated
-	// action-specific security review approves it.
+	// The production allowlist is built by the backend-specific Plan-bound composition.
+	// Desktop and Web expose only kubernetes.deployment.scale@1; every other Action remains
+	// absent, and Autonomous execution additionally requires the complete trust/evidence gates.
 	resolver, err := engine.NewCatalogResolver(parts.Catalog)
 	if err != nil {
 		return nil, fmt.Errorf("run engine runtime: %w", err)
@@ -263,11 +265,19 @@ func newWebRunRuntime(pg *pgstore.Store, catalog *actioncatalog.Catalog, registr
 
 // DesktopRunRuntimeDeps are the already-open Desktop components the runtime is built on.
 type DesktopRunRuntimeDeps struct {
-	// testRegistry is an unexported integration-test seam. Production composition always uses Production().
+	// productionRegistry is composed by the application from the trusted Plan-bound identity,
+	// client provider and immutable target snapshot resolver. Nil means the allowlist stays empty.
+	productionRegistry *production.Registry
+	Boundary           run.AtomicDispatchBoundaryRepository
+	Trust              engine.DispatchTrustResolver
+	Budget             engine.BudgetLifecycle
+	AutonomousEvidence securitygate.AutonomousEvidenceSource
+	// testRegistry is an unexported integration-test seam and overrides productionRegistry.
 	testRegistry *production.Registry
 	// Graph is the single-process File graph. Its process lock is held for the whole life of the
 	// application process and is released by the application only after Stop has returned.
-	Graph *phase3file.Store
+	Graph        *phase3file.Store
+	TriggerStore *triggerfile.Store
 	// CurrentUser is the local sign-in state used only to recheck the Plan's local-user binding.
 	CurrentUser func() (*auth.UserInfo, error)
 	// UserStore provides session-independent access to local-user info for background fact revalidation.
@@ -279,8 +289,10 @@ type DesktopRunRuntimeDeps struct {
 	// Profiles is the ProfileLister+ProfileRepository for autonomy profile revalidation.
 	Profiles AutonomyProfileLister
 	// Bindings is the BindingLister+BindingRepository for autonomy binding revalidation.
-	Bindings AutonomyBindingLister
-	Recorder audit.CriticalRecorder
+	Bindings                AutonomyBindingLister
+	Recorder                audit.CriticalRecorder
+	ProcessingAuthorization authorization.Evaluator
+	TargetOwners            target.OwnershipResolver
 	// KubernetesRBAC is composed from trusted Desktop identity and credential services.
 	// It is optional only for non-Scale configurations; Scale is denied without it.
 	KubernetesRBAC engine.PlanBoundKubernetesRBACReviewer
@@ -292,7 +304,10 @@ type DesktopRunRuntimeDeps struct {
 // process ends; at the next launch the first sweep recovers whatever was interrupted. The
 // execution allowlist is the production one, which is empty in Phase 4.
 func NewDesktopRunRuntime(d DesktopRunRuntimeDeps, tuning RunRuntimeTuning) (*RunRuntime, error) {
-	registry := production.Production()
+	registry := d.productionRegistry
+	if registry == nil {
+		registry = production.Production()
+	}
 	if d.testRegistry != nil {
 		registry = d.testRegistry
 	}
@@ -325,20 +340,23 @@ func desktopRunParts(d DesktopRunRuntimeDeps) (runRuntimeParts, error) {
 	fenceValidator := plan.SharedFenceRevisionValidator{
 		Coordinator:      g.Coord,
 		CurrentUser:      d.CurrentUser,
-		RequireLocalUser: true,
+		RequireLocalUser: false,
 		CatalogVersion:   func() (string, error) { return catalogVersion, nil },
 		// Execution-time: each domain is proven individually by the revalidator below.
 		SkipFenceRevision: true,
 	}
 	// Per-fact revalidator for full 7-domain + catalog + autonomy validation against phase3file graph.
 	revalidator := NewDesktopFactRevalidator(DesktopFactRevalidatorDeps{
-		Graph:          g,
-		UserStore:      d.UserStore,
-		CatalogVersion: catalogVersion,
-		FenceValidator: fenceValidator,
-		Autonomy:       d.Autonomy,
-		Profiles:       d.Profiles,
-		Bindings:       d.Bindings,
+		Graph:                   g,
+		UserStore:               d.UserStore,
+		CatalogVersion:          catalogVersion,
+		FenceValidator:          fenceValidator,
+		Autonomy:                d.Autonomy,
+		Profiles:                d.Profiles,
+		Bindings:                d.Bindings,
+		Outcomes:                d.Recorder,
+		ProcessingAuthorization: d.ProcessingAuthorization,
+		TargetOwners:            d.TargetOwners,
 	})
 	inner, err := securitygate.DesktopFactsWithRevalidator(fenceValidator, revalidator)
 	if err != nil {
@@ -352,5 +370,6 @@ func desktopRunParts(d DesktopRunRuntimeDeps) (runRuntimeParts, error) {
 		scheduledAuthorizer: desktopScheduleRunAuthorizer{repo: g.Schedules, plans: g.Plans}}
 	return runRuntimeParts{
 		Mode: "desktop", Runs: g.Runs, Plans: g.Plans, Facts: facts, KubernetesRBAC: d.KubernetesRBAC, Audit: d.Recorder, Catalog: d.Catalog,
+		Boundary: d.Boundary, Trust: d.Trust, Budget: d.Budget, AutonomousEvidence: d.AutonomousEvidence,
 	}, nil
 }

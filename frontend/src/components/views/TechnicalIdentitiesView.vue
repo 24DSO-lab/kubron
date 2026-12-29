@@ -12,6 +12,8 @@
       </button>
     </header>
 
+    <DesktopProcessorProvisioningPanel />
+
     <p v-if="loadError" class="form-error" role="alert">{{ loadError }}</p>
 
     <label v-if="owners.length" class="identity-scope">
@@ -30,6 +32,7 @@
         <tr>
           <th>{{ t('technicalIdentities.columns.name') }}</th>
           <th>{{ t('technicalIdentities.columns.kind') }}</th>
+          <th>{{ t('technicalIdentities.columns.role') }}</th>
           <th>{{ t('technicalIdentities.columns.state') }}</th>
           <th>{{ t('technicalIdentities.columns.revision') }}</th>
           <th class="col-actions">{{ t('technicalIdentities.columns.actions') }}</th>
@@ -39,31 +42,39 @@
         <tr v-for="item in identities" :key="item.id" :class="{ selected: selected?.id === item.id }">
           <td><button class="identity-name" type="button" @click="selectIdentity(item)">{{ item.displayName }}</button></td>
           <td>{{ kindLabel(item.kind) }}</td>
+          <td><span class="badge" :class="{ 'badge-warn': roleKey(item) === 'processor' }">{{ t(`technicalIdentities.role.${roleKey(item)}`) }}</span></td>
           <td><span class="badge" :class="stateClass(item.state)">{{ stateLabel(item.state) }}</span></td>
           <td>{{ item.revision }}</td>
           <td class="col-actions">
-            <button class="btn btn-sm btn-secondary" type="button" :disabled="busyId === item.id" @click="openRename(item)">
-              {{ t('common.edit') }}
-            </button>
-            <button v-if="item.state === 'active'" class="btn btn-sm btn-secondary" type="button"
-              :disabled="busyId === item.id" @click="transition(item, 'suspend')">
-              {{ t('technicalIdentities.suspend') }}
-            </button>
-            <button v-else-if="item.state === 'suspended'" class="btn btn-sm btn-secondary" type="button"
-              :disabled="busyId === item.id" @click="transition(item, 'resume')">
-              {{ t('technicalIdentities.resume') }}
-            </button>
-            <button v-if="item.state !== 'revoked'" class="btn btn-sm btn-danger" type="button"
-              :disabled="busyId === item.id" @click="transition(item, 'revoke')">
-              {{ t('technicalIdentities.revoke') }}
-            </button>
+            <template v-if="processorProvisioningLoaded && !isProcessorIdentity(item)">
+              <button class="btn btn-sm btn-secondary" type="button" :disabled="busyId === item.id" @click="openRename(item)">
+                {{ t('common.edit') }}
+              </button>
+              <button v-if="item.state === 'active'" class="btn btn-sm btn-secondary" type="button"
+                :disabled="busyId === item.id" @click="transition(item, 'suspend')">
+                {{ t('technicalIdentities.suspend') }}
+              </button>
+              <button v-else-if="item.state === 'suspended'" class="btn btn-sm btn-secondary" type="button"
+                :disabled="busyId === item.id" @click="transition(item, 'resume')">
+                {{ t('technicalIdentities.resume') }}
+              </button>
+              <button v-if="item.state !== 'revoked'" class="btn btn-sm btn-danger" type="button"
+                :disabled="busyId === item.id" @click="transition(item, 'revoke')">
+                {{ t('technicalIdentities.revoke') }}
+              </button>
+            </template>
           </td>
         </tr>
       </tbody>
     </table>
     <p v-else-if="!loading && selectedOwner && !loadError" class="muted">{{ t('technicalIdentities.empty') }}</p>
 
-    <section v-if="selected" class="identity-bindings">
+    <section v-if="selected" class="identity-role" :class="{ 'identity-role-processor': selectedIsProcessor }">
+      <strong>{{ t(`technicalIdentities.role.${selectedRole}`) }}</strong>
+      <p v-if="selectedIsProcessor" class="identity-sub">{{ t('technicalIdentities.processorManagedHint') }}</p>
+      <p v-else-if="selectedIsSource" class="identity-sub">{{ t('technicalIdentities.sourceIdentityHint') }}</p>
+    </section>
+    <section v-if="selected && !selectedIsProcessor" class="identity-bindings">
       <header class="identity-bindings-head">
         <div>
           <h3>{{ t('technicalIdentities.bindingsTitle', { name: selected.displayName }) }}</h3>
@@ -103,6 +114,55 @@
         </tbody>
       </table>
       <p v-else-if="!bindingsLoading" class="muted">{{ t('technicalIdentities.noBindings') }}</p>
+
+      <CredentialProvisioningPanel v-if="selected && selectedIsSource && isDesktop" :principal="identityRef(selected)" :bindings="bindings" @changed="loadBindings" />
+
+      <section v-if="isDesktop && selectedIsSource" class="identity-grants">
+        <h3>{{ t('technicalIdentities.sourceGrantsTitle') }}</h3>
+        <p class="identity-sub">{{ t('technicalIdentities.sourceGrantsHint') }}</p>
+        <div class="identity-assign">
+          <select v-model="grantCluster" class="form-input" :aria-label="t('technicalIdentities.cluster')">
+            <option value="">{{ t('technicalIdentities.chooseCluster') }}</option>
+            <option v-for="cluster in eligibleClusters" :key="cluster.id" :value="cluster.id">{{ cluster.displayName }}</option>
+          </select>
+          <input v-model="grantExpiry" class="form-input" type="datetime-local" />
+          <button class="btn" type="button" :disabled="!grantCluster || grantBusy" @click="createSourceGrant">
+            {{ t('technicalIdentities.createScaleGrant') }}
+          </button>
+        </div>
+        <table v-if="grants.length" class="identity-table">
+          <thead><tr><th>{{ t('technicalIdentities.action') }}</th><th>{{ t('technicalIdentities.cluster') }}</th><th>{{ t('technicalIdentities.columns.state') }}</th><th>{{ t('technicalIdentities.columns.revision') }}</th><th>{{ t('technicalIdentities.expires') }}</th><th></th></tr></thead>
+          <tbody><tr v-for="grant in grants" :key="grant.id">
+            <td>{{ t('technicalIdentities.actionScale') }}</td><td>{{ clusterName(grant.targets?.ClusterIDs?.[0] || grant.targets?.clusterIds?.[0] || '') }}</td>
+            <td>{{ grantState(grant) }}</td><td>{{ grant.revision }}</td><td>{{ grant.expiresAt }}</td>
+            <td><button class="btn btn-sm btn-danger" type="button" :disabled="grantBusy || grant.state === 'revoked'" @click="revokeSourceGrant(grant)">{{ t('technicalIdentities.revokeGrant') }}</button></td>
+          </tr></tbody>
+        </table>
+        <p v-else-if="!grantsLoading" class="muted">{{ t('technicalIdentities.noGrants') }}</p>
+      </section>
+
+      <section v-if="isDesktop && selectedIsSource" class="identity-grants">
+        <h3>{{ t('technicalIdentities.localOperateTitle') }}</h3>
+        <p class="identity-sub">{{ t('technicalIdentities.localOperateHint') }}</p>
+        <div class="identity-assign">
+          <select v-model="localPermissionCluster" class="form-input" :aria-label="t('technicalIdentities.cluster')">
+            <option value="">{{ t('technicalIdentities.chooseCluster') }}</option>
+            <option v-for="cluster in eligibleClusters" :key="cluster.id" :value="cluster.id">{{ cluster.displayName }}</option>
+          </select>
+          <input v-model="localPermissionExpiry" class="form-input" type="datetime-local" />
+          <button class="btn" type="button" :disabled="!localPermissionCluster || localPermissionBusy" @click="createLocalOperate">
+            {{ t('technicalIdentities.createLocalOperate') }}
+          </button>
+        </div>
+        <table v-if="localPermissions.length" class="identity-table">
+          <thead><tr><th>{{ t('technicalIdentities.cluster') }}</th><th>{{ t('technicalIdentities.permission') }}</th><th>{{ t('technicalIdentities.columns.state') }}</th><th>{{ t('technicalIdentities.columns.revision') }}</th><th>{{ t('technicalIdentities.expires') }}</th><th></th></tr></thead>
+          <tbody><tr v-for="grant in localPermissions" :key="grant.id">
+            <td>{{ clusterName(grant.clusterId) }}</td><td>{{ grant.permission }}</td><td>{{ grantState(grant) }}</td><td>{{ grant.revision }}</td><td>{{ grant.expiresAt }}</td>
+            <td><button class="btn btn-sm btn-danger" type="button" :disabled="localPermissionBusy || grant.state === 'revoked'" @click="revokeLocalOperate(grant)">{{ t('technicalIdentities.revokeGrant') }}</button></td>
+          </tr></tbody>
+        </table>
+        <p v-else-if="!localPermissionsLoading" class="muted">{{ t('technicalIdentities.noLocalOperate') }}</p>
+      </section>
     </section>
 
     <div v-if="dialog" class="dlg-overlay" @click.self="closeDialog">
@@ -132,7 +192,11 @@ import { askConfirm } from '../../resources/confirm'
 import { errorText } from '../../composables/errorText'
 import { useNotifications } from '../../composables/useNotifications'
 import { useClusters } from '../../composables/useClusters'
+import { useCapabilities } from '../../composables/useCapabilities'
+import CredentialProvisioningPanel from '../credential/CredentialProvisioningPanel.vue'
+import DesktopProcessorProvisioningPanel from '../credential/DesktopProcessorProvisioningPanel.vue'
 import type { ClusterStatus } from '../../types'
+import { isDesktopProcessorIdentity, isDesktopSourceIdentity, technicalIdentityRole } from './technicalIdentityRole'
 
 interface OwnerScope {
   kind: 'organization' | 'team'
@@ -160,15 +224,45 @@ interface Binding {
   state: 'pending' | 'active' | 'revoked'
   revision: number
 }
+interface SourceGrant {
+  id: string
+  actions: Array<{ OperationID?: string; ActionID?: string; operationId?: string; actionId?: string }>
+  targets: { ClusterIDs?: string[]; clusterIds?: string[] }
+  state: string
+  revision: number
+  expiresAt: string
+}
+interface LocalPermissionGrant {
+  id: string
+  clusterId: string
+  permission: string
+  state: string
+  revision: number
+  expiresAt: string
+}
 
 const { t } = useI18n()
 const notifications = useNotifications()
 const { clusters, loadClusters } = useClusters()
+const { capabilities, loaded: capabilitiesLoaded, loadCapabilities } = useCapabilities()
+const isDesktop = computed(() => capabilitiesLoaded.value && capabilities.value.fileDialog)
 const owners = ref<OwnerScope[]>([])
 const selectedOwnerKey = ref('')
 const identities = ref<TechnicalIdentity[]>([])
 const selected = ref<TechnicalIdentity | null>(null)
 const bindings = ref<Binding[]>([])
+const grants = ref<SourceGrant[]>([])
+const localPermissions = ref<LocalPermissionGrant[]>([])
+const processorIdentityIDs = ref<ReadonlySet<string>>(new Set())
+const processorProvisioningLoaded = ref(false)
+const grantsLoading = ref(false)
+const localPermissionsLoading = ref(false)
+const grantBusy = ref(false)
+const localPermissionBusy = ref(false)
+const grantCluster = ref('')
+const localPermissionCluster = ref('')
+const grantExpiry = ref(defaultGrantExpiry())
+const localPermissionExpiry = ref(defaultLocalPermissionExpiry())
 const loading = ref(true)
 const bindingsLoading = ref(false)
 const loadError = ref('')
@@ -198,12 +292,27 @@ function clearMutationID(key: string) {
 }
 
 const selectedOwner = computed(() => owners.value.find(x => ownerKey(x) === selectedOwnerKey.value) ?? null)
+const selectedIsProcessor = computed(() => selected.value ? isProcessorIdentity(selected.value) : false)
+const selectedIsSource = computed(() => selected.value ? isSourceIdentity(selected.value) : false)
+const selectedRole = computed(() => selected.value ? roleKey(selected.value) : 'service')
 const eligibleClusters = computed(() => {
   const owner = selectedOwner.value
   if (!owner) return []
   return clusters.value.filter((c: ClusterStatus) => owner.kind === 'team' ? c.teamId === owner.teamId : !c.teamId)
 })
 
+function isProcessorIdentity(item: TechnicalIdentity) {
+  return isDesktop.value && processorProvisioningLoaded.value &&
+    isDesktopProcessorIdentity(item, processorIdentityIDs.value)
+}
+function isSourceIdentity(item: TechnicalIdentity) {
+  return isDesktop.value && processorProvisioningLoaded.value &&
+    isDesktopSourceIdentity(item, processorIdentityIDs.value)
+}
+function roleKey(item: TechnicalIdentity) {
+  if (!isDesktop.value || !processorProvisioningLoaded.value) return item.kind === 'team' ? 'team' : 'service'
+  return technicalIdentityRole(item, processorIdentityIDs.value)
+}
 function ownerKey(owner: OwnerScope) { return owner.kind === 'team' ? `team:${owner.teamId}` : `organization:${owner.orgId}` }
 function ownerLabel(owner: OwnerScope) { return owner.kind === 'team' ? t('technicalIdentities.teamScope', { id: owner.teamId }) : t('technicalIdentities.organizationScope') }
 function kindLabel(kind: string) { return kind === 'team' ? t('technicalIdentities.kind.team') : t('technicalIdentities.kind.service') }
@@ -229,11 +338,40 @@ function identityRef(item: TechnicalIdentity): TechnicalIdentityRef {
   return { Kind: item.kind, ID: item.id, OrgID: item.orgId, TeamID: item.teamId ?? '' }
 }
 function clusterName(id: string) { return clusters.value.find(c => c.id === id)?.displayName ?? id }
+function defaultGrantExpiry() {
+  const d = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset())
+  return d.toISOString().slice(0, 16)
+}
+function defaultLocalPermissionExpiry() {
+  const d = new Date(Date.now() + 60 * 60 * 1000)
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset())
+  return d.toISOString().slice(0, 16)
+}
+function grantState(item: { state: string; expiresAt: string }) {
+  return item.state === 'active' && Date.parse(item.expiresAt) <= Date.now() ? 'expired' : item.state
+}
 
 async function reload() {
   loading.value = true
   loadError.value = ''
   try {
+    await loadCapabilities()
+    processorProvisioningLoaded.value = false
+    if (isDesktop.value) {
+      try {
+        const provisioning = await callApp('GetDesktopAutonomousProvisioning') as unknown as { processorIdentities?: Array<{ id: string }> }
+        processorIdentityIDs.value = new Set((provisioning.processorIdentities ?? []).map(item => item.id))
+        processorProvisioningLoaded.value = true
+      } catch {
+        // Keep the identity list readable, but hide generic mutation and Source controls
+        // until the reserved Processor identities can be classified authoritatively.
+        processorIdentityIDs.value = new Set()
+      }
+    } else {
+      processorIdentityIDs.value = new Set()
+      processorProvisioningLoaded.value = true
+    }
     owners.value = (await callApp('ListTechnicalIdentityOwnerScopes') ?? []) as OwnerScope[]
     if (!owners.value.some(x => ownerKey(x) === selectedOwnerKey.value)) selectedOwnerKey.value = owners.value[0] ? ownerKey(owners.value[0]) : ''
     await Promise.all([loadClusters(), loadIdentities()])
@@ -255,7 +393,8 @@ async function loadIdentities() {
   const owner = selectedOwner.value
   if (!owner) { identities.value = []; return }
   try {
-    identities.value = (await callApp('ListTechnicalIdentities', ownerArg(owner)) ?? []) as TechnicalIdentity[]
+    identities.value = ((await callApp('ListTechnicalIdentities', ownerArg(owner)) ?? []) as TechnicalIdentity[])
+      .filter(x => isDesktop.value || x.displayName !== 'Kubron Desktop Trigger Processor')
     if (selected.value) {
       selected.value = identities.value.find(x => x.id === selected.value?.id) ?? null
       if (selected.value) await loadBindings()
@@ -268,11 +407,95 @@ async function loadIdentities() {
 async function selectIdentity(item: TechnicalIdentity) {
   selected.value = item
   clusterToAssign.value = ''
-  await loadBindings()
+  grantCluster.value = ''
+  localPermissionCluster.value = ''
+  await Promise.all([loadBindings(), loadSourceGrants(), loadLocalPermissions()])
+}
+
+async function loadSourceGrants() {
+  if (!selected.value || !isDesktop.value || !isSourceIdentity(selected.value)) { grants.value = []; return }
+  grantsLoading.value = true
+  try {
+    grants.value = (await callApp('ListTechnicalIdentityGrants', identityRef(selected.value)) ?? []) as SourceGrant[]
+  } catch (e) {
+    loadError.value = errorText(e)
+  } finally {
+    grantsLoading.value = false
+  }
+}
+
+async function loadLocalPermissions() {
+  if (!isDesktop.value || !selected.value || !isSourceIdentity(selected.value)) {
+    localPermissions.value = []
+    return
+  }
+  localPermissionsLoading.value = true
+  try {
+    localPermissions.value = (await callApp('ListDesktopLocalPermissionGrants', selected.value.id) ?? []) as LocalPermissionGrant[]
+  } catch (e) {
+    loadError.value = errorText(e)
+  } finally {
+    localPermissionsLoading.value = false
+  }
+}
+
+async function createSourceGrant() {
+  if (!selected.value || !grantCluster.value) return
+  grantBusy.value = true
+  try {
+    await callApp('CreateDesktopSourceScaleGrant', selected.value.id, grantCluster.value,
+      new Date(grantExpiry.value).toISOString(), crypto.randomUUID())
+    await loadSourceGrants()
+  } catch (e) {
+    notifications.notifyError(errorText(e))
+  } finally {
+    grantBusy.value = false
+  }
+}
+
+async function revokeSourceGrant(grant: SourceGrant) {
+  if (!(await askConfirm(t('technicalIdentities.confirmRevokeGrant')))) return
+  grantBusy.value = true
+  try {
+    await callApp('RevokeTechnicalIdentityGrant', grant.id, grant.revision, crypto.randomUUID())
+    await loadSourceGrants()
+  } catch (e) {
+    notifications.notifyError(errorText(e))
+  } finally {
+    grantBusy.value = false
+  }
+}
+
+async function createLocalOperate() {
+  if (!selected.value || !localPermissionCluster.value) return
+  localPermissionBusy.value = true
+  try {
+    await callApp('CreateDesktopLocalPermissionGrant', selected.value.id, localPermissionCluster.value,
+      new Date(localPermissionExpiry.value).toISOString(), crypto.randomUUID())
+    await loadLocalPermissions()
+  } catch (e) {
+    notifications.notifyError(errorText(e))
+  } finally {
+    localPermissionBusy.value = false
+  }
+}
+
+async function revokeLocalOperate(grant: LocalPermissionGrant) {
+  const principal = selected.value
+  if (!principal || !(await askConfirm(t('technicalIdentities.confirmRevokeLocalOperate')))) return
+  localPermissionBusy.value = true
+  try {
+    await callApp('RevokeDesktopLocalPermissionGrant', principal.id, grant.id, grant.revision, crypto.randomUUID())
+    await loadLocalPermissions()
+  } catch (e) {
+    notifications.notifyError(errorText(e))
+  } finally {
+    localPermissionBusy.value = false
+  }
 }
 
 async function loadBindings() {
-  if (!selected.value) { bindings.value = []; return }
+  if (!selected.value || isProcessorIdentity(selected.value)) { bindings.value = []; return }
   bindingsLoading.value = true
   try {
     bindings.value = (await callApp('ListTechnicalIdentityBindings', identityRef(selected.value)) ?? []) as Binding[]
@@ -402,7 +625,12 @@ onMounted(reload)
 .identity-table th { color: var(--text-muted); font-weight: 600; font-size: 12px; }
 .identity-table tr.selected { background: var(--surface-subtle); }
 .identity-name { padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
+.identity-role { margin: 18px 0 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; }
+.identity-role p { margin-bottom: 0; }
+.identity-role-processor { border-color: var(--warning); }
 .identity-bindings { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--border); }
+.identity-grants { margin-top: 24px; padding-top: 18px; border-top: 1px dashed var(--border); }
+.identity-grants h3 { margin: 0 0 6px; font-size: 14px; }
 .identity-assign { display: flex; gap: 10px; margin: 16px 0; max-width: 640px; }
 .identity-assign select { flex: 1; }
 .col-actions { white-space: nowrap; }

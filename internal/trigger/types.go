@@ -458,9 +458,25 @@ func (i *Ingress) EvidenceContext(ctx context.Context, receipt Receipt) (Process
 	if err != nil {
 		return ProcessingContext{}, err
 	}
-	if !stored.SameProcessingSnapshot(receipt) ||
-		(stored.State != ReceiptProcessing && stored.State != ReceiptCompleted) || stored.FencingEpoch == 0 {
+	if stored.ValidateSnapshot() != nil ||
+		(stored.State != ReceiptProcessing && stored.State != ReceiptCompleted) || stored.FencingEpoch == 0 ||
+		stored.ID != ReceiptID(stored.OrganizationID, stored.SourceID, stored.TriggerID) ||
+		(stored.State == ReceiptCompleted && (!stored.LeaseUntil.IsZero() ||
+			!identity.ValidID(stored.PlanID) || !validDigest(stored.PlanDigest) || !identity.ValidID(stored.RunID))) {
 		return ProcessingContext{}, ErrConflict
+	}
+	if !stored.SameProcessingSnapshot(receipt) {
+		// The Worker may finish the already-committed Plan/Run handoff between the
+		// caller's receipt read and this observation-only read. Accept only that
+		// monotonic transition under the same fencing epoch and immutable event
+		// provenance. The evidence caller must still bind the completed Plan/Run.
+		completedHandoff := receipt.State == ReceiptProcessing && stored.State == ReceiptCompleted &&
+			stored.SameAcceptedSnapshot(receipt) && stored.FencingEpoch == receipt.FencingEpoch &&
+			stored.LeaseUntil.IsZero() && identity.ValidID(stored.PlanID) &&
+			validDigest(stored.PlanDigest) && identity.ValidID(stored.RunID)
+		if !completedHandoff {
+			return ProcessingContext{}, ErrConflict
+		}
 	}
 	return i.contextForCurrentSource(ctx, stored)
 }

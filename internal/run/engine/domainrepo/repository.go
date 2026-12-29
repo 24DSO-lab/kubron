@@ -474,7 +474,8 @@ func (r *Repository) CommitDispatch(ctx context.Context, req engine.AtomicDispat
 		WorkerID: req.WorkerID, FencingToken: req.FencingToken, LeaseRevision: req.LeaseRevision, ExpectedStepVersion: req.ExpectedVersion,
 		CommandID: run.CommandID(req.CommandID), PlanID: req.PlanID, PlanDigest: run.Digest(req.PlanDigest),
 		Facts: req.Trust.Facts, ExpectedControls: req.Trust.ExpectedControls, BudgetKeys: req.Trust.BudgetKeys,
-		Autonomous: req.Trust.Autonomous, IntentAuditEventID: req.IntentAuditEventID,
+		Autonomous: req.Trust.Autonomous, RequireBudget: req.Trust.Autonomous,
+		IntentAuditEventID: req.IntentAuditEventID,
 	}
 	res, err := r.c.Boundary.CommitDispatchBoundary(ctx, cmd)
 	if err != nil {

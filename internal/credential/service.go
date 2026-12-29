@@ -97,6 +97,15 @@ func (s *Service) ConfigurePrincipalIdentity(ids IdentityResolver, rec audit.Cri
 	return nil
 }
 
+// ConfigureProvisioningAuthorizer injects the authenticated Desktop administrator boundary before provisioning methods are exposed.
+func (s *Service) ConfigureProvisioningAuthorizer(authorizer ProvisioningAuthorizer) error {
+	if s == nil || authorizer == nil {
+		return ErrNotConfigured
+	}
+	s.authz = authorizer
+	return nil
+}
+
 // NewService validates the configuration and returns a Service.
 func NewService(cfg Config) (*Service, error) {
 	if cfg.Registry == nil || cfg.Store == nil || cfg.Challenges == nil || cfg.Envelope == nil {

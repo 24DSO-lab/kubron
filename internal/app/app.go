@@ -6,6 +6,7 @@ package app
 import (
 	"context"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/auth"
@@ -25,11 +26,19 @@ type App struct {
 	processDeps
 
 	// ── Принадлежат только корневому экземпляру: вид их не получает ───────────────────────────────────────────
-	fileProcessLock  interface{ Close() error }
-	fileOwnershipErr error
-	runRuntime       *RunRuntime // Desktop Run Engine workers; owned by the process, not by a window
-	scheduleCancel   context.CancelFunc
-	scheduleDone     chan struct{}
+	fileProcessLock    interface{ Close() error }
+	fileOwnershipErr   error
+	runRuntime         *RunRuntime // Desktop Run Engine workers; owned by the process, not by a window
+	triggerLifecycleMu *sync.Mutex
+	triggerRuntime     *desktopTriggerRuntime // local Trigger receipt processor; owned by the process, not by a window
+	triggerStopping    bool
+	// Saved Processor selection and the immutable identity snapshot selected at process startup.
+	triggerProcessorConfiguredID string
+	triggerProcessorActiveID     string
+	triggerProcessorConfigLoaded bool
+	triggerProcessorReason       string
+	scheduleCancel               context.CancelFunc
+	scheduleDone                 chan struct{}
 
 	// ── Принадлежат виду: корень и каждая веб-сессия имеют свои (NewSessionView создаёт их заново) ──────────────
 	k8sMgr *k8s.Manager // активный кластер, терминалы, логи вида; пул подключений общий
@@ -67,6 +76,20 @@ type App struct {
 	planCancel          context.CancelFunc
 }
 
+var triggerLifecycleInitMu sync.Mutex
+
+func (a *App) triggerLifecycleLock() *sync.Mutex {
+	if a == nil {
+		return nil
+	}
+	triggerLifecycleInitMu.Lock()
+	defer triggerLifecycleInitMu.Unlock()
+	if a.triggerLifecycleMu == nil {
+		a.triggerLifecycleMu = &sync.Mutex{}
+	}
+	return a.triggerLifecycleMu
+}
+
 // SetStore задаёт хранилище вместо файлового; вызывается до OnStartup. Это функция пакета, а не метод App:
 // она не должна попадать в привязки Wails и RPC.
 func SetStore(a *App, st store.Store) { a.store = st }
@@ -85,13 +108,14 @@ func NewApp(p Platform) *App {
 	}
 	mgr := k8s.NewManager()
 	a := &App{
-		platform:   p,
-		k8sMgr:     mgr,
-		pfMgr:      k8s.NewPortForwardManager(mgr),
-		conn:       signin.NewState(),
-		rev:        &revocations{},
-		bugReport:  newBugReportService(),
-		desktopSSO: &desktopSSOState{settings: defaultDesktopSSOSettings()},
+		platform:           p,
+		triggerLifecycleMu: &sync.Mutex{},
+		k8sMgr:             mgr,
+		pfMgr:              k8s.NewPortForwardManager(mgr),
+		conn:               signin.NewState(),
+		rev:                &revocations{},
+		bugReport:          newBugReportService(),
+		desktopSSO:         &desktopSSOState{settings: defaultDesktopSSOSettings()},
 	}
 	a.pfMgr.SetObserver(a.portForwardObserver())
 	a.configureTerminals()
@@ -103,7 +127,8 @@ func (a *App) shutdown(_ context.Context) {
 	a.CancelSSOLogin()
 	a.pfMgr.StopAll()
 	a.stopScheduleRuntime()
-	a.stopRunRuntime() // before the repositories and the data-root lock go away
+	a.stopDesktopTriggerRuntime() // wait for every receipt operation before tearing down its dependencies
+	a.stopRunRuntime()            // before the repositories and the data-root lock go away
 	if graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store }); ok {
 		if graph := graphStore.Phase3Graph(); graph != nil {
 			if err := graph.Close(); err != nil {
@@ -144,6 +169,11 @@ func (a *App) startup(ctx context.Context) {
 	}
 	if a.auth != nil {
 		go a.auth.RunIdleWatcher(ctx, 10*time.Second)
+	}
+	if a.platform != nil && a.platform.Capabilities().FileDialog {
+		if err := a.loadDesktopTriggerProcessorConfiguration(); err != nil {
+			slog.Warn("Desktop Autonomous processor configuration is unavailable; receipt processing remains disabled", "error", err)
+		}
 	}
 	a.initReadiness(a.store)
 	a.initTarget()
