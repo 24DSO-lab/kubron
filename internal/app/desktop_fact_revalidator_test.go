@@ -993,7 +993,7 @@ func TestDesktopPlanAndRunCommitValidatorsRecheckProcessingGrant(t *testing.T) {
 func TestDesktopAutonomousLocalPermissionIsRevalidated(t *testing.T) {
 	f := newRevalFixture(t)
 	a := f.pa.app
-	principal, err := a.CreateDesktopTriggerProcessorPrincipal("local-perm-principal")
+	principal, err := a.CreateTechnicalIdentity("service", target.LocalOrgID, "", "Local Permission Source", "local-perm-source")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1020,7 +1020,7 @@ func TestDesktopAutonomousLocalPermissionIsRevalidated(t *testing.T) {
 		t.Fatal("expired LocalPermissionGrant was accepted at the execution boundary")
 	}
 	f.reval.clock = clock
-	revoked, err := a.RevokeDesktopLocalPermissionGrant(grant.ID, grant.Revision, "local-perm-revoke")
+	revoked, err := a.RevokeDesktopLocalPermissionGrant(principal.ID, grant.ID, grant.Revision, "local-perm-revoke")
 	if err != nil {
 		t.Fatal(err)
 	}

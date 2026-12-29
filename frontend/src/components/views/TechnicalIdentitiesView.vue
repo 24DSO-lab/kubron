@@ -439,10 +439,11 @@ async function createLocalOperate() {
 }
 
 async function revokeLocalOperate(grant: LocalPermissionGrant) {
-  if (!(await askConfirm(t('technicalIdentities.confirmRevokeLocalOperate')))) return
+  const principal = selected.value
+  if (!principal || !(await askConfirm(t('technicalIdentities.confirmRevokeLocalOperate')))) return
   localPermissionBusy.value = true
   try {
-    await callApp('RevokeDesktopLocalPermissionGrant', selected.value.id, grant.id, grant.revision, crypto.randomUUID())
+    await callApp('RevokeDesktopLocalPermissionGrant', principal.id, grant.id, grant.revision, crypto.randomUUID())
     await loadLocalPermissions()
   } catch (e) {
     notifications.notifyError(errorText(e))
