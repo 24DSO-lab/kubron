@@ -51,7 +51,7 @@
       <section class="autonomous-subsections">
         <h4>{{ t('autonomous.overview.decisionTitle') }}</h4>
         <template v-if="policyDecisionSnapshot">
-          <p class="hint">{{ t('autonomous.overview.decisionSource', { id: policyDecisionSnapshot.id, source: t('autonomous.overview.sources.' + policyDecisionSnapshot.source) }) }}</p>
+          <p class="hint">{{ t('autonomous.overview.decisionSource', { id: policyDecisionSnapshot.id, source: policyDecisionSnapshot.sourceLabel }) }}</p>
           <p v-if="policyDecisionSnapshot.stale" class="notice notice-pending">{{ t('autonomous.overview.decisionStale') }}</p>
           <div class="autonomous-summary">
             <div class="autonomous-stat"><strong>{{ policyDecisionSnapshot.decision.mode || t('autonomous.unknown') }}</strong><span>{{ t('autonomous.overview.effectiveMode') }}</span></div>
@@ -337,7 +337,7 @@
       <ul v-if="!criticalAuditBusy && filteredCriticalAudit.length" class="autonomous-list">
         <li v-for="entry in filteredCriticalAudit" :key="entry.eventId">
           <div class="autonomous-policy-row">
-            <div><strong>{{ entry.action }} · {{ t('autonomous.audit.results.' + entry.result) }}</strong>
+            <div><strong>{{ entry.action }} · {{ criticalAuditResultLabel(entry.result) }}</strong>
               <span>{{ entry.resourceType }} / {{ entry.resourceId }}</span>
               <span>{{ t('autonomous.audit.actor') }}: {{ entry.actorKind }} · {{ entry.actorId }}</span>
               <span>{{ entry.occurredAt }} · {{ t('autonomous.audit.expectedRevision') }} {{ entry.expectedRevision }}</span>
@@ -610,6 +610,16 @@ async function revokeSource(source: Record<string, any>) {
   } catch (e) { error.value = errorText(e) }
   finally { sourceBusy.value = false }
 }
+function criticalAuditResultLabel(result: string) {
+  switch (result) {
+    case 'pending': return t('autonomous.audit.results.pending')
+    case 'succeeded': return t('autonomous.audit.results.succeeded')
+    case 'failed': return t('autonomous.audit.results.failed')
+    case 'unknown': return t('autonomous.audit.results.unknown')
+    default: return t('autonomous.unknown')
+  }
+}
+
 async function loadCriticalAudit() {
   if (!selectedOwner.value) { criticalAuditPage.value = null; return }
   criticalAuditBusy.value = true
@@ -808,7 +818,7 @@ const policyDecisionSnapshot = computed(() => {
     }
   }) : []
   return {
-    source: draftPayload ? 'draft' : 'committed',
+    sourceLabel: draftPayload ? t('autonomous.overview.sources.draft') : t('autonomous.overview.sources.committed'),
     id: pendingDraft.value?.ID ?? planData.value?.id ?? '',
     stale: Boolean(draftPayload && draftNeedsUpdate.value),
     raw,
