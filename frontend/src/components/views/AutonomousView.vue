@@ -554,6 +554,7 @@ const selectedOwnerKey = ref('')
 const ownerScopeGeneration = ref(0)
 const runDetailGeneration = ref(0)
 const runListRequestGeneration = ref(0)
+const planDetailGeneration = ref(0)
 const targetRequestGeneration = ref(0)
 const targetGroupListGeneration = ref(0)
 const criticalAuditRequestGeneration = ref(0)
@@ -1373,7 +1374,9 @@ async function loadPlan() {
   const id = planID.value
   const generation = ownerScopeGeneration.value
   const key = selectedOwnerKey.value
-  const isCurrent = () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value && id === planID.value
+  const request = ++planDetailGeneration.value
+  const isCurrent = () => generation === ownerScopeGeneration.value &&
+    key === selectedOwnerKey.value && id === planID.value && request === planDetailGeneration.value
   if (!id) return
   planBusy.value = true; error.value = ''; runReceipt.value = null
   try {
