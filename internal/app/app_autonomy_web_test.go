@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/24DSO-lab/kubron/internal/autonomy"
+	runDomain "github.com/24DSO-lab/kubron/internal/run"
 )
 
 func TestAutonomyApplicationAPIRequiresSessionAndUsesAuditedService(t *testing.T) {
@@ -50,5 +51,15 @@ func TestAutonomyApplicationAPIRequiresSessionAndUsesAuditedService(t *testing.T
 	_ = admin
 	if pending, err := a.criticalAudit.ListPending(context.Background(), owner.OrganizationID, 10); err != nil || len(pending) != 0 {
 		t.Fatalf("audited mutations left pending intents: %+v, %v", pending, err)
+	}
+}
+
+func TestAutonomousRunReadersAreUnavailableOutsideWebSessionViews(t *testing.T) {
+	a := startedDesktop(t)
+	if _, err := a.ListAutonomousRuns(localAutonomyOwner, AutonomousRunFilter{}, AutonomousPageCursor{}, 50); !errors.Is(err, runDomain.ErrUnavailable) {
+		t.Fatalf("Desktop Run history API = %v, want unavailable", err)
+	}
+	if _, err := a.ListAutonomousRunSteps(localAutonomyOwner, "run-test", AutonomousPageCursor{}, 50); !errors.Is(err, runDomain.ErrUnavailable) {
+		t.Fatalf("Desktop Run steps API = %v, want unavailable", err)
 	}
 }
