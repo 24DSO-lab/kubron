@@ -330,8 +330,30 @@
         <div><h3>{{ t('autonomous.audit.title') }}</h3><p class="hint">{{ t('autonomous.audit.description') }}</p></div>
         <button class="btn btn-secondary" type="button" :disabled="criticalAuditBusy" @click="loadCriticalAudit">{{ t('autonomous.refresh') }}</button>
       </div>
-      <input v-model.trim="criticalAuditFilter" class="form-input" type="search"
-        :placeholder="t('autonomous.audit.filter')" :aria-label="t('autonomous.audit.filter')" />
+      <label class="autonomous-field">
+        <span>{{ t('autonomous.audit.ownerScope') }}</span>
+        <select v-model="selectedOwnerKey" class="form-input" :disabled="criticalAuditBusy || !owners.length" @change="ownerChanged">
+          <option v-for="owner in owners" :key="ownerKey(owner)" :value="ownerKey(owner)">{{ ownerLabel(owner) }}</option>
+        </select>
+      </label>
+      <div class="autonomous-audit-filters">
+        <input v-model.trim="criticalAuditFilter" class="form-input" type="search"
+          :placeholder="t('autonomous.audit.filter')" :aria-label="t('autonomous.audit.filter')" />
+        <input v-model.trim="criticalAuditResourceFilter" class="form-input" type="search"
+          :placeholder="t('autonomous.audit.resourceID')" :aria-label="t('autonomous.audit.resourceID')" />
+        <select v-model="criticalAuditResultFilter" class="form-input" :aria-label="t('autonomous.audit.anyResult')">
+          <option value="">{{ t('autonomous.audit.anyResult') }}</option>
+          <option v-for="result in criticalAuditResults" :key="result" :value="result">{{ criticalAuditResultLabel(result) }}</option>
+        </select>
+        <select v-model="criticalAuditResourceTypeFilter" class="form-input" :aria-label="t('autonomous.audit.anyResourceType')">
+          <option value="">{{ t('autonomous.audit.anyResourceType') }}</option>
+          <option v-for="resourceType in criticalAuditResourceTypes" :key="resourceType" :value="resourceType">{{ resourceType }}</option>
+        </select>
+        <select v-model="criticalAuditActorKindFilter" class="form-input" :aria-label="t('autonomous.audit.anyActorKind')">
+          <option value="">{{ t('autonomous.audit.anyActorKind') }}</option>
+          <option v-for="actorKind in criticalAuditActorKinds" :key="actorKind" :value="actorKind">{{ actorKind }}</option>
+        </select>
+      </div>
       <p v-if="criticalAuditBusy" class="hint">{{ t('autonomous.audit.loading') }}</p>
       <p v-if="criticalAuditPage?.truncated" class="notice notice-pending">{{ t('autonomous.audit.truncated') }}</p>
       <ul v-if="!criticalAuditBusy && filteredCriticalAudit.length" class="autonomous-list">
@@ -487,12 +509,26 @@ const attemptDetail = ref<unknown>(null)
 const criticalAuditBusy = ref(false)
 const criticalAuditPage = ref<{ items: Array<Record<string, any>>; truncated: boolean } | null>(null)
 const criticalAuditFilter = ref('')
+const criticalAuditResourceFilter = ref('')
+const criticalAuditResultFilter = ref('')
+const criticalAuditResourceTypeFilter = ref('')
+const criticalAuditActorKindFilter = ref('')
+const criticalAuditResults = computed(() => [...new Set((criticalAuditPage.value?.items ?? []).map(item => String(item.result ?? '')).filter(Boolean))].sort())
+const criticalAuditResourceTypes = computed(() => [...new Set((criticalAuditPage.value?.items ?? []).map(item => String(item.resourceType ?? '')).filter(Boolean))].sort())
+const criticalAuditActorKinds = computed(() => [...new Set((criticalAuditPage.value?.items ?? []).map(item => String(item.actorKind ?? '')).filter(Boolean))].sort())
 const filteredCriticalAudit = computed(() => {
   const query = criticalAuditFilter.value.toLowerCase()
+  const resourceQuery = criticalAuditResourceFilter.value.toLowerCase()
   const items = criticalAuditPage.value?.items ?? []
-  if (!query) return items
-  return items.filter(item => [item.eventId, item.action, item.result, item.actorId, item.resourceType, item.resourceId, item.reasonCode]
-    .some(value => String(value ?? '').toLowerCase().includes(query)))
+  return items.filter(item => {
+    const matchesText = !query || [item.eventId, item.action, item.result, item.actorId, item.resourceType, item.resourceId, item.reasonCode, item.requestDigest]
+      .some(value => String(value ?? '').toLowerCase().includes(query))
+    const matchesResource = !resourceQuery || String(item.resourceId ?? '').toLowerCase().includes(resourceQuery)
+    const matchesResult = !criticalAuditResultFilter.value || item.result === criticalAuditResultFilter.value
+    const matchesResourceType = !criticalAuditResourceTypeFilter.value || item.resourceType === criticalAuditResourceTypeFilter.value
+    const matchesActorKind = !criticalAuditActorKindFilter.value || item.actorKind === criticalAuditActorKindFilter.value
+    return matchesText && matchesResource && matchesResult && matchesResourceType && matchesActorKind
+  })
 })
 
 const targetBusy = ref(false)
@@ -527,7 +563,14 @@ async function loadOwners() {
   owners.value = values
   if (!selectedOwnerKey.value && values.length) selectedOwnerKey.value = ownerKey(values[0])
 }
-async function ownerChanged() { beginTargetGroupCreate(); await loadConfiguration(); await loadRuns(); await loadTargetGroups(); await loadTriggerSources() }
+async function ownerChanged() {
+  beginTargetGroupCreate()
+  await loadConfiguration()
+  await loadRuns()
+  await loadTargetGroups()
+  await loadTriggerSources()
+  if (tab.value === 'audit') await loadCriticalAudit()
+}
 async function loadConfiguration() {
   if (!selectedOwner.value) { configuration.value = null; return }
   loading.value = true; error.value = ''
@@ -1025,6 +1068,7 @@ onMounted(refresh)
 <style scoped>
 .autonomous-view { display: grid; gap: 1rem; max-width: 1120px; }
 .autonomous-header, .autonomous-section-head, .autonomous-policy-row, .autonomous-inline-form { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; }
+.autonomous-audit-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: .6rem; margin: .75rem 0; }
 .autonomous-header h2, .autonomous-section-head h3 { margin: 0; }
 .autonomous-tabs { display: flex; flex-wrap: wrap; gap: .5rem; }
 .autonomous-field, .autonomous-form label { display: grid; gap: .35rem; max-width: 520px; margin: .75rem 0; }
