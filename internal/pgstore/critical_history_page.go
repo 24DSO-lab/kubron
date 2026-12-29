@@ -53,8 +53,6 @@ func (r criticalRecorder) ListHistoryPage(ctx context.Context, orgID, teamID str
 	if beforeSequence > uint64(^uint64(0)>>1) {
 		return nil, audit.ErrCriticalInvalid
 	}
-	textFilter := query.Text
-	resourceFilter := query.ResourceID
 	rows, err := r.s.pool.Query(ctx, `
 		SELECT i.seq, i.event_id, i.mutation_id, i.request_digest, i.actor_kind, i.actor_id,
 		       i.principal_kind, i.principal_id, i.org_id, i.team_id, i.cluster_id,
@@ -65,13 +63,13 @@ func (r criticalRecorder) ListHistoryPage(ctx context.Context, orgID, teamID str
 		WHERE i.org_id = $1 AND i.team_id = $2
 		  AND ($3::bigint = 0 OR i.seq < $3)
 		  AND ($4 = '' OR position(lower($4) in lower(concat_ws(' ', i.event_id, i.mutation_id, i.request_digest, i.action, i.actor_id, i.resource_type, i.resource_id, o.reason_code))) > 0)
-		  AND ($6 = '' OR position(lower($6) in lower(i.resource_id)) > 0)
-		  AND ($8 = '' OR i.resource_type = $8)
-		  AND ($9 = '' OR i.actor_kind = $9)
-		  AND ($10 = '' OR ($10 = 'pending' AND o.event_id IS NULL) OR o.result = $10)
+		  AND ($5 = '' OR position(lower($5) in lower(i.resource_id)) > 0)
+		  AND ($6 = '' OR i.resource_type = $6)
+		  AND ($7 = '' OR i.actor_kind = $7)
+		  AND ($8 = '' OR ($8 = 'pending' AND o.event_id IS NULL) OR o.result = $8)
 		ORDER BY i.seq DESC
-		LIMIT $11`, orgID, teamID, int64(beforeSequence), query.Text, textFilter,
-		query.ResourceID, resourceFilter, query.ResourceType, query.ActorKind, query.Result, limit)
+		LIMIT $9`, orgID, teamID, int64(beforeSequence), query.Text,
+		query.ResourceID, query.ResourceType, query.ActorKind, query.Result, limit)
 	if err != nil {
 		return nil, audit.ErrCriticalDurability
 	}
