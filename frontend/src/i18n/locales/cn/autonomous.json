@@ -54,6 +54,7 @@
     "scopeCluster": "集群"
   },
   "profiles": {
+    "title": "自主配置档案",
     "create": "创建配置档案",
     "edit": "编辑",
     "deactivate": "停用",
@@ -63,6 +64,7 @@
     "deactivated": "配置档案已停用。"
   },
   "bindings": {
+    "title": "配置档案绑定",
     "create": "创建绑定",
     "edit": "编辑",
     "deactivate": "停用",

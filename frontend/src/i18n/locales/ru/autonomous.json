@@ -54,6 +54,7 @@
     "scopeCluster": "Кластер"
   },
   "profiles": {
+    "title": "Профили Autonomous",
     "create": "Создать профиль",
     "edit": "Изменить",
     "deactivate": "Деактивировать",
@@ -63,6 +64,7 @@
     "deactivated": "Профиль деактивирован."
   },
   "bindings": {
+    "title": "Привязки профилей",
     "create": "Создать привязку",
     "edit": "Изменить",
     "deactivate": "Деактивировать",
