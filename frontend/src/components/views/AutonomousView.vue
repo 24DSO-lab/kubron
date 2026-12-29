@@ -56,6 +56,7 @@
           <div class="autonomous-summary">
             <div class="autonomous-stat"><strong>{{ policyDecisionSnapshot.decision.mode || t('autonomous.unknown') }}</strong><span>{{ t('autonomous.overview.effectiveMode') }}</span></div>
             <div class="autonomous-stat"><strong>{{ policyDecisionSnapshot.decision.risk ?? t('autonomous.unknown') }}</strong><span>{{ t('autonomous.overview.effectiveRisk') }}</span></div>
+            <div class="autonomous-stat"><strong>{{ policyDecisionSnapshot.decision.allowed ? t('autonomous.yes') : t('autonomous.no') }}</strong><span>{{ t('autonomous.overview.allowed') }}</span></div>
             <div class="autonomous-stat"><strong>{{ policyDecisionSnapshot.decision.mutatingAllowed ? t('autonomous.yes') : t('autonomous.no') }}</strong><span>{{ t('autonomous.overview.mutatingAllowed') }}</span></div>
           </div>
           <p v-if="policyDecisionSnapshot.decision.noApplicablePolicy" class="notice notice-pending">{{ t('autonomous.overview.noApplicablePolicy') }}</p>
@@ -333,7 +334,7 @@
         :placeholder="t('autonomous.audit.filter')" :aria-label="t('autonomous.audit.filter')" />
       <p v-if="criticalAuditBusy" class="hint">{{ t('autonomous.audit.loading') }}</p>
       <p v-if="criticalAuditPage?.truncated" class="notice notice-pending">{{ t('autonomous.audit.truncated') }}</p>
-      <ul v-else-if="filteredCriticalAudit.length" class="autonomous-list">
+      <ul v-if="!criticalAuditBusy && filteredCriticalAudit.length" class="autonomous-list">
         <li v-for="entry in filteredCriticalAudit" :key="entry.eventId">
           <div class="autonomous-policy-row">
             <div><strong>{{ entry.action }} · {{ t('autonomous.audit.results.' + entry.result) }}</strong>
@@ -815,6 +816,7 @@ const policyDecisionSnapshot = computed(() => {
     decision: {
       mode: readDecisionField(raw, 'Decision', 'decision') ?? '',
       risk: readDecisionField(raw, 'Risk', 'risk'),
+      allowed: Boolean(readDecisionField(raw, 'Allowed', 'allowed')),
       mutatingAllowed: Boolean(readDecisionField(raw, 'MutatingAllowed', 'mutating_allowed')),
       noApplicablePolicy: Boolean(readDecisionField(raw, 'NoApplicablePolicy', 'no_applicable_policy')),
     },
