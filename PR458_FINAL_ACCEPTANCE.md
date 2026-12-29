@@ -8,8 +8,8 @@
 - PR: https://github.com/24DSO-lab/kubron/pull/458
 - Ветка: `feat/desktop-autonomous-parity`
 - Целевая ветка: `refactor`
-- Проверенный кодовый HEAD: `244f87dc893f6cc0f6d0a12b50f046e8dd7fed6c`.
-- Последний CI-проверенный branch HEAD до этой синхронизации: `7d5a6f544ec98166392981173df0a2edec145856` (включает только report/readiness documentation поверх проверенного кодового HEAD). Сам кодовый HEAD реализации: `244f87dc893f6cc0f6d0a12b50f046e8dd7fed6c`.
+- Проверенный кодовый HEAD: `0a3c46973863038e14cfd59a75b2b85c6d7f5f8a`.
+- Этот HEAD включает P2 UX follow-up для единой панели Processor и классификации Processor/Source; все application changes на нём прошли CI. Публикация этого отчёта — отдельный documentation-only commit без изменения кода.
 - PR открыт в состоянии Draft; merge не выполнялся.
 - PR содержит 120 изменённых файлов. Полный список приведён в разделе 3. Ссылки: [commits](https://github.com/24DSO-lab/kubron/pull/458/commits) и [Files changed](https://github.com/24DSO-lab/kubron/pull/458/files).
 - Issues не изменялись.
@@ -20,6 +20,9 @@
 
 | Commit | Назначение | Signed-off-by |
 |---|---|---:|
+| [0a3c469](https://github.com/24DSO-lab/kubron/commit/0a3c46973863038e14cfd59a75b2b85c6d7f5f8a) | fix: preserve identity listing when Processor status is unavailable | Да |
+| [cf5c864](https://github.com/24DSO-lab/kubron/commit/cf5c864a989d02c13d7eff7bb7163287476a1871) | fix: fail closed when Processor role is unknown | Да |
+| [20725f4](https://github.com/24DSO-lab/kubron/commit/20725f404d88752aa3afa2cb8e03cdc08b0bf284) | fix: clarify Desktop Processor identity administration | Да |
 | [244f87d](https://github.com/24DSO-lab/kubron/commit/244f87dc893f6cc0f6d0a12b50f046e8dd7fed6c) | test: cover invalid cluster and expiry for Processor grants | Да |
 | [07545cd](https://github.com/24DSO-lab/kubron/commit/07545cd28b699c641c3873286c0ab3c132bf715d) | fix: keep Source and Processor identities separate in tests | Да |
 | [da2f919](https://github.com/24DSO-lab/kubron/commit/da2f919609f1952b907b0fcbfd7c3119807b4e01) | style: align Processor provisioning test table | Да |
@@ -88,11 +91,11 @@
 - `docs/adr/0072-autonomous-execution-and-desktop-parity.md`
 - `docs/trigger-production-readiness.md`
 - `frontend/src/components/Sidebar.vue`
-- `frontend/src/components/autonomy/DesktopAutonomousProvisioning.vue`
 - `frontend/src/components/credential/CredentialProvisioningPanel.vue`
 - `frontend/src/components/credential/DesktopProcessorProvisioningPanel.vue`
-- `frontend/src/components/views/ClusterSettings.vue`
 - `frontend/src/components/views/TechnicalIdentitiesView.vue`
+- `frontend/src/components/views/technicalIdentityRole.test.ts`
+- `frontend/src/components/views/technicalIdentityRole.ts`
 - `frontend/src/i18n/locales/cn/backend.json`
 - `frontend/src/i18n/locales/cn/settings.json`
 - `frontend/src/i18n/locales/cn/technicalIdentities.json`
@@ -213,6 +216,8 @@
 5. **Тесты зависели от фиксированных таймеров.** Исправление: в receipt lease fencing и stale-fact denial заменены фиксированные Sleep на bounded condition-based ожидания.
 6. **Отрицательные пути должны доказывать отсутствие не только успешного Run, но и фактического внешнего dispatch.** Исправление: counting Runner/adapter и Kubernetes fake API проверяются отдельными счётчиками; Critical Audit confirmation проверяется отдельно.
 
+7. **P2 UX: дублировалось управление Processor в Cluster Settings, а общий список identity не различал зарезервированный Processor и Source.** Исправление: оставлена одна полноценная Processor panel в Technical identities; повторная панель Cluster Settings удалена из PR diff. Reserved Processor распознаётся по ID из native provisioning snapshot, а не по display name. Для Processor скрыты generic edit/suspend/revoke, binding и все Source-specific controls. Source controls доступны только отдельной local Organization ServicePrincipal без Team owner. Если Processor snapshot недоступен, список остаётся доступен для чтения, но generic mutation и Source controls скрываются (fail-closed). Backend authorization и Web RPC restrictions не менялись.
+
 ## 5. Результат архитектурного review
 
 - Второй Run Engine не создавался. Используется существующий process-scoped Run Engine и production Scale registry.
@@ -227,18 +232,22 @@
 - Fail-closed при отсутствии/неполноте/несоответствии evidence; неизвестный внешний результат не replay-ится автоматически.
 - Shutdown ожидает in-flight receipt operation до teardown зависимостей.
 
+- P2 UI review: единственная точка Processor administration — **Technical identities**; duplicate Cluster Settings provisioning panel удалён. Общий список показывает role badge (Processor / Source / обычный service/team principal). Processor actions принадлежат только dedicated panel; Source credential, Action Grant и local `operate` controls не отображаются для Processor.
+- Processor classification основана на IDs из `GetDesktopAutonomousProvisioning`; если snapshot недоступен, generic mutation и Source-specific controls закрыты, но identity list остаётся read-only. Source classification требует local Organization ServicePrincipal без Team owner и исключает все Processor IDs.
+- Добавлены frontend unit tests для Processor/Source role classification; backend authorization и Web RPC deny rules не менялись.
+
 ## 6. CI и автоматизированная проверка
 
-Все перечисленные workflow проверяли один и тот же кодовый HEAD `244f87dc893f6cc0f6d0a12b50f046e8dd7fed6c`. Итоговый CI завершился успешно. Restore check был повторён отдельно после временного таймаута загрузки GitHub action `actions/setup-go`; повтор завершился success.
+Все перечисленные workflow проверяли кодовый HEAD `0a3c46973863038e14cfd59a75b2b85c6d7f5f8a`. Все workflow завершились успешно.
 
 | Workflow | Результат | Ссылка |
 |---|---:|---|
-| CI | success; Go build/vet/test, race, Windows, PostgreSQL, frontend, lint, scheduler, dependency checks | https://github.com/24DSO-lab/kubron/actions/runs/52429770995 |
-| E2E (Firefox, CSP) | success | https://github.com/24DSO-lab/kubron/actions/runs/52429771087 |
-| CodeQL | success | https://github.com/24DSO-lab/kubron/actions/runs/52429770990 |
-| Credential integration (Keycloak) | success | https://github.com/24DSO-lab/kubron/actions/runs/52429770969 |
-| Deploy docs to Cloudflare Pages | success | https://github.com/24DSO-lab/kubron/actions/runs/52429770997 |
-| Mirror to GitLab | success | https://github.com/24DSO-lab/kubron/actions/runs/52429763005 |
+| CI | success; Go build/vet/test, race, Windows, PostgreSQL, frontend, lint, scheduler, dependency checks | https://github.com/24DSO-lab/kubron/actions/runs/52443637930 |
+| E2E (Firefox, CSP) | success | https://github.com/24DSO-lab/kubron/actions/runs/52443637943 |
+| CodeQL | success | https://github.com/24DSO-lab/kubron/actions/runs/52443637960 |
+| Credential integration (Keycloak) | success | https://github.com/24DSO-lab/kubron/actions/runs/52443637978 |
+| Deploy docs to Cloudflare Pages | success | https://github.com/24DSO-lab/kubron/actions/runs/52443637996 |
+| Mirror to GitLab | success | https://github.com/24DSO-lab/kubron/actions/runs/52443632096 |
 
 DCO job был пропущен по условию workflow; это не failure и DCO policy не изменялась.
 
@@ -246,7 +255,8 @@ DCO job был пропущен по условию workflow; это не failur
 - `gofmt`, `go vet ./...`, build и полный `go test ./...` — success.
 - Go race detector, Go Windows build и golangci-lint — success.
 - PostgreSQL 16 migrations/integration, restore и backup/restore check — success.
-- Frontend tests, type-check, build; web frontend/server build — success.
+- Frontend: 109 test files / 1139 tests — success, включая 3 новых Processor/Source role tests; type-check и build — success.
+- `npm run i18n:check` для `cn`, `en`, `ru` и frontend lint — success; web frontend/server build — success.
 - Linux и Windows Desktop scheduler profiles — success.
 - govulncheck, npm audit/OSV, dependency licenses и license headers — success.
 - Playwright/kind, Argo CD/Flux, HA PostgreSQL, PostgreSQL teams и Firefox/CSP — success.
