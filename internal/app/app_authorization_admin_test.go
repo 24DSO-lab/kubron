@@ -31,7 +31,7 @@ func TestTechnicalAuthorizationAdminMethodsAndViewsDoNotExposeAuditReplaySecrets
 	methods := reflect.TypeOf((*App)(nil))
 	for _, name := range []string{
 		"ListTechnicalIdentityGrants", "CreateTechnicalIdentityGrant", "UpdateTechnicalIdentityGrant", "RevokeTechnicalIdentityGrant",
-		"ListTechnicalIdentityLocalPermissionGrants",
+		"ListTechnicalIdentityLocalPermissionGrants", "ListTechnicalIdentityLocalPermissionGrantsForOwnerScope",
 		"ListTechnicalIdentityDelegations", "CreateTechnicalIdentityDelegation", "UpdateTechnicalIdentityDelegation",
 		"SuspendTechnicalIdentityDelegation", "ResumeTechnicalIdentityDelegation", "RevokeTechnicalIdentityDelegation",
 	} {
@@ -96,7 +96,11 @@ func TestAuthorizationConstraintsUseRFC3339Strings(t *testing.T) {
 }
 
 func TestListTechnicalIdentityLocalPermissionGrantsRequiresWebSession(t *testing.T) {
-	if _, err := (&App{}).ListTechnicalIdentityLocalPermissionGrants(identity.PrincipalRef{}, ""); err == nil {
+	app := &App{}
+	if _, err := app.ListTechnicalIdentityLocalPermissionGrants(identity.PrincipalRef{}, ""); err == nil {
 		t.Fatalf("local permission list without Web session must fail closed, got %v", err)
+	}
+	if _, err := app.ListTechnicalIdentityLocalPermissionGrantsForOwnerScope("team-a"); err == nil {
+		t.Fatalf("owner-scoped local permission list without Web session must fail closed, got %v", err)
 	}
 }
