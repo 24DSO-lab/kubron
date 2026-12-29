@@ -4,14 +4,14 @@
 package app
 
 import (
+	"context"
+	"errors"
 	"reflect"
 	"testing"
 	"time"
 
-	"context"
-	"errors"
-
 	"github.com/24DSO-lab/kubron/internal/authorization"
+	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/identity"
 	"github.com/24DSO-lab/kubron/internal/target"
 )
@@ -53,7 +53,7 @@ func TestDesktopProcessorProvisioningWailsMethodsAreExportedAndRequirePermission
 		"ListDesktopLocalPermissionGrants": func() error { _, err := a.ListDesktopLocalPermissionGrants("source-id"); return err },
 		"CreateDesktopSourceScaleGrant": func() error { _, err := a.CreateDesktopSourceScaleGrant("source-id", "cluster-id", future, "test-source-create"); return err },
 		"BeginDesktopPrincipalCredentialProvisioning": func() error { _, err := a.BeginDesktopPrincipalCredentialProvisioning("source-id", "cluster-id"); return err },
-		"AnswerDesktopPrincipalCredentialProvisioning": func() error { _, err := a.AnswerDesktopPrincipalCredentialProvisioning("session", "event", "source-id", 1, "cluster-id", "binding", 1, "challenge", nil); return err },
+		"AnswerDesktopPrincipalCredentialProvisioning": func() error { _, err := a.AnswerDesktopPrincipalCredentialProvisioning("session", "event", "source-id", 1, "cluster-id", "binding", 1, "challenge", credential.Answer{}); return err },
 		"PollDesktopPrincipalCredentialProvisioning": func() error { _, err := a.PollDesktopPrincipalCredentialProvisioning("session", "event", "source-id", 1, "cluster-id", "binding", 1, "challenge"); return err },
 		"CancelDesktopPrincipalCredentialProvisioning": func() error { return a.CancelDesktopPrincipalCredentialProvisioning("session", "event", "source-id", 1, "cluster-id", "binding", 1, "challenge") },
 	}
