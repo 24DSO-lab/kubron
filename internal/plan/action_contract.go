@@ -129,6 +129,19 @@ func ValidateActionInputContract(catalog *actioncatalog.Catalog, operation Opera
 // touches Kubernetes. All target facts come from the committed Snapshot's resolved target.
 func ValidateCommitAction(catalog *actioncatalog.Catalog, payload OperationPayload, in ActionInput,
 	resolved target.ResolvedTarget, approvals ApprovalRequirements) error {
+	return validateCommitAction(catalog, payload, in, resolved, approvals, false)
+}
+
+// ValidateAutonomousCommitAction applies the separate, explicit catalog-owned Autonomous
+// approval contract. An Action without AutonomousApprovals is never eligible for this path;
+// its ordinary/manual approval requirements remain untouched.
+func ValidateAutonomousCommitAction(catalog *actioncatalog.Catalog, payload OperationPayload, in ActionInput,
+	resolved target.ResolvedTarget, approvals ApprovalRequirements) error {
+	return validateCommitAction(catalog, payload, in, resolved, approvals, true)
+}
+
+func validateCommitAction(catalog *actioncatalog.Catalog, payload OperationPayload, in ActionInput,
+	resolved target.ResolvedTarget, approvals ApprovalRequirements, autonomous bool) error {
 	facts, err := CatalogAdapter{Catalog: catalog}.ActionFacts(payload.Operation, in.Action)
 	if err != nil {
 		return ErrUnavailable
@@ -148,7 +161,14 @@ func ValidateCommitAction(catalog *actioncatalog.Catalog, payload OperationPaylo
 		tc.RequireResourceVersion && resolved.ResourceVersion == "" {
 		return ErrConflict
 	}
-	if a := facts.Approvals; a != nil {
+	requiredApprovals := facts.Approvals
+	if autonomous {
+		requiredApprovals = facts.AutonomousApprovals
+		if requiredApprovals == nil {
+			return ErrForbidden
+		}
+	}
+	if a := requiredApprovals; a != nil {
 		if approvals.Quorum < a.Quorum ||
 			a.RequireApproverDistinctFromInitiator && !approvals.RequireApproverDistinctFromInitiator ||
 			a.RequireDistinctApprovers && !approvals.RequireDistinctApprovers {

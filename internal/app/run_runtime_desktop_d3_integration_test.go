@@ -17,9 +17,12 @@ import (
 	"testing"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	autoscalingv1 "k8s.io/api/autoscaling/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
@@ -42,6 +45,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 	"github.com/24DSO-lab/kubron/internal/target"
+	"github.com/24DSO-lab/kubron/internal/trigger"
 )
 
 const (
@@ -106,6 +110,7 @@ type d3CountingScaleAdapter struct {
 	clients         *d3RecordingClientProvider
 	preflights      atomic.Int32
 	dispatches      atomic.Int32
+	failDispatch    atomic.Bool
 	orderViolations atomic.Int32
 }
 
@@ -119,6 +124,9 @@ func (a *d3CountingScaleAdapter) Dispatch(ctx context.Context, call engine.Actio
 		a.orderViolations.Add(1)
 	}
 	a.dispatches.Add(1)
+	if a.failDispatch.Load() {
+		return engine.InvocationResult{}, errors.New("test: adapter transport failed before Kubernetes mutation")
+	}
 	return a.ScaleAdapter.Dispatch(ctx, call)
 }
 
@@ -203,13 +211,17 @@ type d3KubeAPI struct {
 	rbacError           atomic.Bool
 	rbacIncomplete      atomic.Bool
 	ignoreUpdate        atomic.Bool
+	dropUpdateResponse  atomic.Bool
+	failReadback        atomic.Bool
+	targetUID           atomic.Value
 	auditConfirmed      func() bool
 	unconfirmedDispatch atomic.Int32
 }
 
-func newD3KubeAPI(t *testing.T, confirmed func() bool) (*httptest.Server, *kubernetes.Clientset, *d3KubeAPI) {
+func newD3KubeAPI(t *testing.T, confirmed func() bool) (*httptest.Server, *kubernetes.Clientset, dynamic.Interface, *d3KubeAPI) {
 	t.Helper()
 	state := &d3KubeAPI{auditConfirmed: confirmed}
+	state.targetUID.Store("deployment-uid-d3")
 	state.replicas.Store(2)
 	state.resourceVersion.Store(41)
 	state.rbacAllowed.Store(true)
@@ -230,12 +242,31 @@ func newD3KubeAPI(t *testing.T, confirmed func() bool) (*httptest.Server, *kuber
 				TypeMeta: metav1.TypeMeta{APIVersion: "authorization.k8s.io/v1", Kind: "SelfSubjectAccessReview"},
 				Status:   authorizationv1.SubjectAccessReviewStatus{Allowed: state.rbacAllowed.Load(), EvaluationError: evaluationError},
 			})
+		case strings.HasSuffix(r.URL.Path, "/deployments/api") && r.Method == http.MethodGet:
+			if state.failReadback.Load() {
+				http.Error(w, "post-dispatch readback unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			replicas := int32(state.replicas.Load())
+			_ = json.NewEncoder(w).Encode(appsv1.Deployment{
+				TypeMeta: metav1.TypeMeta{APIVersion: "apps/v1", Kind: "Deployment"},
+				ObjectMeta: metav1.ObjectMeta{
+					Name: "api", Namespace: "production", UID: types.UID(state.targetUID.Load().(string)),
+					ResourceVersion: fmt.Sprint(state.resourceVersion.Load()),
+				},
+				Spec:   appsv1.DeploymentSpec{Replicas: &replicas},
+				Status: appsv1.DeploymentStatus{Replicas: replicas},
+			})
 		case strings.Contains(r.URL.Path, "/horizontalpodautoscalers"):
 			_ = json.NewEncoder(w).Encode(autoscalingv1.HorizontalPodAutoscalerList{
 				TypeMeta: metav1.TypeMeta{APIVersion: "autoscaling/v1", Kind: "HorizontalPodAutoscalerList"},
 				Items:    []autoscalingv1.HorizontalPodAutoscaler{},
 			})
 		case strings.HasSuffix(r.URL.Path, "/deployments/api/scale") && r.Method == http.MethodGet:
+			if state.failReadback.Load() {
+				http.Error(w, "post-dispatch readback unavailable", http.StatusServiceUnavailable)
+				return
+			}
 			_ = json.NewEncoder(w).Encode(d3Scale(state))
 		case strings.HasSuffix(r.URL.Path, "/deployments/api/scale") && r.Method == http.MethodPut:
 			if state.auditConfirmed != nil && !state.auditConfirmed() {
@@ -251,27 +282,52 @@ func newD3KubeAPI(t *testing.T, confirmed func() bool) (*httptest.Server, *kuber
 			}
 			state.resourceVersion.Add(1)
 			state.updates.Add(1)
+			if state.dropUpdateResponse.Load() {
+				// Model an ambiguous external result: the API applies the mutation, then
+				// the connection is closed before the client can receive the response.
+				state.failReadback.Store(true)
+				hijacker, ok := w.(http.Hijacker)
+				if !ok {
+					http.Error(w, "response hijacking unavailable", http.StatusInternalServerError)
+					return
+				}
+				conn, _, hijackErr := hijacker.Hijack()
+				if hijackErr == nil {
+					_ = conn.Close()
+				}
+				return
+			}
 			_ = json.NewEncoder(w).Encode(d3Scale(state))
 		default:
 			http.NotFound(w, r)
 		}
 	}))
+	client, dynamicClient := d3KubeClientsForServer(t, server.URL)
+	return server, client, dynamicClient, state
+}
+
+func d3KubeClientsForServer(t *testing.T, serverURL string) (*kubernetes.Clientset, dynamic.Interface) {
+	t.Helper()
 	// client-go sends built-in types as protobuf by default; this fake API decodes JSON only.
-	client, err := kubernetes.NewForConfig(&rest.Config{
-		Host:          server.URL,
+	config := &rest.Config{
+		Host:          serverURL,
 		ContentConfig: rest.ContentConfig{ContentType: "application/json"},
-	})
+	}
+	client, err := kubernetes.NewForConfig(config)
 	if err != nil {
-		server.Close()
 		t.Fatal(err)
 	}
-	return server, client, state
+	dynamicClient, err := dynamic.NewForConfig(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client, dynamicClient
 }
 
 func d3Scale(state *d3KubeAPI) *autoscalingv1.Scale {
 	return &autoscalingv1.Scale{
 		TypeMeta: metav1.TypeMeta{APIVersion: "autoscaling/v1", Kind: "Scale"},
-		ObjectMeta: metav1.ObjectMeta{Name: "api", Namespace: "production", UID: "deployment-uid-d3",
+		ObjectMeta: metav1.ObjectMeta{Name: "api", Namespace: "production", UID: types.UID(state.targetUID.Load().(string)),
 			ResourceVersion: fmt.Sprint(state.resourceVersion.Load())},
 		Spec: autoscalingv1.ScaleSpec{Replicas: state.replicas.Load()},
 	}
@@ -304,6 +360,10 @@ func (r d3AuditOverride) GetOutcome(ctx context.Context, orgID, eventID string) 
 
 type d3Fixture struct {
 	t            *testing.T
+	root         string
+	sealer       *credential.Sealer
+	keyring      *secretbox.Keyring
+	catalog      *actioncatalog.Catalog
 	app          *App
 	user         *auth.UserInfo
 	actor        identity.ActorRef
@@ -387,7 +447,7 @@ users:
 		t.Fatalf("build production credential broker: %v", err)
 	}
 	broker := &d3Broker{Service: baseBroker}
-	a.broker = broker
+	SetBroker(a, broker)
 	a.initPlan()
 	if a.planErr != nil || a.planService == nil || a.planTrustedIdentity == nil || a.planGrantEvaluator == nil {
 		t.Fatalf("recompose production D1 Plan services: plan=%v identity=%v grant=%v", a.planErr, a.planTrustedIdentity, a.planGrantEvaluator)
@@ -548,10 +608,11 @@ users:
 	}
 
 	runID := d3CreateRunIn(t, graph, committed)
-	f := &d3Fixture{t: t, app: a, user: user, actor: actor, identities: ids, broker: broker,
+	f := &d3Fixture{t: t, root: root, sealer: sealer, keyring: keyring, catalog: catalog,
+		app: a, user: user, actor: actor, identities: ids, broker: broker,
 		grantService: grantService, grant: grant, principal: principal, binding: binding,
 		group: group, snapshot: snapshot, committed: committed, runID: runID}
-	t.Cleanup(func() { a.shutdown(context.Background()) })
+
 	return f
 }
 
@@ -586,9 +647,15 @@ func (f *d3Fixture) start(t *testing.T, state *d3KubeAPI, manager *d3PlanManager
 	t.Helper()
 	reviewer := &d3RecordingReviewer{auditConfirmed: auditRecorder.actionConfirmed.Load}
 	f.app.criticalAudit = auditRecorder
+	graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
 	f.app.startRunRuntime(desktopRunRuntimeTestOptions{
-		registry: registry, manager: manager, tuning: RunRuntimeTuning{PollInterval: 20 * time.Millisecond},
+		registry:     registry,
+		manager:      manager,
+		tuning:       RunRuntimeTuning{PollInterval: 20 * time.Millisecond},
 		wrapReviewer: func(inner engineReviewer) engineReviewer { reviewer.inner = inner; return reviewer },
+		wrapTriggerProcessor: func(inner trigger.ReceiptProcessor) trigger.ReceiptProcessor {
+			return &d3ApprovalProcessor{inner: inner, app: f.app, commits: graph.Plans}
+		},
 	})
 	if f.app.runRuntime == nil {
 		t.Fatal("App.startRunRuntime did not start the production-composed Desktop runtime")
@@ -598,16 +665,22 @@ func (f *d3Fixture) start(t *testing.T, state *d3KubeAPI, manager *d3PlanManager
 
 func d3ManagerAndRegistry(t *testing.T, f *d3Fixture, confirmed func() bool) (*httptest.Server, *d3KubeAPI, *d3PlanManager, *production.Registry, *d3CountingScaleAdapter) {
 	t.Helper()
-	server, client, state := newD3KubeAPI(t, confirmed)
-	manager := &d3PlanManager{conn: &k8s.ClusterConnection{Name: d3ClusterID, Client: client}}
-	provider, err := f.app.newDesktopPlanBoundClientProvider(f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph(), manager)
+	server, client, dynamicClient, state := newD3KubeAPI(t, confirmed)
+	manager, registry, adapter := d3ManagerAndRegistryForClient(t, f, client, dynamicClient, confirmed)
+	return server, state, manager, registry, adapter
+}
+
+func d3ManagerAndRegistryForClient(t *testing.T, f *d3Fixture, client *kubernetes.Clientset, dynamicClient dynamic.Interface, confirmed func() bool) (*d3PlanManager, *production.Registry, *d3CountingScaleAdapter) {
+	t.Helper()
+	manager := &d3PlanManager{conn: &k8s.ClusterConnection{Name: d3ClusterID, Client: client, DynamicClient: dynamicClient}}
+	graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
+	provider, err := f.app.newDesktopPlanBoundClientProvider(graph, manager)
 	if err != nil {
 		t.Fatalf("compose production Plan-bound Client Provider: %v", err)
 	}
 	recordingProvider := &d3RecordingClientProvider{inner: provider}
 	adapter := &d3CountingScaleAdapter{auditConfirmed: confirmed, clients: recordingProvider,
-		ScaleAdapter: scale.NewScaleAdapter(recordingProvider,
-			desktopPlanSnapshotResolver{graph: f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()})}
+		ScaleAdapter: scale.NewScaleAdapter(recordingProvider, desktopPlanSnapshotResolver{graph: graph})}
 	registry, err := production.NewRegistry(production.Entry{
 		Action:  plan.ActionRef{ID: engine.KubernetesDeploymentScaleActionID, Version: engine.KubernetesDeploymentScaleActionVersion},
 		Adapter: adapter,
@@ -615,7 +688,7 @@ func d3ManagerAndRegistry(t *testing.T, f *d3Fixture, confirmed func() bool) (*h
 	if err != nil {
 		t.Fatalf("compose typed Scale Adapter test registry: %v", err)
 	}
-	return server, state, manager, registry, adapter
+	return manager, registry, adapter
 }
 
 func TestDesktopRunRuntimeD3ProductionCompositionDispatchesTypedAdapterOnce(t *testing.T) {
@@ -881,3 +954,42 @@ func TestDesktopRunRuntimeD3NegativeBoundariesNeverDispatch(t *testing.T) {
 
 var _ planidentity.PlanConnectionManager = (*d3PlanManager)(nil)
 var _ scale.PlanBoundK8sClientGetter = (*planidentity.ClientProvider)(nil)
+
+func TestDesktopAutonomousEvidenceProductionCompositionUsesTrustedFileGraph(t *testing.T) {
+	f := newD3Fixture(t)
+	ctx := context.Background()
+	processor, err := f.identities.Create(ctx, identity.CreateRequest{
+		Actor: f.actor, Kind: identity.PrincipalService, OrgID: target.LocalOrgID,
+		DisplayName: "desktop-d3-autonomous-processor", MutationID: "d3-autonomous-processor-create",
+	})
+	if err != nil {
+		t.Fatalf("create Organization-owned Autonomous processor principal: %v", err)
+	}
+	outcomes, ok := f.app.criticalAudit.(authorization.OutcomeReader)
+	if !ok {
+		t.Fatal("Critical Audit recorder does not expose authoritative outcomes")
+	}
+	if err := verifyDesktopTriggerProcessorPrincipal(ctx, f.identities, outcomes, processor.Ref.ID); err != nil {
+		t.Fatalf("verify audited Autonomous processor principal: %v", err)
+	}
+	t.Setenv(desktopTriggerProcessorPrincipalEnv, processor.Ref.ID)
+
+	graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
+	if graph.Triggers == nil {
+		if err := graph.OpenTriggers(f.app.criticalAudit); err != nil {
+			t.Fatalf("open the production File Trigger inbox: %v", err)
+		}
+	}
+	server, _, _, registry, _ := d3ManagerAndRegistry(t, f, func() bool { return true })
+	defer server.Close()
+	evidence, err := f.app.newDesktopAutonomousEvidence(graph, f.app.criticalAudit, registry.Runner())
+	if err != nil {
+		t.Fatalf("compose production Desktop Autonomous evidence from the File graph and Scale observer: %v", err)
+	}
+	if evidence == nil {
+		t.Fatal("production Desktop Autonomous evidence composition returned nil")
+	}
+	if _, err := f.app.newDesktopAutonomousEvidence(graph, f.app.criticalAudit, nil); err == nil {
+		t.Fatal("production evidence composition accepted a missing Scale observer")
+	}
+}

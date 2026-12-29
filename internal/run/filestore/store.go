@@ -40,18 +40,32 @@ type Options struct {
 	RecoveryLeaseDuration time.Duration
 }
 
+type stepOutcomeHook interface {
+	PrepareStepOutcome(context.Context, run.Step, time.Time) (filejournal.Change, bool, error)
+}
+
+// autonomousRunValidator is the final persistence-boundary check for a trigger-backed Run.
+// Implementations must re-read the receipt, Source, processor identity and authorization
+// while the shared Phase 3 revision fence is held.
+type autonomousRunValidator interface {
+	ValidateAutonomousRun(context.Context, run.CreateRunRequest) error
+}
+
 type Store struct {
-	root          string
-	coord         *revisioncoord.Coordinator
-	journal       *filejournal.Journal
-	now           func() time.Time
-	recoveryLease time.Duration
-	processLock   *fileprocesslock.Lock
-	ownsLock      bool
-	closeMu       sync.Mutex
-	closed        bool
-	mu            sync.Mutex
-	poisoned      bool
+	root                   string
+	coord                  *revisioncoord.Coordinator
+	journal                *filejournal.Journal
+	now                    func() time.Time
+	recoveryLease          time.Duration
+	processLock            *fileprocesslock.Lock
+	ownsLock               bool
+	closeMu                sync.Mutex
+	closed                 bool
+	mu                     sync.Mutex
+	poisoned               bool
+	outcomeHook            stepOutcomeHook
+	autonomousRunValidator autonomousRunValidator
+	stopReader             run.StopStateReader
 }
 
 type stateDoc struct {
@@ -70,13 +84,14 @@ type createRecord struct {
 	Steps  []run.StepSnapshot `json:"steps"`
 }
 type commandRecord struct {
-	Owner  run.OwnerScope     `json:"owner"`
-	Kind   string             `json:"kind"`
-	ID     run.CommandID      `json:"id"`
-	Digest run.Digest         `json:"digest"`
-	Run    *run.RunSnapshot   `json:"run,omitempty"`
-	Step   *run.StepSnapshot  `json:"step,omitempty"`
-	Lease  *run.LeaseSnapshot `json:"lease,omitempty"`
+	Owner    run.OwnerScope          `json:"owner"`
+	Kind     string                  `json:"kind"`
+	ID       run.CommandID           `json:"id"`
+	Digest   run.Digest              `json:"digest"`
+	Run      *run.RunSnapshot        `json:"run,omitempty"`
+	Step     *run.StepSnapshot       `json:"step,omitempty"`
+	Lease    *run.LeaseSnapshot      `json:"lease,omitempty"`
+	Dispatch *dispatchBoundaryRecord `json:"dispatch,omitempty"`
 }
 
 var _ run.RunRepository = (*Store)(nil)
@@ -171,6 +186,57 @@ func openWithLock(abs string, coordinator *revisioncoord.Coordinator, options Op
 
 // Close releases the OS-backed data-root ownership after the runtime has stopped
 // all repository users. It is safe to call more than once.
+// SetStepOutcomeHook adds an atomic companion write for terminal Step outcomes.
+func (s *Store) SetStepOutcomeHook(hook stepOutcomeHook) error {
+	if s == nil || hook == nil {
+		return run.ErrUnavailable
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return run.ErrUnavailable
+	}
+	s.outcomeHook = hook
+	return nil
+}
+
+// SetAutonomousRunValidator binds the final receipt/processor/authorization check.
+// It must be installed before any Autonomous Run can be persisted. Without it, Autonomous
+// CreateRun requests are rejected rather than relying only on service-layer preflight.
+func (s *Store) SetAutonomousRunValidator(validator interface {
+	ValidateAutonomousRun(context.Context, run.CreateRunRequest) error
+}) error {
+	if s == nil || validator == nil {
+		return run.ErrUnavailable
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return run.ErrUnavailable
+	}
+	// Worker composition may be retried after a lease is reclaimed. Preserve the
+	// first trusted validator rather than replacing the authority for durable Runs.
+	if s.autonomousRunValidator != nil {
+		return nil
+	}
+	s.autonomousRunValidator = validator
+	return nil
+}
+
+// SetStopStateReader binds the revision-fenced stop-state check used at dispatch.
+func (s *Store) SetStopStateReader(reader run.StopStateReader) error {
+	if s == nil || reader == nil {
+		return run.ErrUnavailable
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return run.ErrUnavailable
+	}
+	s.stopReader = reader
+	return nil
+}
+
 func (s *Store) Close() error {
 	if s == nil {
 		return nil
@@ -222,7 +288,7 @@ func (s *Store) writeInitial(doc stateDoc) error {
 	return nil
 }
 
-func (s *Store) write(ctx context.Context, doc stateDoc) error {
+func (s *Store) writeWithChanges(ctx context.Context, doc stateDoc, extra []filejournal.Change) error {
 	if s == nil || s.journal == nil || s.coord == nil || s.coord.RequireHeld(ctx) != nil {
 		return run.ErrUnavailable
 	}
@@ -237,7 +303,9 @@ func (s *Store) write(ctx context.Context, doc stateDoc) error {
 		s.poisoned = true
 		return run.ErrUnavailable
 	}
-	if err := s.journal.Apply([]filejournal.Change{{Path: stateFile, Data: raw, Mode: 0o600}}); err != nil {
+	changes := append([]filejournal.Change(nil), extra...)
+	changes = append(changes, filejournal.Change{Path: stateFile, Data: raw, Mode: 0o600})
+	if err := s.journal.Apply(changes); err != nil {
 		s.poisoned = true
 		return run.ErrUnavailable
 	}
@@ -247,6 +315,19 @@ func (s *Store) write(ctx context.Context, doc stateDoc) error {
 // transact runs a read-modify-write operation under the shared per-store fence.
 // A replay/read-only result does not advance the revision or touch the journal.
 func transact[T any](s *Store, ctx context.Context, fn func(*stateDoc) (T, bool, error)) (T, error) {
+	return transactWithContext(s, ctx, func(_ context.Context, doc *stateDoc) (T, bool, error) {
+		return fn(doc)
+	})
+}
+
+func transactWithContext[T any](s *Store, ctx context.Context, fn func(context.Context, *stateDoc) (T, bool, error)) (T, error) {
+	return transactWithChanges(s, ctx, func(lockCtx context.Context, doc *stateDoc) (T, bool, []filejournal.Change, error) {
+		result, changed, err := fn(lockCtx, doc)
+		return result, changed, nil, err
+	})
+}
+
+func transactWithChanges[T any](s *Store, ctx context.Context, fn func(context.Context, *stateDoc) (T, bool, []filejournal.Change, error)) (T, error) {
 	var zero T
 	if s == nil || s.coord == nil || ctx == nil {
 		return zero, run.ErrUnavailable
@@ -269,12 +350,12 @@ func transact[T any](s *Store, ctx context.Context, fn func(*stateDoc) (T, bool,
 		if err != nil || validateDoc(doc) != nil {
 			return run.ErrUnavailable
 		}
-		value, changed, err := fn(&doc)
+		value, changed, extra, err := fn(lockCtx, &doc)
 		if err != nil {
 			return err
 		}
 		if changed {
-			if err := s.write(lockCtx, doc); err != nil {
+			if err := s.writeWithChanges(lockCtx, doc, extra); err != nil {
 				return err
 			}
 		}
@@ -295,6 +376,11 @@ func idemKey(o run.OwnerScope, key run.IdempotencyKey) string {
 }
 func cmdKey(o run.OwnerScope, kind string, id run.CommandID) string {
 	return ownerKey(o) + "\x00" + kind + "\x00" + string(id)
+}
+
+func stepHasRolloutBinding(step run.Step) bool {
+	_, ok := step.RolloutBinding()
+	return ok
 }
 
 func validateDoc(d stateDoc) error {
@@ -397,18 +483,34 @@ func validateDoc(d stateDoc) error {
 			return run.ErrUnavailable
 		}
 		switch {
-		case rec.Run != nil && rec.Step == nil && rec.Lease == nil:
+		case rec.Run != nil && rec.Step == nil && rec.Lease == nil && rec.Dispatch == nil:
 			r, err := run.RestoreRun(*rec.Run)
 			if err != nil || !r.Owner().Equal(rec.Owner) {
 				return run.ErrUnavailable
 			}
-		case rec.Step != nil && rec.Run == nil && rec.Lease == nil:
+		case rec.Step != nil && rec.Run == nil && rec.Lease == nil && rec.Dispatch == nil:
 			st, err := run.RestoreStep(*rec.Step)
 			if err != nil || !st.Owner().Equal(rec.Owner) {
 				return run.ErrUnavailable
 			}
-		case rec.Lease != nil && rec.Run == nil && rec.Step == nil:
+		case rec.Lease != nil && rec.Run == nil && rec.Step == nil && rec.Dispatch == nil:
 			if _, err := run.NewLease(rec.Lease.Owner, rec.Lease.ExpiresAt, rec.Lease.FencingToken, rec.Lease.Revision, rec.Lease.Purpose); err != nil {
+				return run.ErrUnavailable
+			}
+		case rec.Dispatch != nil && rec.Run == nil && rec.Step == nil && rec.Lease == nil:
+			e := rec.Dispatch.Evidence
+			st, err := run.RestoreStep(rec.Dispatch.Step)
+			if err != nil || e.CommandID != rec.ID || e.AttemptID == "" || e.RunID == "" ||
+				e.StepID == "" || e.PlanID == "" || !validDigest(e.PlanDigest) ||
+				!validID(e.ActionID) || e.ActionVersion == 0 || e.IntentAuditEventID == "" ||
+				e.BoundaryAt.IsZero() || e.OrganizationFence == 0 ||
+				(stepHasRolloutBinding(st) && (e.ControlsProof.RolloutRevision == 0 || len(e.ControlsProof.Switches) == 0)) ||
+				(!stepHasRolloutBinding(st) && e.ControlsProof.RolloutRevision != 0) || e.WorkerID == "" ||
+				e.FencingToken == 0 || e.StepVersion == 0 || !st.Owner().Equal(rec.Owner) ||
+				st.ID() != e.StepID || st.RunID() != e.RunID || st.LastAttemptID() != e.AttemptID ||
+				st.State() != run.StepExecuting || !st.DispatchCommitted() || st.Version() != e.StepVersion ||
+				st.ActionID() != e.ActionID || st.ActionVersion() != e.ActionVersion ||
+				st.IntentAuditEventID() != e.IntentAuditEventID {
 				return run.ErrUnavailable
 			}
 		default:
@@ -416,6 +518,7 @@ func validateDoc(d stateDoc) error {
 		}
 		commandKeys[key] = true
 	}
+
 	return nil
 }
 
@@ -561,7 +664,19 @@ func (s *Store) CreateRun(ctx context.Context, req run.CreateRunRequest) (run.Cr
 	if err := req.Validate(); err != nil {
 		return run.CreateRunReceipt{}, err
 	}
-	return transact(s, ctx, func(d *stateDoc) (run.CreateRunReceipt, bool, error) {
+	return transactWithContext(s, ctx, func(lockCtx context.Context, d *stateDoc) (run.CreateRunReceipt, bool, error) {
+		// Run.AutonomousRunService performs an application preflight, but that is not
+		// the durable persistence boundary. Revalidate under this same shared fence,
+		// including idempotent readback, so a reclaimed receipt or revoked processor
+		// cannot race CreateRun. No configured validator means deny.
+		if req.Autonomous != nil {
+			if s.autonomousRunValidator == nil {
+				return run.CreateRunReceipt{}, false, run.ErrUnavailable
+			}
+			if err := s.autonomousRunValidator.ValidateAutonomousRun(lockCtx, req); err != nil {
+				return run.CreateRunReceipt{}, false, err
+			}
+		}
 		for _, rec := range d.Creates {
 			if idemKey(rec.Owner, rec.Key) == idemKey(req.Run.Owner(), req.IdempotencyKey) {
 				if rec.Digest != req.RequestDigest {
@@ -909,7 +1024,7 @@ func (s *Store) RecordStepIntent(ctx context.Context, c run.RecordStepIntentComm
 	if err := c.Validate(); err != nil {
 		return run.TransitionStepReceipt{}, err
 	}
-	return transact(s, ctx, func(d *stateDoc) (run.TransitionStepReceipt, bool, error) {
+	return transactWithContext(s, ctx, func(locked context.Context, d *stateDoc) (run.TransitionStepReceipt, bool, error) {
 		if rec := findCommand(d, c.Owner, "record_step_intent", c.CommandID); rec != nil {
 			if e := replayCheck(rec, c.CommandDigest); e != nil {
 				return run.TransitionStepReceipt{}, false, e
@@ -952,33 +1067,33 @@ func (s *Store) TransitionStep(ctx context.Context, c run.TransitionStepCommand)
 	if err := c.Validate(); err != nil {
 		return run.TransitionStepReceipt{}, err
 	}
-	return transact(s, ctx, func(d *stateDoc) (run.TransitionStepReceipt, bool, error) {
+	return transactWithChanges(s, ctx, func(locked context.Context, d *stateDoc) (run.TransitionStepReceipt, bool, []filejournal.Change, error) {
 		if rec := findCommand(d, c.Owner, "transition_step", c.CommandID); rec != nil {
 			if e := replayCheck(rec, c.CommandDigest); e != nil {
-				return run.TransitionStepReceipt{}, false, e
+				return run.TransitionStepReceipt{}, false, nil, e
 			}
 			st, e := run.RestoreStep(*rec.Step)
 			if e != nil {
-				return run.TransitionStepReceipt{}, false, run.ErrUnavailable
+				return run.TransitionStepReceipt{}, false, nil, run.ErrUnavailable
 			}
 			out, e := run.NewTransitionStepReceipt(st, c.CommandID, true)
-			return out, false, e
+			return out, false, nil, e
 		}
 		i, st, e := findStep(d, c.Owner, c.StepID)
 		if e != nil {
-			return run.TransitionStepReceipt{}, false, e
+			return run.TransitionStepReceipt{}, false, nil, e
 		}
 		if c.Transition.Target() == run.StepExecuting {
 			_, parent, parentErr := findRun(d, c.Owner, st.RunID())
 			if parentErr != nil {
-				return run.TransitionStepReceipt{}, false, parentErr
+				return run.TransitionStepReceipt{}, false, nil, parentErr
 			}
 			if parent.State() != run.RunQueued && parent.State() != run.RunRunning {
-				return run.TransitionStepReceipt{}, false, run.ErrRunNotDispatchable
+				return run.TransitionStepReceipt{}, false, nil, run.ErrRunNotDispatchable
 			}
 			if parentfence.IsChild(parent.IdempotencyKey()) {
 				if err := parentfence.CheckFile(s.root, parent.Owner(), parent.IdempotencyKey()); err != nil {
-					return run.TransitionStepReceipt{}, false, err
+					return run.TransitionStepReceipt{}, false, nil, err
 				}
 			}
 		}
@@ -989,18 +1104,31 @@ func (s *Store) TransitionStep(ctx context.Context, c run.TransitionStepCommand)
 				var le error
 				l, le = run.NewLease(recovery.Owner, recovery.ExpiresAt, recovery.FencingToken, recovery.Revision, recovery.Purpose)
 				if le != nil {
-					return run.TransitionStepReceipt{}, false, run.ErrInvalid
+					return run.TransitionStepReceipt{}, false, nil, run.ErrInvalid
 				}
 			}
 			if l.Empty() || l.Owner() != c.WorkerID || l.FencingToken() != c.FencingToken || l.Revision() != c.LeaseRevision || !s.now().UTC().Before(l.ExpiresAt()) {
-				return run.TransitionStepReceipt{}, false, run.ErrLeaseLost
+				return run.TransitionStepReceipt{}, false, nil, run.ErrLeaseLost
 			}
 		}
 		next, e := st.Transition(c.ExpectedVersion, c.Transition)
 		if e != nil {
-			return run.TransitionStepReceipt{}, false, e
+			return run.TransitionStepReceipt{}, false, nil, e
 		}
 		storeStep(d, i, next)
+		var extra []filejournal.Change
+		if _, hasBinding := next.RolloutBinding(); hasBinding {
+			if s.outcomeHook == nil {
+				return run.TransitionStepReceipt{}, false, nil, run.ErrUnavailable
+			}
+			change, changed, hookErr := s.outcomeHook.PrepareStepOutcome(locked, next, s.now().UTC())
+			if hookErr != nil {
+				return run.TransitionStepReceipt{}, false, nil, hookErr
+			}
+			if changed {
+				extra = append(extra, change)
+			}
+		}
 		if a, ok := c.Transition.Attempt(); ok {
 			updated := false
 			for j, old := range d.Attempts {
@@ -1011,13 +1139,13 @@ func (s *Store) TransitionStep(ctx context.Context, c run.TransitionStepCommand)
 				}
 			}
 			if !updated {
-				return run.TransitionStepReceipt{}, false, run.ErrInvalid
+				return run.TransitionStepReceipt{}, false, nil, run.ErrInvalid
 			}
 		}
 		snap := next.Snapshot()
 		saveCommand(d, commandRecord{Owner: c.Owner, Kind: "transition_step", ID: c.CommandID, Digest: c.CommandDigest, Step: &snap})
 		out, e := run.NewTransitionStepReceipt(next, c.CommandID, false)
-		return out, true, e
+		return out, true, extra, e
 	})
 }
 
@@ -1084,31 +1212,31 @@ func (s *Store) ReconcileInterrupted(ctx context.Context, c run.ReconcileCommand
 	if err := c.Validate(); err != nil {
 		return run.ReconcileReceipt{}, err
 	}
-	return transact(s, ctx, func(d *stateDoc) (run.ReconcileReceipt, bool, error) {
+	return transactWithChanges(s, ctx, func(locked context.Context, d *stateDoc) (run.ReconcileReceipt, bool, []filejournal.Change, error) {
 		if rec := findCommand(d, c.Owner, "reconcile_step", c.CommandID); rec != nil {
 			if e := replayCheck(rec, c.CommandDigest); e != nil {
-				return run.ReconcileReceipt{}, false, e
+				return run.ReconcileReceipt{}, false, nil, e
 			}
 			st, e := run.RestoreStep(*rec.Step)
 			if e != nil {
-				return run.ReconcileReceipt{}, false, run.ErrUnavailable
+				return run.ReconcileReceipt{}, false, nil, run.ErrUnavailable
 			}
 			out, e := run.NewReconcileReceipt(st, c.CommandID, true)
-			return out, false, e
+			return out, false, nil, e
 		}
 		ri, r, e := findRun(d, c.Owner, c.RunID)
 		if e != nil {
-			return run.ReconcileReceipt{}, false, e
+			return run.ReconcileReceipt{}, false, nil, e
 		}
 		if r.Version() != c.ExpectedRunVersion {
-			return run.ReconcileReceipt{}, false, run.ErrVersionConflict
+			return run.ReconcileReceipt{}, false, nil, run.ErrVersionConflict
 		}
 		si, st, e := findStep(d, c.Owner, c.StepID)
 		if e != nil {
-			return run.ReconcileReceipt{}, false, e
+			return run.ReconcileReceipt{}, false, nil, e
 		}
 		if st.RunID() != c.RunID || st.Version() != c.ExpectedStepVersion {
-			return run.ReconcileReceipt{}, false, run.ErrVersionConflict
+			return run.ReconcileReceipt{}, false, nil, run.ErrVersionConflict
 		}
 		now := c.ReconciledAt.UTC()
 		leaseUntil := c.LeaseUntil
@@ -1120,57 +1248,57 @@ func (s *Store) ReconcileInterrupted(ctx context.Context, c run.ReconcileCommand
 		// perform a second fenced reconciliation to settle interrupted as pending or unknown.
 		if st.State() != run.StepInterrupted && st.State() != run.StepUnknown {
 			if c.Outcome != run.StepInterrupted {
-				return run.ReconcileReceipt{}, false, run.ErrInvalidTransition
+				return run.ReconcileReceipt{}, false, nil, run.ErrInvalidTransition
 			}
 			old := st.Lease()
 			if old.Empty() || old.Purpose() != run.LeaseExecution || now.Before(old.ExpiresAt()) {
-				return run.ReconcileReceipt{}, false, run.ErrLeaseLost
+				return run.ReconcileReceipt{}, false, nil, run.ErrLeaseLost
 			}
 			lease, le := run.NewLease(c.WorkerID, leaseUntil, c.FencingToken, c.LeaseRevision, run.LeaseReconciliation)
 			if le != nil || c.FencingToken <= st.LastFencingToken() || c.LeaseRevision <= st.LeaseRevision() {
-				return run.ReconcileReceipt{}, false, run.ErrLeaseLost
+				return run.ReconcileReceipt{}, false, nil, run.ErrLeaseLost
 			}
 			tr, te := run.NewStepTransition(run.StepInterrupted, c.ReasonCode, now)
 			if te != nil {
-				return run.ReconcileReceipt{}, false, te
+				return run.ReconcileReceipt{}, false, nil, te
 			}
 			tr = tr.WithVerification(c.EvidenceRef, c.AuditEventID).WithRecoveryLease(lease)
 			next, te = st.Transition(c.ExpectedStepVersion, tr)
 			if te != nil {
-				return run.ReconcileReceipt{}, false, te
+				return run.ReconcileReceipt{}, false, nil, te
 			}
 		} else if st.State() == run.StepInterrupted {
 			l := st.Lease()
 			if l.Empty() || l.Purpose() != run.LeaseReconciliation {
-				return run.ReconcileReceipt{}, false, run.ErrLeaseLost
+				return run.ReconcileReceipt{}, false, nil, run.ErrLeaseLost
 			}
 			takeover := !now.Before(l.ExpiresAt())
 			if !takeover {
 				if l.Owner() != c.WorkerID || l.FencingToken() != c.FencingToken || l.Revision() != c.LeaseRevision {
-					return run.ReconcileReceipt{}, false, run.ErrLeaseLost
+					return run.ReconcileReceipt{}, false, nil, run.ErrLeaseLost
 				}
 			} else if c.FencingToken <= st.LastFencingToken() || c.LeaseRevision <= st.LeaseRevision() {
-				return run.ReconcileReceipt{}, false, run.ErrLeaseLost
+				return run.ReconcileReceipt{}, false, nil, run.ErrLeaseLost
 			}
 			if (st.DispatchCommitted() && c.Outcome != run.StepUnknown) ||
 				(!st.DispatchCommitted() && c.Outcome != run.StepPending) {
-				return run.ReconcileReceipt{}, false, run.ErrInvalidTransition
+				return run.ReconcileReceipt{}, false, nil, run.ErrInvalidTransition
 			}
 			tr, te := run.NewStepTransition(c.Outcome, c.ReasonCode, now)
 			if te != nil {
-				return run.ReconcileReceipt{}, false, te
+				return run.ReconcileReceipt{}, false, nil, te
 			}
 			tr = tr.WithVerification(c.EvidenceRef, c.AuditEventID)
 			if takeover {
 				recoveryLease, leaseErr := run.NewLease(c.WorkerID, leaseUntil, c.FencingToken, c.LeaseRevision, run.LeaseReconciliation)
 				if leaseErr != nil {
-					return run.ReconcileReceipt{}, false, leaseErr
+					return run.ReconcileReceipt{}, false, nil, leaseErr
 				}
 				tr = tr.WithRecoveryLease(recoveryLease)
 			}
 			next, te = st.Transition(c.ExpectedStepVersion, tr)
 			if te != nil {
-				return run.ReconcileReceipt{}, false, te
+				return run.ReconcileReceipt{}, false, nil, te
 			}
 		} else {
 			var (
@@ -1179,33 +1307,46 @@ func (s *Store) ReconcileInterrupted(ctx context.Context, c run.ReconcileCommand
 			)
 			l, le = run.NewLease(c.WorkerID, leaseUntil, c.FencingToken, c.LeaseRevision, run.LeaseReconciliation)
 			if le != nil || c.FencingToken <= st.LastFencingToken() || c.LeaseRevision <= st.LeaseRevision() {
-				return run.ReconcileReceipt{}, false, run.ErrLeaseLost
+				return run.ReconcileReceipt{}, false, nil, run.ErrLeaseLost
 			}
 			if c.Outcome != run.StepBlocked && c.Outcome != run.StepSucceeded && c.Outcome != run.StepFailed {
-				return run.ReconcileReceipt{}, false, run.ErrInvalidTransition
+				return run.ReconcileReceipt{}, false, nil, run.ErrInvalidTransition
 			}
 			tr, te := run.NewStepTransition(c.Outcome, c.ReasonCode, now)
 			if te != nil {
-				return run.ReconcileReceipt{}, false, te
+				return run.ReconcileReceipt{}, false, nil, te
 			}
 			tr = tr.WithVerification(c.EvidenceRef, c.AuditEventID).WithRecoveryLease(l)
 			if c.Outcome == run.StepSucceeded || c.Outcome == run.StepFailed {
 				tr, te = attachAttemptEvidence(d, st, tr, c.EvidenceRef, c.ReasonCode)
 				if te != nil {
-					return run.ReconcileReceipt{}, false, te
+					return run.ReconcileReceipt{}, false, nil, te
 				}
 			}
 			next, te = st.Transition(c.ExpectedStepVersion, tr)
 			if te != nil {
-				return run.ReconcileReceipt{}, false, te
+				return run.ReconcileReceipt{}, false, nil, te
 			}
 		}
 		storeStep(d, si, next)
+		var extra []filejournal.Change
+		if _, hasBinding := next.RolloutBinding(); hasBinding {
+			if s.outcomeHook == nil {
+				return run.ReconcileReceipt{}, false, nil, run.ErrUnavailable
+			}
+			change, changed, hookErr := s.outcomeHook.PrepareStepOutcome(locked, next, s.now().UTC())
+			if hookErr != nil {
+				return run.ReconcileReceipt{}, false, nil, hookErr
+			}
+			if changed {
+				extra = append(extra, change)
+			}
+		}
 		_ = ri
 		snap := next.Snapshot()
 		saveCommand(d, commandRecord{Owner: c.Owner, Kind: "reconcile_step", ID: c.CommandID, Digest: c.CommandDigest, Step: &snap})
 		out, e := run.NewReconcileReceipt(next, c.CommandID, false)
-		return out, true, e
+		return out, true, extra, e
 	})
 }
 

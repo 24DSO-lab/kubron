@@ -543,6 +543,10 @@ func processAutonomousPermissionHandoff(t *testing.T, fx *autonomousPermissionFi
 		}
 		return handoff
 	}
+	var processorFailure *trigger.ProcessorFailure
+	if !errors.Is(err, run.ErrApprovalPending) && errors.As(err, &processorFailure) && processorFailure != nil && processorFailure.Cause != nil {
+		t.Fatalf("production Autonomous Plan/Run handoff: stage=%s reason=%s cause=%v", processorFailure.Stage, processorFailure.Reason, processorFailure.Cause)
+	}
 	if !errors.Is(err, run.ErrApprovalPending) {
 		t.Fatalf("production Autonomous Plan/Run handoff: handoff=%+v err=%v", handoff, err)
 	}

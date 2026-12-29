@@ -136,26 +136,36 @@ func TestNoRPCOrAppPathToAutonomyControls(t *testing.T) {
 	}
 }
 
-func TestDesktopProcessorProvisioningMethodsAreNeverExposedThroughWebRPC(t *testing.T) {
+// Desktop Autonomous provisioning is native Wails-only. These methods must remain
+// explicitly denied by the Web RPC dispatcher even though they are exported on App.
+func TestDesktopAutonomousProvisioningMethodsAreDeniedByWebRPC(t *testing.T) {
 	dispatcher, err := NewAppDispatcher(app.NewApp(nil))
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, method := range []string{
+		"GetDesktopAutonomousProvisioning",
 		"CreateDesktopTriggerProcessorPrincipal",
-		"CreateDesktopTriggerProcessingGrant",
-		"CreateDesktopLocalPermissionGrant",
 		"RevokeDesktopTriggerProcessorPrincipal",
+		"CreateDesktopTriggerProcessingGrant",
 		"RevokeDesktopTriggerProcessingGrant",
+		"SetDesktopTriggerProcessorPrincipal",
+		"CreateDesktopLocalPermissionGrant",
 		"RevokeDesktopLocalPermissionGrant",
+		"ListDesktopLocalPermissionGrants",
+		"CreateDesktopSourceScaleGrant",
+		"BeginDesktopPrincipalCredentialProvisioning",
+		"AnswerDesktopPrincipalCredentialProvisioning",
+		"PollDesktopPrincipalCredentialProvisioning",
+		"CancelDesktopPrincipalCredentialProvisioning",
 	} {
-		for _, allowed := range allowedMethods {
-			if allowed == method {
-				t.Fatalf("Desktop-only provisioning method %s entered the Web RPC allowlist", method)
+		t.Run(method, func(t *testing.T) {
+			if _, ok := deniedMethods[method]; !ok {
+				t.Fatalf("%s must be explicitly denied in Web RPC", method)
 			}
-		}
-		if _, err := dispatcher.Call(method, nil); err == nil {
-			t.Fatalf("Web RPC unexpectedly dispatched Desktop-only method %s", method)
-		}
+			if _, err := dispatcher.Call(method, nil); err == nil {
+				t.Fatalf("%s unexpectedly dispatched through Web RPC", method)
+			}
+		})
 	}
 }

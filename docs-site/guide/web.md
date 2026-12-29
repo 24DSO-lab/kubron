@@ -57,7 +57,6 @@ After signing in, add a cluster through the Kubron interface. The server cannot 
 - [Configuration reference](/server/configuration)
 - [Choose another edition](/guide/getting-started)
 
-
 ## Autonomous workspace
 
 The Web edition exposes an organization-scoped Autonomous workspace in the navigation. It reads and changes Policies through the session-owned Application Core and its audited Policy/Profile/Binding service. Every request is checked against the exact Organization or Team owner; policy writes use revision-checked updates and Critical Audit. A child scope can only restrict its parent. A Policy mode ceiling is not an execution permission.
@@ -67,6 +66,5 @@ The workspace also links to the existing Technical identities screen for organiz
 Committed Plans can be looked up by ID, reviewed and approved/rejected through the existing immutable Plan/approval services. Creating a Plan still requires a trusted target snapshot and typed catalog inputs; the current Web UI does not synthesize those facts. Run creation is submitted to the existing Run Engine path and does not bypass reviewer separation, SecurityGate, Kubernetes RBAC or the atomic dispatch boundary.
 
 Trigger source registration and Action mapping administration are not yet exposed as Web application methods. The Web UI reports this explicitly; it does not fall back to the Desktop bridge or local Processor APIs. This is a known functional gap, not an enabled capability.
-
 
 The Web Autonomous workspace also provides tenant-scoped Run history with paginated Runs, Steps and the latest Attempt. The response projection intentionally omits credential material, input references, worker identifiers and fencing tokens.

@@ -119,6 +119,38 @@ func TestSharedFenceRevisionValidatorRechecksLocalUserAndCatalog(t *testing.T) {
 	}
 }
 
+func TestSharedFenceRevisionValidatorAllowsVerifiedProcessorPrincipalWithoutLocalUser(t *testing.T) {
+	coord, err := revisioncoord.OpenFile(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	validator := SharedFenceRevisionValidator{
+		Coordinator: coord, RequireLocalUser: true,
+		CatalogVersion: func() (string, error) { return "catalog-v1", nil },
+	}
+	err = coord.WithExclusive(context.Background(), func(ctx context.Context) error {
+		fence, err := coord.Current(ctx)
+		if err != nil {
+			return err
+		}
+		expected := RevisionVector{
+			FenceDomain: "local", FenceRevision: fence,
+			Items: []Revision{
+				{Domain: "phase3-fence", Ref: "local", Value: fence},
+				{Domain: "processor-principal", Ref: "desktop-processor", Value: 1},
+				{Domain: "action-catalog", Ref: "catalog-v1", Value: 1},
+			},
+		}
+		if err := validator.ValidateRevisionVector(ctx, OwnerScope{Kind: OwnerOrganization, OrganizationID: "local"}, expected); err != nil {
+			t.Fatalf("verified processor principal revision rejected: %v", err)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSharedFenceRevisionValidatorRequiresLocalUserFactWhenConfigured(t *testing.T) {
 	coord, err := revisioncoord.OpenFile(t.TempDir())
 	if err != nil {

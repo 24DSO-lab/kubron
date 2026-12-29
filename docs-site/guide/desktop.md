@@ -257,3 +257,46 @@ After the first launch, add a cluster from **Settings → Clusters** or the clus
 - [Product capabilities](/features/)
 - [Keyboard shortcuts](/guide/shortcuts)
 - [Choose another edition](/guide/getting-started)
+
+
+## Desktop Autonomous Trigger processing (advanced)
+
+Desktop Autonomous Trigger processing is opt-in. The receipt worker runs inside the Kubron Desktop process; Kubron Server and a background daemon are not required. The current Desktop mutating allowlist is limited to the reviewed `kubernetes.deployment.scale@1` action. Processor provisioning does not enable any other action.
+
+### Configure the Processor in Desktop
+
+Sign in to Kubron Desktop as a local administrator with **Cluster management** permission, then open **Technical identities** from the bottom of the sidebar. The Desktop Autonomous Processor panel is shown only in the native Desktop application. Its administrative Wails methods remain unavailable through Web RPC.
+
+1. Click **Create Processor identity**. Kubron creates a real ServicePrincipal in Organization `local`, without a Team owner, and records the operation through the existing Identity service and Critical Audit.
+2. Select that Processor identity. Choose a local Organization cluster, set a future expiry, and click **Create processing grant**. The grant contains only the reserved Trigger processing operation/action and the selected cluster. It does not grant Source actions or Kubernetes RBAC.
+3. Click **Use selected Processor**. Kubron saves the selected identity in its application-managed Desktop configuration. No environment-variable editing, file editing, DevTools, curl or Web RPC is needed for the normal setup.
+4. Fully quit and restart Kubron Desktop. The panel distinguishes the saved Processor from the identity actually loaded by the current process and displays whether a restart is required.
+5. After restart, refresh the panel. It shows the Trigger worker state, the active Processor identity, processing grants (state, expiry and revision), and a diagnostic reason if the worker is stopped.
+
+Use **Revoke grant** to revoke a processing grant, or **Revoke identity** to permanently revoke the Processor ServicePrincipal. Both operations require the current revision, use a unique mutation ID and pass through the audited application services. The UI asks for confirmation because revocation can stop receipt processing. A stale revision or insufficient administrator permission is rejected by the application.
+
+The environment variable `KUBRON_DESKTOP_TRIGGER_PROCESSOR_PRINCIPAL_ID` remains an optional deployment override. If it is set, it takes precedence over the identity saved in the UI and can cause a configured/active mismatch. For ordinary administrator provisioning, leave it unset. If an override was previously configured, remove it from the launching environment before restarting to use the saved Desktop selection.
+
+### Source execution identity is separate
+
+The Source execution principal is not the Processor. In **Technical identities**, select the Source ServicePrincipal (not the Processor identity) and configure its cluster assignment and credential through **Credential setup**. Then create the required Source Action grant and short-lived local `operate` LocalPermissionGrant for the target cluster.
+
+The current Desktop Source grant UI exposes only the reviewed Deployment Scale Action. The local `operate` permission belongs to the Source execution principal. Do not assign Processor processing authority to the Source, or Source Action/credential permissions to the Processor.
+
+### Authorization boundaries and approval
+
+The Processor processing Grant authorizes receipt processing only; the Source Action Grant authorizes the exact Kubron Action; the local `operate` grant is a Kubron-local permission. None of these proves Kubernetes RBAC. Before a Scale mutation, Kubron independently asks the Kubernetes Authorization API and performs typed ActionPreflight. Critical Audit and independent reviewer approval remain mandatory. The Processor cannot approve its own Plan. Any denial, unavailable or incomplete authorization response, unknown state, expired grant or revoked identity fails closed. There is no fallback to the interactive user.
+
+### Verification and failure diagnosis
+
+The Processor panel reports whether the worker is running, the configured and active identity IDs, and whether a restart is required. It distinguishes missing/invalid configuration, unavailable or revoked/suspended Processor identity, missing/expired processing grant, unavailable Desktop dependencies and worker composition errors. Inspect the Desktop process diagnostics for the underlying error; do not try to repair state by creating placeholder IDs or editing Kubron's files.
+
+Changes to the saved Processor selection require a full Desktop restart. Grant revocation and expiry are checked again at the durable processing boundaries; revoking the active processing grant stops the local worker when no valid processing grant remains. The application never treats local `operate` as evidence of Kubernetes permissions.
+
+### Process lifetime and session behavior
+
+The Trigger worker belongs to the Desktop process. Minimizing the window or locking the operating-system session does not itself stop that process. Closing Kubron invokes shutdown: the Trigger worker is cancelled and Kubron waits for its in-flight receipt operation before closing the File-backed stores. If the process is forcibly terminated, a processing receipt remains durable; after its lease expires, a later launch can reclaim it and read back the same Plan/Run idempotency keys.
+
+This crash/reopen guarantee is bounded: the automated crash test injects a worker failure after durable Plan and Run creation but before receipt completion, closes and reopens the File-backed graph, and verifies that the same handoff is recovered. It is not a literal OS process kill and does not simulate a crash after a Kubernetes request. An ambiguous external execution outcome is handled by the Run Engine's reconciliation/Unknown path; it must never be treated as permission to blindly repeat a side effect.
+
+Kubron's idle sign-out changes the interactive user session. OS screen lock and Kubron sign-out are different events; do not assume that an interactive sign-out is equivalent to leaving the Desktop process and its authenticated execution context untouched. Validate the intended workstation/session policy during manual acceptance.

@@ -274,7 +274,7 @@ function goTemplate(format) {
     }
   }
   for (const [template, where] of missing) {
-    errors.push(`${where}: ошибка Go без записи в backend.json (en и ru): «${template.slice(0, 80)}»`)
+    errors.push(`${where}: ошибка Go без записи в backend.json (cn, en, ru): «${template.slice(0, 80)}»`)
   }
 }
 

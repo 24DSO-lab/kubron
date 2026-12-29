@@ -57,7 +57,6 @@ Web-версия запускает Kubron как собственный сер�
 - [Справочник конфигурации](/ru/server/configuration)
 - [Выбрать другую версию](/ru/guide/getting-started)
 
-
 ## Рабочее пространство Autonomous
 
 В Web-навигации доступно организационное рабочее пространство Autonomous. Оно читает и изменяет Policies через Application Core текущей сессии и существующий аудируемый Policy/Profile/Binding service. Каждый запрос проверяет точную область Organization или Team; изменения используют проверку ревизии и Critical Audit. Политика нижнего уровня может только ограничивать родительскую. Верхний предел режима Policy сам по себе не является разрешением на исполнение.
@@ -67,6 +66,5 @@ Web-версия запускает Kubron как собственный сер�
 Committed Plan можно загрузить по ID, рассмотреть и одобрить/отклонить через существующие immutable Plan/approval services. Создание Plan по-прежнему требует доверенного target snapshot и типизированных входных данных каталога; текущий Web UI не синтезирует эти факты. Создание Run проходит через существующий Run Engine и не обходит reviewer separation, SecurityGate, Kubernetes RBAC или atomic dispatch boundary.
 
 Регистрация Trigger source и управление Action mappings пока не предоставлены как Web application methods. Интерфейс явно сообщает об этом и не использует Desktop bridge или локальный Processor API как обходной путь. Это известный функциональный пробел, а не доступная возможность.
-
 
 Рабочее пространство Web Autonomous также показывает tenant-scoped историю Runs с постраничным списком Runs, Steps и последней Attempt. DTO намеренно не раскрывает credential-данные, ссылки на входные данные, идентификаторы worker и fencing tokens.

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/target"
+
 	"github.com/24DSO-lab/kubron/internal/auth"
 	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/identity"
@@ -116,9 +118,25 @@ func parseAuthorizationConstraints(value AuthorizationConstraintView) (authoriza
 	return out, nil
 }
 
+func containsDesktopTriggerProcessingAction(actions []authorization.OperationAction) bool {
+	for _, action := range actions {
+		if action.OperationID == authorization.ProcessingOperationID || action.ActionID == authorization.ProcessingActionID {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *App) authorizationAdmin(ctx context.Context) (*authorization.Service, identity.ActorRef, string, error) {
-	if a == nil || ctx == nil || ctx.Err() != nil || !a.sessionView || a.auth == nil || a.criticalAudit == nil {
+	if a == nil || ctx == nil || ctx.Err() != nil || a.auth == nil || a.criticalAudit == nil {
 		return nil, identity.ActorRef{}, "", authorization.ErrUnavailable
+	}
+	if !a.sessionView {
+		svc, actor, err := a.desktopProcessorAuthorizationService(ctx)
+		if err != nil {
+			return nil, identity.ActorRef{}, "", err
+		}
+		return svc, actor, target.LocalOrgID, nil
 	}
 	pg, ok := a.postgresStore()
 	if !ok {
@@ -165,7 +183,15 @@ func (a *App) ListTechnicalIdentityGrants(ref identity.PrincipalRef) ([]Authoriz
 		return nil, err
 	}
 	owner, err := ref.Owner()
-	if err != nil || (webIdentityAdminAuthorizer{app: a}).authorizeOwner(ctx, actor, owner) != nil {
+	if err != nil {
+		return nil, authorization.ErrForbidden
+	}
+	if !a.sessionView {
+		if ref.OrgID != target.LocalOrgID || ref.TeamID != "" ||
+			(desktopProcessorAuthorizationAdmin{app: a}).authorize(ctx, actor, ref) != nil {
+			return nil, authorization.ErrForbidden
+		}
+	} else if (webIdentityAdminAuthorizer{app: a}).authorizeOwner(ctx, actor, owner) != nil {
 		return nil, authorization.ErrForbidden
 	}
 	items, err := svc.ListGrants(ctx, ref)
@@ -184,6 +210,9 @@ func (a *App) CreateTechnicalIdentityGrant(ref identity.PrincipalRef, actions []
 	if err := a.authzAny(auth.PermClusterManage, auth.PermUsersManage); err != nil {
 		return AuthorizationGrantView{}, err
 	}
+	if containsDesktopTriggerProcessingAction(actions) {
+		return AuthorizationGrantView{}, authorization.ErrForbidden
+	}
 	expires, err := parseAuthorizationExpiry(expiresAt)
 	if err != nil {
 		return AuthorizationGrantView{}, err
@@ -196,6 +225,9 @@ func (a *App) CreateTechnicalIdentityGrant(ref identity.PrincipalRef, actions []
 	defer cancel()
 	svc, actor, _, err := a.authorizationAdmin(ctx)
 	if err != nil {
+		return AuthorizationGrantView{}, err
+	}
+	if err := a.rejectDesktopProcessorPrincipal(ctx, ref); err != nil {
 		return AuthorizationGrantView{}, err
 	}
 	item, err := svc.CreateGrant(ctx, authorization.CreateGrantRequest{
@@ -213,6 +245,9 @@ func (a *App) UpdateTechnicalIdentityGrant(id string, expectedRevision uint64, a
 	if err := a.authzAny(auth.PermClusterManage, auth.PermUsersManage); err != nil {
 		return AuthorizationGrantView{}, err
 	}
+	if containsDesktopTriggerProcessingAction(actions) {
+		return AuthorizationGrantView{}, authorization.ErrForbidden
+	}
 	expires, err := parseAuthorizationExpiry(expiresAt)
 	if err != nil {
 		return AuthorizationGrantView{}, err
@@ -225,6 +260,13 @@ func (a *App) UpdateTechnicalIdentityGrant(id string, expectedRevision uint64, a
 	defer cancel()
 	svc, actor, _, err := a.authorizationAdmin(ctx)
 	if err != nil {
+		return AuthorizationGrantView{}, err
+	}
+	current, err := svc.GetGrant(ctx, id)
+	if err != nil {
+		return AuthorizationGrantView{}, err
+	}
+	if err := a.rejectDesktopProcessorPrincipal(ctx, current.Principal); err != nil {
 		return AuthorizationGrantView{}, err
 	}
 	item, err := svc.UpdateGrant(ctx, authorization.UpdateGrantRequest{
@@ -246,6 +288,13 @@ func (a *App) RevokeTechnicalIdentityGrant(id string, expectedRevision uint64, m
 	defer cancel()
 	svc, actor, _, err := a.authorizationAdmin(ctx)
 	if err != nil {
+		return AuthorizationGrantView{}, err
+	}
+	current, err := svc.GetGrant(ctx, id)
+	if err != nil {
+		return AuthorizationGrantView{}, err
+	}
+	if err := a.rejectDesktopProcessorPrincipal(ctx, current.Principal); err != nil {
 		return AuthorizationGrantView{}, err
 	}
 	item, err := svc.RevokeGrant(ctx, authorization.RevokeGrantRequest{
@@ -272,6 +321,9 @@ func (a *App) ListTechnicalIdentityDelegations(service identity.PrincipalRef, ow
 		(webIdentityAdminAuthorizer{app: a}).authorizeDelegationOwner(ctx, actor, ownerTeamID) != nil {
 		return nil, authorization.ErrForbidden
 	}
+	if err := a.rejectDesktopProcessorPrincipal(ctx, service); err != nil {
+		return nil, err
+	}
 	items, err := svc.ListDelegations(ctx, service, ownerTeamID)
 	if err != nil {
 		return nil, err
@@ -288,6 +340,9 @@ func (a *App) CreateTechnicalIdentityDelegation(ownerTeamID string, service iden
 	if err := a.authzAny(auth.PermClusterManage, auth.PermUsersManage); err != nil {
 		return AuthorizationDelegationView{}, err
 	}
+	if containsDesktopTriggerProcessingAction(actions) {
+		return AuthorizationDelegationView{}, authorization.ErrForbidden
+	}
 	expires, err := parseAuthorizationExpiry(expiresAt)
 	if err != nil {
 		return AuthorizationDelegationView{}, err
@@ -300,6 +355,9 @@ func (a *App) CreateTechnicalIdentityDelegation(ownerTeamID string, service iden
 	defer cancel()
 	svc, actor, orgID, err := a.authorizationAdmin(ctx)
 	if err != nil {
+		return AuthorizationDelegationView{}, err
+	}
+	if err := a.rejectDesktopProcessorPrincipal(ctx, service); err != nil {
 		return AuthorizationDelegationView{}, err
 	}
 	item, err := svc.CreateDelegation(ctx, authorization.CreateDelegationRequest{
@@ -317,6 +375,9 @@ func (a *App) UpdateTechnicalIdentityDelegation(id string, expectedRevision uint
 	if err := a.authzAny(auth.PermClusterManage, auth.PermUsersManage); err != nil {
 		return AuthorizationDelegationView{}, err
 	}
+	if containsDesktopTriggerProcessingAction(actions) {
+		return AuthorizationDelegationView{}, authorization.ErrForbidden
+	}
 	expires, err := parseAuthorizationExpiry(expiresAt)
 	if err != nil {
 		return AuthorizationDelegationView{}, err
@@ -329,6 +390,13 @@ func (a *App) UpdateTechnicalIdentityDelegation(id string, expectedRevision uint
 	defer cancel()
 	svc, actor, _, err := a.authorizationAdmin(ctx)
 	if err != nil {
+		return AuthorizationDelegationView{}, err
+	}
+	current, err := svc.GetDelegation(ctx, id)
+	if err != nil {
+		return AuthorizationDelegationView{}, err
+	}
+	if err := a.rejectDesktopProcessorPrincipal(ctx, current.ServicePrincipal); err != nil {
 		return AuthorizationDelegationView{}, err
 	}
 	item, err := svc.UpdateDelegation(ctx, authorization.UpdateDelegationRequest{
@@ -346,6 +414,13 @@ func (a *App) transitionTechnicalIdentityDelegation(id string, expectedRevision 
 	defer cancel()
 	svc, actor, _, err := a.authorizationAdmin(ctx)
 	if err != nil {
+		return AuthorizationDelegationView{}, err
+	}
+	current, err := svc.GetDelegation(ctx, id)
+	if err != nil {
+		return AuthorizationDelegationView{}, err
+	}
+	if err := a.rejectDesktopProcessorPrincipal(ctx, current.ServicePrincipal); err != nil {
 		return AuthorizationDelegationView{}, err
 	}
 	item, err := transition(ctx, svc, authorization.DelegationTransitionRequest{

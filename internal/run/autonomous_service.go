@@ -197,7 +197,7 @@ func (s *AutonomousRunService) CreateAutonomousRun(ctx context.Context, c Autono
 	}
 	if s == nil || s.processorPrincipals[c.Owner.OrganizationID] == "" ||
 		s.processorPrincipals[c.Owner.OrganizationID] != c.Processor.ID {
-		return CreateRunReceipt{}, ErrForbidden
+		return CreateRunReceipt{}, autonomousRunAuthorizationError{reasonCode: "processor_principal_mismatch"}
 	}
 	a := *p.Payload.Autonomous
 	if err = s.verifyProcessing(ctx, c, a); err != nil {
@@ -214,7 +214,7 @@ func (s *AutonomousRunService) CreateAutonomousRun(ctx context.Context, c Autono
 		if errors.Is(authzErr, authorization.ErrUnavailable) {
 			return CreateRunReceipt{}, ErrUnavailable
 		}
-		return CreateRunReceipt{}, ErrForbidden
+		return CreateRunReceipt{}, autonomousRunAuthorizationError{reasonCode: "processing_grant_denied"}
 	}
 	processingAuthorization := plan.ProcessingAuthorizationProvenance{
 		OperationID: authorization.ProcessingOperationID, ActionID: authorization.ProcessingActionID,
@@ -225,7 +225,7 @@ func (s *AutonomousRunService) CreateAutonomousRun(ctx context.Context, c Autono
 	}
 	if decision.DelegationID != "" || decision.DelegationRevision != 0 {
 		if decision.DelegationID == "" || decision.DelegationRevision == 0 {
-			return CreateRunReceipt{}, ErrForbidden
+			return CreateRunReceipt{}, autonomousRunAuthorizationError{reasonCode: "delegation_evidence_invalid"}
 		}
 		processingAuthorization.Delegation = &plan.AuthorizationRevision{ID: decision.DelegationID, Revision: decision.DelegationRevision}
 	}
@@ -233,7 +233,7 @@ func (s *AutonomousRunService) CreateAutonomousRun(ctx context.Context, c Autono
 	// Run creation cannot silently rebind an immutable Plan to a later Grant or Delegation.
 	// The exact authorization proof captured at Plan commit must still be the current one.
 	if !reflect.DeepEqual(processingAuthorization, a.ProcessingAuthorization) {
-		return CreateRunReceipt{}, ErrForbidden
+		return CreateRunReceipt{}, autonomousRunAuthorizationError{reasonCode: "processing_authorization_changed"}
 	}
 	binding := AutonomousRunBinding{SourceID: a.Source.ID, SourceRevision: a.Source.Revision, MappingDigest: a.Source.MappingDigest,
 		ReceiptID: c.ReceiptID, ReceiptDigest: c.ReceiptDigest, FencingEpoch: c.FencingEpoch, Processor: c.Processor,
@@ -245,6 +245,9 @@ func (s *AutonomousRunService) CreateAutonomousRun(ctx context.Context, c Autono
 	if receipt, lookupErr := s.runs.ResolveCreateRunIdempotency(ctx, c.Owner, c.IdempotencyKey, digest); lookupErr == nil {
 		return receipt, nil
 	} else if !errors.Is(lookupErr, ErrNotFound) {
+		if errors.Is(lookupErr, ErrForbidden) {
+			return CreateRunReceipt{}, autonomousRunAuthorizationError{reasonCode: "run_idempotency_lookup_denied"}
+		}
 		return CreateRunReceipt{}, lookupErr
 	}
 	now := utc(s.clock())
@@ -286,6 +289,13 @@ func (s *AutonomousRunService) CreateAutonomousRun(ctx context.Context, c Autono
 		return CreateRunReceipt{}, err
 	}
 	receipt, err := s.runs.CreateRun(ctx, request)
+	if errors.Is(err, ErrForbidden) {
+		var coded interface{ SafeReasonCode() string }
+		if errors.As(err, &coded) && coded != nil && safeAutonomousReasonCode(coded.SafeReasonCode()) {
+			return CreateRunReceipt{}, err
+		}
+		return CreateRunReceipt{}, autonomousRunAuthorizationError{reasonCode: "run_repository_create_denied"}
+	}
 	if err != nil && (errors.Is(err, ErrOutcomeUnknown) || errors.Is(err, ErrUnavailable)) {
 		// Resolve only by readback on the same key/digest; a new key is never generated.
 		if rb, rbErr := s.runs.ResolveCreateRunIdempotency(context.WithoutCancel(ctx), c.Owner, c.IdempotencyKey, digest); rbErr == nil {
@@ -298,6 +308,9 @@ func (s *AutonomousRunService) CreateAutonomousRun(ctx context.Context, c Autono
 func (s *AutonomousRunService) loadAutonomousPlan(ctx context.Context, c AutonomousRunCommand) (plan.Plan, error) {
 	p, err := s.plans.GetPlan(ctx, c.Owner, c.PlanID)
 	if err != nil {
+		if errors.Is(err, plan.ErrForbidden) {
+			return plan.Plan{}, autonomousRunAuthorizationError{reasonCode: "plan_read_denied"}
+		}
 		return plan.Plan{}, mapPlanError(err)
 	}
 	if p, err = cloneCommittedPlan(p); err != nil {
@@ -320,7 +333,7 @@ func (s *AutonomousRunService) verifyProcessing(ctx context.Context, c Autonomou
 	f, err := s.verifier.VerifyProcessing(ctx, c.Owner, c.ReceiptID)
 	if err != nil {
 		if errors.Is(err, ErrForbidden) || errors.Is(err, plan.ErrForbidden) {
-			return ErrForbidden
+			return autonomousRunAuthorizationError{reasonCode: "processing_receipt_verification_denied"}
 		}
 		return ErrUnavailable
 	}
@@ -328,7 +341,7 @@ func (s *AutonomousRunService) verifyProcessing(ctx context.Context, c Autonomou
 		return ErrPlanMismatch
 	}
 	if !f.SourceEnabled || !f.ProcessorAuthorized {
-		return ErrForbidden
+		return autonomousRunAuthorizationError{reasonCode: "processor_not_authorized"}
 	}
 	// Source/mapping must still be at exactly the revision the Plan was built from, and the
 	// receipt must still be the live processing claim at the same fencing epoch.
@@ -366,4 +379,28 @@ func bindAutonomousRollout(run Run, steps []Step, p plan.Plan, a plan.Autonomous
 	}
 	bound.manifestDigest = manifest
 	return bound, steps, manifest, nil
+}
+
+// autonomousRunAuthorizationError retains the public forbidden classification while exposing
+// only a bounded reason code to trusted internal diagnostics.
+type autonomousRunAuthorizationError struct {
+	reasonCode string
+}
+
+func (e autonomousRunAuthorizationError) Error() string {
+	return "run: autonomous authorization denied"
+}
+func (e autonomousRunAuthorizationError) Unwrap() error          { return ErrForbidden }
+func (e autonomousRunAuthorizationError) SafeReasonCode() string { return e.reasonCode }
+
+func safeAutonomousReasonCode(code string) bool {
+	if code == "" || len(code) > 64 {
+		return false
+	}
+	for _, r := range code {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' {
+			return false
+		}
+	}
+	return true
 }

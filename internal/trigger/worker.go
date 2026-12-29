@@ -6,6 +6,7 @@ package trigger
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"time"
 
@@ -19,6 +20,74 @@ type Handoff struct {
 	PlanID     string
 	PlanDigest string
 	RunID      string
+}
+
+// ProcessorStage is a bounded diagnostic category for the durable receipt handoff.
+type ProcessorStage string
+
+const (
+	// ProcessorStageVerifyProcessing identifies receipt/source/processor verification failures.
+	ProcessorStageVerifyProcessing ProcessorStage = "verify_processing"
+	// ProcessorStageCreatePlan identifies Autonomous Plan creation failures.
+	ProcessorStageCreatePlan ProcessorStage = "create_plan"
+	// ProcessorStageCreateRun identifies Autonomous Run creation failures.
+	ProcessorStageCreateRun ProcessorStage = "create_run"
+)
+
+// ProcessorFailureReason is a bounded, non-sensitive failure classification.
+type ProcessorFailureReason string
+
+const (
+	// ProcessorFailureUnknown means the cause did not match a known domain sentinel.
+	ProcessorFailureUnknown ProcessorFailureReason = "unknown"
+	// ProcessorFailureConflict means an authoritative revision or idempotency conflict occurred.
+	ProcessorFailureConflict ProcessorFailureReason = "conflict"
+	// ProcessorFailureUnavailable means a required dependency or durable store was unavailable.
+	ProcessorFailureUnavailable ProcessorFailureReason = "unavailable"
+	// ProcessorFailureForbidden means an authorization or policy check denied the operation.
+	ProcessorFailureForbidden ProcessorFailureReason = "forbidden"
+	// ProcessorFailureInvalid means the request or evidence was invalid.
+	ProcessorFailureInvalid ProcessorFailureReason = "invalid"
+)
+
+// ProcessorFailure preserves an internal cause for errors.Is while exposing only a safe stage and reason.
+// The Worker deliberately does not render Cause, because adapter and credential errors can be sensitive.
+type ProcessorFailure struct {
+	Stage      ProcessorStage
+	Reason     ProcessorFailureReason
+	ReasonCode string
+	CauseType  string
+	Cause      error
+}
+
+func (e *ProcessorFailure) Error() string {
+	if e == nil {
+		return "trigger: receipt processor failed"
+	}
+	stage := "trigger: receipt processor failed"
+	switch e.Stage {
+	case ProcessorStageVerifyProcessing, ProcessorStageCreatePlan, ProcessorStageCreateRun:
+		stage += " at " + string(e.Stage)
+	}
+	switch e.Reason {
+	case ProcessorFailureConflict, ProcessorFailureUnavailable, ProcessorFailureForbidden, ProcessorFailureInvalid:
+		if e.ReasonCode != "" {
+			return stage + " (" + string(e.Reason) + ": " + e.ReasonCode + ")"
+		}
+		return stage + " (" + string(e.Reason) + ")"
+	default:
+		if e.CauseType != "" {
+			return stage + " (" + string(ProcessorFailureUnknown) + ": " + e.CauseType + ")"
+		}
+		return stage + " (" + string(ProcessorFailureUnknown) + ")"
+	}
+}
+
+func (e *ProcessorFailure) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Cause
 }
 
 func (h Handoff) Validate() error {
@@ -181,6 +250,12 @@ func (w *Worker) ProcessClaimed(ctx context.Context, batch ClaimBatch) (int, err
 				return processed, ErrUnavailable
 			}
 			return processed + 1, nil
+		}
+		// Expose only a stable stage code from trusted handoff processors. Arbitrary
+		// processor errors may contain credentials or payloads and must stay redacted.
+		var diagnostic *ProcessorFailure
+		if errors.As(processErr, &diagnostic) && diagnostic != nil {
+			return processed, fmt.Errorf("%w: %s", ErrUnavailable, diagnostic.Error())
 		}
 		return processed, ErrUnavailable
 	}

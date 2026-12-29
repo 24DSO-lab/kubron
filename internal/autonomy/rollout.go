@@ -323,6 +323,13 @@ func (c RolloutCommand) Validate() error {
 }
 
 // RolloutStore — authoritative хранилище rollout; требования к реализации те же, что у KillSwitchStore.
+// RolloutEvidenceReader is the narrow read-only contract used when resolving immutable Plan
+// provenance. It deliberately does not expose control mutation or history-management operations.
+type RolloutEvidenceReader interface {
+	Read(ctx context.Context, scope RolloutScope) (RolloutRecord, error)
+}
+
+// RolloutStore — authoritative хранилище rollout; требования к реализации те же, что у KillSwitchStore.
 type RolloutStore interface {
 	Apply(ctx context.Context, cmd RolloutCommand) (RolloutRecord, error)
 	Read(ctx context.Context, scope RolloutScope) (RolloutRecord, error)

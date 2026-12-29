@@ -121,12 +121,12 @@ func (c *Catalog) ActionFactsForIDs(operationID, actionID string) (ActionFacts, 
 	if !found {
 		return ActionFacts{}, ErrNotFound
 	}
-	action := c.actions[actionRef]
+	action := cloneAction(c.actions[actionRef])
 	return ActionFacts{
 		Historical: c.historical, Operation: opRef, Action: actionRef,
 		Execution: action.Execution, Risk: action.Risk, RequiredCapabilities: actionCapabilities(action),
 		RequiredLocalPermissions: actionLocalPermissions(action), Targets: action.Targets,
-		Approvals: action.Approvals, Budget: action.Budget, Audit: action.Audit,
+		Approvals: action.Approvals, AutonomousApprovals: action.AutonomousApprovals, Budget: action.Budget, Audit: action.Audit,
 	}, nil
 }
 
@@ -159,6 +159,7 @@ func (c *Catalog) ActionFacts(operationRef, actionRef Ref) (ActionFacts, error) 
 		RequiredLocalPermissions: actionLocalPermissions(action),
 		Targets:                  action.Targets,
 		Approvals:                action.Approvals,
+		AutonomousApprovals:      action.AutonomousApprovals,
 		Budget:                   action.Budget,
 		Audit:                    action.Audit,
 	}, nil
@@ -424,6 +425,14 @@ func cloneAction(in ActionDefinition) ActionDefinition {
 		approvals.RequiredScopes = append([]string(nil), in.Approvals.RequiredScopes...)
 		sort.Strings(approvals.RequiredScopes)
 		out.Approvals = &approvals
+	}
+	if in.AutonomousApprovals != nil {
+		approvals := *in.AutonomousApprovals
+		approvals.AllowedApproverKinds = append([]string(nil), in.AutonomousApprovals.AllowedApproverKinds...)
+		sort.Strings(approvals.AllowedApproverKinds)
+		approvals.RequiredScopes = append([]string(nil), in.AutonomousApprovals.RequiredScopes...)
+		sort.Strings(approvals.RequiredScopes)
+		out.AutonomousApprovals = &approvals
 	}
 	if in.Idempotency != nil {
 		ref := *in.Idempotency

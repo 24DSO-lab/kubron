@@ -45,8 +45,14 @@ func (v SharedFenceRevisionValidator) ValidateRevisionVector(ctx context.Context
 
 	var userID, userRBACDigest string
 	var catalogRevision uint64
+	var processorPrincipal bool
 	for _, item := range expected.Items {
 		switch item.Domain {
+		case "processor-principal":
+			// Autonomous Plans are authorized by the verified technical processor
+			// principal rather than an interactive local user. Their service and
+			// commit validator bind this revision to the Trigger processing receipt.
+			processorPrincipal = true
 		case "local-user":
 			if userID != "" || item.Value != 1 {
 				return ErrUnavailable
@@ -81,7 +87,7 @@ func (v SharedFenceRevisionValidator) ValidateRevisionVector(ctx context.Context
 			return ErrForbidden
 		}
 	}
-	if v.RequireLocalUser && (userID == "" || userRBACDigest == "") {
+	if v.RequireLocalUser && !processorPrincipal && (userID == "" || userRBACDigest == "") {
 		return ErrUnavailable
 	}
 	if v.CatalogVersion != nil && catalogRevision == 0 {

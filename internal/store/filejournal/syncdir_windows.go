@@ -21,6 +21,8 @@ func syncDirectory(path string) error {
 	if err != nil {
 		return err
 	}
+	//nolint:errcheck // G104: ошибка CloseHandle на дескрипторе директории не критична для целостности данных;
+	// FlushFileBuffers уже выполнен, ошибка закрытия дескриптора не откатывает запись.
 	defer windows.CloseHandle(h)
 	return windows.FlushFileBuffers(h)
 }

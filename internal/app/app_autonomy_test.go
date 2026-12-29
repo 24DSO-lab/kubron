@@ -16,8 +16,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/actioncatalog"
 	"github.com/24DSO-lab/kubron/internal/autonomy"
+	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/k8s"
+	"github.com/24DSO-lab/kubron/internal/secretbox"
+	"github.com/24DSO-lab/kubron/internal/secrets"
 	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/target"
 )
@@ -222,7 +226,7 @@ func TestBoundAppMethodsDoNotExposeTimeTime(t *testing.T) {
 	}
 }
 
-// ---- Kill Switch и rollout не принадлежат App/Desktop (ADR-0073 §7) ---------------------------------------------
+// ---- Desktop exposes only a session-bound facade; durable control authority remains in Autonomy. -------------------
 
 func controlsNameForbidden(name string) bool {
 	n := strings.ToLower(name)
@@ -230,8 +234,8 @@ func controlsNameForbidden(name string) bool {
 		strings.Contains(n, "autonomycontrols")
 }
 
-// Desktop и вид веб-сессии не владеют authoritative состоянием и не решают его локально: ни метода, ни поля App,
-// ни зависимости типа из пакета autonomy, относящейся к control-состоянию.
+// App не владеет control state и не хранит authority object. Узкие Wails facade methods are session-bound;
+// the File control store, CAS, Critical Audit and dispatch enforcement remain inside internal/autonomy.
 func TestDesktopAndSessionViewsAreNotAuthorityForAutonomyControls(t *testing.T) {
 	typ := reflect.TypeOf(&App{})
 	for i := 0; i < typ.NumMethod(); i++ {
@@ -296,5 +300,58 @@ func TestNoLocalAuthorityOrBypassForAutonomyControls(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDesktopSafetySwitchFacadeIsSessionBoundAndAudited(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	k8s.SetKubronDir(root)
+	t.Cleanup(func() { k8s.SetKubronDir("") })
+
+	key, err := secrets.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key.ID = "desktop-controls-test-key"
+	keyring, err := secretbox.NewKeyring(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envelope, err := secrets.NewEnvelope(keyring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealer := credential.NewSealer(envelope)
+	catalog, err := actioncatalog.NewBuiltinCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := openProductionPlanApp(t, root, sealer, catalog, "", "desktop-controls-test-password")
+	a := fixture.app
+
+	scope := autonomy.KillSwitchScope{Kind: autonomy.KillScopeGlobal, DeploymentID: desktopDeploymentID}
+	created, err := a.SetSafetySwitch(ctx, scope, true, 0, "incident.test")
+	if err != nil || !created.Active || created.Revision != 1 {
+		t.Fatalf("session-bound Desktop safety switch: %+v %v", created, err)
+	}
+	read, err := a.ReadSafetySwitch(ctx, scope)
+	if err != nil || !read.Active || read.Revision != created.Revision {
+		t.Fatalf("read Desktop safety switch: %+v %v", read, err)
+	}
+	recorder := a.criticalAudit
+	if recorder == nil {
+		t.Fatal("Desktop controls facade must bind the Critical Audit recorder")
+	}
+	pending, err := recorder.ListPending(ctx, target.LocalOrgID, 10)
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("safety switch mutation must have a confirmed Critical Audit outcome: %+v %v", pending, err)
+	}
+	a.auth.Logout()
+	if _, err := a.SetSafetySwitch(ctx, scope, false, created.Revision, "incident.resolved"); err == nil {
+		t.Fatal("a logged-out Desktop session must not mutate controls")
+	}
+	if _, err := a.ReadSafetySwitch(ctx, scope); err == nil {
+		t.Fatal("a logged-out Desktop session must not read protected controls")
 	}
 }

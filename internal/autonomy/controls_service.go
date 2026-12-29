@@ -208,6 +208,76 @@ func (s *ControlsService) ReconcilePendingKillSwitchDisables(ctx context.Context
 	return reconciled, nil
 }
 
+// ReconcilePendingRollouts restores only Critical Audit outcomes whose exact durable
+// rollout revision and request digest are proven by the append-only control history.
+func (s *ControlsService) ReconcilePendingRollouts(ctx context.Context, limit int) (int, error) {
+	if s == nil || s.d.Audit == nil || s.d.DeploymentAuditOrganizationID == "" || limit < 1 || limit > audit.CriticalMaxPending {
+		return 0, ErrUnavailable
+	}
+	scopeReader, ok := s.d.Rollouts.(interface {
+		ScopeByAuditEvent(context.Context, string) (RolloutScope, error)
+	})
+	if !ok {
+		return 0, ErrUnavailable
+	}
+	pending, err := s.d.Audit.ListPending(ctx, s.d.DeploymentAuditOrganizationID, limit)
+	if err != nil {
+		return 0, ErrUnavailable
+	}
+	reconciled := 0
+	for _, intent := range pending {
+		if intent.Action != "autonomy.rollout.set" || intent.ResourceType != auditResourceRollout {
+			continue
+		}
+		scope, err := scopeReader.ScopeByAuditEvent(ctx, intent.EventID)
+		if errors.Is(err, ErrNotFound) {
+			continue
+		}
+		if err != nil || scope.DeploymentID != s.d.DeploymentID {
+			return reconciled, ErrUnavailable
+		}
+		current, err := s.d.Rollouts.Read(ctx, scope)
+		if err != nil {
+			return reconciled, ErrUnavailable
+		}
+		record, err := s.d.Rollouts.ByEvent(ctx, scope, intent.EventID)
+		if err != nil || record.Validate() != nil || record.Revision == 0 ||
+			record.Revision > current.Revision || current.Validate() != nil {
+			continue
+		}
+		cfg := record.Config.Canonical()
+		wantDigest := digest(scope.Key(), string(cfg.Stage), strconv.FormatUint(record.Revision-1, 10), record.ReasonCode,
+			fmt.Sprint(cfg.Actions), fmt.Sprint(cfg.Targets), fmt.Sprint(cfg.Basis), fmt.Sprint(cfg.Stop))
+		wantResourceID := "ro-" + digest(scope.Key())[:32]
+		if intent.EventID != record.AuditEventID || intent.MutationID != record.AuditEventID ||
+			intent.RequestDigest != wantDigest || intent.ActorKind != record.Actor.Kind || intent.ActorID != record.Actor.ID ||
+			intent.OrgID != scope.OrganizationID || intent.ClusterID != scope.ClusterID ||
+			intent.Action != "autonomy.rollout.set" || intent.ResourceType != auditResourceRollout ||
+			intent.ResourceID != wantResourceID || intent.ExpectedRevision != record.Revision-1 {
+			return reconciled, audit.ErrOutcomeUnknown
+		}
+		if outcome, getErr := s.d.Audit.GetOutcome(ctx, scope.OrganizationID, intent.EventID); getErr == nil {
+			if outcome.EventID == intent.EventID && outcome.Result == audit.CriticalSucceeded && outcome.ResourceRevision == record.Revision {
+				continue
+			}
+			return reconciled, audit.ErrOutcomeUnknown
+		} else if !errors.Is(getErr, audit.ErrCriticalNotFound) {
+			return reconciled, audit.ErrOutcomeUnknown
+		}
+		outcome := audit.CriticalOutcome{EventID: intent.EventID, Result: audit.CriticalSucceeded,
+			ResourceRevision: record.Revision, CompletedAt: s.d.Clock().UTC()}
+		if err := s.d.Audit.AppendOutcome(context.WithoutCancel(ctx), outcome); err != nil {
+			confirmed, confirmErr := s.d.Audit.GetOutcome(context.WithoutCancel(ctx), scope.OrganizationID, intent.EventID)
+			if confirmErr != nil || confirmed.EventID != intent.EventID || confirmed.Result != audit.CriticalSucceeded ||
+				confirmed.ResourceRevision != record.Revision {
+				return reconciled, audit.ErrOutcomeUnknown
+			}
+		}
+		reconciled++
+	}
+	return reconciled, nil
+}
+
 func (s *ControlsService) ReconcileKillSwitchDisable(ctx context.Context, scope KillSwitchScope) error {
 	if err := scope.Validate(); err != nil {
 		return err
