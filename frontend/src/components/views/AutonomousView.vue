@@ -82,8 +82,8 @@
       <form class="autonomous-form" @submit.prevent="createTargetGroup">
         <h4>{{ t('autonomous.targets.createGroup') }}</h4>
         <label><span>{{ t('autonomous.targets.groupName') }}</span><input v-model.trim="targetGroupForm.name" class="form-input" required /></label>
-        <label><span>{{ t('autonomous.targets.clusterID') }}</span><input v-model.trim="targetGroupForm.clusterID" class="form-input" required />
-        <label><span>{{ t('autonomous.targets.deploymentName') }}</span><input v-model.trim="targetGroupForm.deploymentName" class="form-input" required /></label></label>
+        <label><span>{{ t('autonomous.targets.clusterID') }}</span><input v-model.trim="targetGroupForm.clusterID" class="form-input" required /></label>
+        <label><span>{{ t('autonomous.targets.deploymentName') }}</span><input v-model.trim="targetGroupForm.deploymentName" class="form-input" required /></label>
         <label><span>{{ t('autonomous.targets.namespace') }}</span><input v-model.trim="targetGroupForm.namespace" class="form-input" required /></label>
         <div class="actions"><button class="btn" type="submit" :disabled="targetBusy || !selectedOwner">{{ t('autonomous.targets.createGroup') }}</button></div>
       </form>
@@ -335,15 +335,11 @@ const targetGroups = ref<Array<Record<string, any>>>([])
 const targetReport = ref<unknown>(null)
 const targetSnapshot = ref<Record<string, any> | null>(null)
 const snapshotLookupID = ref('')
-const targetGroupForm = reactive({ name: '', clusterIDs: '', namespace: '' })
+const targetGroupForm = reactive({ name: '', clusterID: '', namespace: '', deploymentName: '' })
 const planPrincipalID = ref('')
 const expectedReplicas = ref(1)
 const desiredReplicas = ref(2)
 const pendingDraft = ref<{ ID: string; Revision: number } | null>(null)
-const triggerBusy = ref(false)
-const triggerSources = ref<Array<Record<string, any>>>([])
-const triggerEditing = ref<{ revision?: number; keyID?: string } | null>(null)
-const triggerForm = reactive({ id: '', sourceType: 'webhook', principalID: '', keyID: '', publicKey: '', eventType: '', eventVersion: '1', actionID: '', actionVersion: 1, operationID: '', operationVersion: 1, inputTemplate: '{}', targetReference: '', snapshotRef: '', maxEventAgeSeconds: 300, rateLimitPerMinute: 60, state: 'disabled' })
 function targetOwnerPayload(owner: OwnerOption) { return { Kind: owner.kind, OrgID: owner.orgId, TeamID: owner.teamId ?? '' } }
 \nconst canManagePolicies = computed(() => can(Perm.UsersManage) || can(Perm.ClusterManage))
 const canOperate = computed(() => can(Perm.Operate))
