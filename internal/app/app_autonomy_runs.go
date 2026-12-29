@@ -4,6 +4,7 @@
 package app
 
 import (
+	"context"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/autonomy"
@@ -82,7 +83,7 @@ type AutonomousAttemptView struct {
 	ResultCode          string    `json:"resultCode,omitempty"`
 }
 
-func (a *App) autonomousRunReader(owner autonomy.OwnerScope) (*pgstore.RunRepository, runDomain.OwnerScope, interface{ Done() <-chan struct{} }, func(), error) {
+func (a *App) autonomousRunReader(owner autonomy.OwnerScope) (*pgstore.RunRepository, runDomain.OwnerScope, context.Context, context.CancelFunc, error) {
 	if a == nil || !a.sessionView || !a.webPlan || owner.Validate() != nil {
 		return nil, runDomain.OwnerScope{}, nil, func() {}, runDomain.ErrUnavailable
 	}
@@ -135,20 +136,16 @@ func (a *App) ListAutonomousRuns(owner autonomy.OwnerScope, filter AutonomousRun
 	if limit < 1 || limit > 100 {
 		return AutonomousRunPage{}, runDomain.ErrInvalid
 	}
-	repo, runOwner, rawCtx, cancel, err := a.autonomousRunReader(owner)
+	repo, runOwner, ctx, cancel, err := a.autonomousRunReader(owner)
 	if err != nil {
 		return AutonomousRunPage{}, err
 	}
 	defer cancel()
-	ctx := rawCtx.(interface{ Done() <-chan struct{} })
-	_ = ctx
-	opCtx, opCancel := a.planOpCtx(20 * time.Second)
-	defer opCancel()
-	states := make([]runDomain.RunState, 0, len(filter.States))
+		states := make([]runDomain.RunState, 0, len(filter.States))
 	for _, state := range filter.States {
 		states = append(states, runDomain.RunState(state))
 	}
-	items, next, err := repo.ListRuns(opCtx, runOwner, runDomain.RunFilter{States: states, PlanID: filter.PlanID},
+	items, next, err := repo.ListRuns(ctx, runOwner, runDomain.RunFilter{States: states, PlanID: filter.PlanID},
 		runDomain.PageCursor{CreatedAt: cursor.CreatedAt, ID: cursor.ID}, limit)
 	if err != nil {
 		return AutonomousRunPage{}, err
@@ -161,13 +158,11 @@ func (a *App) ListAutonomousRuns(owner autonomy.OwnerScope, filter AutonomousRun
 }
 
 func (a *App) GetAutonomousRun(owner autonomy.OwnerScope, runID string) (AutonomousRunView, error) {
-	repo, runOwner, _, cancel, err := a.autonomousRunReader(owner)
+	repo, runOwner, ctx, cancel, err := a.autonomousRunReader(owner)
 	if err != nil {
 		return AutonomousRunView{}, err
 	}
 	defer cancel()
-	ctx, opCancel := a.planOpCtx(20 * time.Second)
-	defer opCancel()
 	value, err := repo.GetRun(ctx, runOwner, runDomain.RunID(runID))
 	if err != nil {
 		return AutonomousRunView{}, err
