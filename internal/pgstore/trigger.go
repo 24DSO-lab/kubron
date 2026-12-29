@@ -675,6 +675,48 @@ func scanTriggerReceipt(row interface{ Scan(...any) error }) (trigger.Receipt, e
 
 // ListPending returns a bounded advisory snapshot of accepted receipts and expired
 // processing leases. Claim remains the authoritative per-receipt fencing operation.
+
+func (b *TriggerBackend) ListReceiptsForSource(ctx context.Context, orgID, sourceID string, limit int) ([]trigger.Receipt, error) {
+	if b == nil || b.s == nil || b.s.pool == nil || ctx.Err() != nil ||
+		!identity.ValidID(orgID) || !identity.ValidID(sourceID) || orgID != b.s.orgID || limit < 1 || limit > 100 {
+		return nil, trigger.ErrInvalid
+	}
+	rows, err := b.s.pool.Query(ctx, `
+		SELECT document FROM trigger_inbox
+		WHERE organization_id=$1 AND source_id=$2
+		ORDER BY created_at DESC, trigger_id DESC
+		LIMIT $3
+	`, orgID, sourceID, limit)
+	if err != nil {
+		return nil, trigger.ErrUnavailable
+	}
+	defer rows.Close()
+	out := make([]trigger.Receipt, 0, limit)
+	for rows.Next() {
+		receipt, scanErr := scanTriggerReceipt(rows)
+		if scanErr != nil || receipt.ValidateSnapshot() != nil ||
+			receipt.OrganizationID != orgID || receipt.SourceID != sourceID {
+			return nil, trigger.ErrUnavailable
+		}
+		for _, eventID := range []string{receipt.SourceAuditID, receipt.SourcePrincipalAuditID} {
+			outcome, auditErr := b.s.CriticalRecorder().GetOutcome(ctx, orgID, eventID)
+			if auditErr != nil || outcome.Result != audit.CriticalSucceeded {
+				return nil, trigger.ErrUnavailable
+			}
+		}
+		switch receipt.State {
+		case trigger.ReceiptAccepted, trigger.ReceiptProcessing, trigger.ReceiptCompleted, trigger.ReceiptRejected:
+		default:
+			return nil, trigger.ErrUnavailable
+		}
+		out = append(out, receipt)
+	}
+	if rows.Err() != nil {
+		return nil, trigger.ErrUnavailable
+	}
+	return out, nil
+}
+
 func (b *TriggerBackend) ListPending(ctx context.Context, limit int) ([]trigger.Receipt, error) {
 	if b == nil || b.s == nil || b.s.pool == nil || limit < 1 || limit > 100 {
 		return nil, trigger.ErrInvalid
@@ -880,37 +922,4 @@ func writeTriggerReceipt(ctx context.Context, tx pgx.Tx, event trigger.Trigger, 
 		return trigger.ErrUnavailable
 	}
 	return nil
-}
-
-
-// ListReceipts returns a bounded recent history for the authenticated management surface.
-// It intentionally returns durable receipt documents only; lease/fencing internals are
-// projected out by the application layer.
-func (b *TriggerBackend) ListReceipts(ctx context.Context, sourceID string, limit int) ([]trigger.Receipt, error) {
-	if b == nil || b.s == nil || b.s.pool == nil || limit < 1 || limit > 100 ||
-		(sourceID != "" && !identity.ValidID(sourceID)) || ctx.Err() != nil {
-		return nil, trigger.ErrInvalid
-	}
-	rows, err := b.s.pool.Query(ctx, `
-		SELECT document FROM trigger_inbox
-		WHERE organization_id=$1 AND ($2='' OR source_id=$2)
-		ORDER BY updated_at DESC, source_id, trigger_id
-		LIMIT $3
-	`, b.s.orgID, sourceID, limit)
-	if err != nil {
-		return nil, trigger.ErrUnavailable
-	}
-	defer rows.Close()
-	out := make([]trigger.Receipt, 0, limit)
-	for rows.Next() {
-		receipt, scanErr := scanTriggerReceipt(rows)
-		if scanErr != nil || receipt.ValidateSnapshot() != nil || receipt.OrganizationID != b.s.orgID {
-			return nil, trigger.ErrUnavailable
-		}
-		out = append(out, receipt)
-	}
-	if rows.Err() != nil {
-		return nil, trigger.ErrUnavailable
-	}
-	return out, nil
 }

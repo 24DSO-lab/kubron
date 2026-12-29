@@ -30,6 +30,20 @@ type WebTriggerSourceInput struct {
 	State              trigger.SourceState              `json:"state"`
 }
 
+type WebTriggerReceiptView struct {
+	ID string `json:"id"`
+	SourceID string `json:"sourceId"`
+	TriggerID string `json:"triggerId"`
+	EventType string `json:"eventType"`
+	EventVersion string `json:"eventVersion"`
+	State string `json:"state"`
+	ReasonCode string `json:"reasonCode,omitempty"`
+	PlanID string `json:"planId,omitempty"`
+	RunID string `json:"runId,omitempty"`
+	CreatedAt string `json:"createdAt"`
+	UpdatedAt string `json:"updatedAt"`
+}
+
 type WebTriggerSourceView struct {
 	ID                 string                           `json:"id"`
 	SourceType         string                           `json:"sourceType"`
@@ -232,4 +246,33 @@ func (a *App) RevokeWebTriggerSource(keyID string, expectedRevision uint64) (Web
 
 func (a *App) PutWebTriggerSource(input WebTriggerSourceInput, expectedRevision uint64) (WebTriggerSourceView, error) {
 	return a.SetWebTriggerSource(input, expectedRevision)
+}
+
+func (a *App) ListWebTriggerReceipts(sourceID string, limit int) ([]WebTriggerReceiptView, error) {
+	if limit < 1 || limit > 100 || !identity.ValidID(sourceID) {
+		return nil, trigger.ErrInvalid
+	}
+	ctx, cancel, pg, backend, _, _, err := a.webTriggerSourceDependencies()
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
+	if _, err := backend.GetSourceByID(ctx, pg.OrgID(), sourceID); err != nil {
+		return nil, trigger.ErrNotFound
+	}
+	receipts, err := backend.ListReceiptsForSource(ctx, pg.OrgID(), sourceID, limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]WebTriggerReceiptView, 0, len(receipts))
+	for _, receipt := range receipts {
+		out = append(out, WebTriggerReceiptView{
+			ID: receipt.ID, SourceID: receipt.SourceID, TriggerID: receipt.TriggerID,
+			EventType: receipt.EventType, EventVersion: receipt.EventVersion, State: string(receipt.State),
+			ReasonCode: receipt.ReasonCode, PlanID: receipt.PlanID, RunID: receipt.RunID,
+			CreatedAt: receipt.CreatedAt.UTC().Format(time.RFC3339Nano),
+			UpdatedAt: receipt.UpdatedAt.UTC().Format(time.RFC3339Nano),
+		})
+	}
+	return out, nil
 }
