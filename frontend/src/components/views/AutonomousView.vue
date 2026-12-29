@@ -402,7 +402,10 @@
           :placeholder="t('autonomous.audit.resourceID')" :aria-label="t('autonomous.audit.resourceID')" />
         <select v-model="criticalAuditResultFilter" class="form-input" :aria-label="t('autonomous.audit.anyResult')">
           <option value="">{{ t('autonomous.audit.anyResult') }}</option>
-          <option v-for="result in criticalAuditResults" :key="result" :value="result">{{ criticalAuditResultLabel(result) }}</option>
+          <option value="pending">{{ criticalAuditResultLabel('pending') }}</option>
+          <option value="succeeded">{{ criticalAuditResultLabel('succeeded') }}</option>
+          <option value="failed">{{ criticalAuditResultLabel('failed') }}</option>
+          <option value="unknown">{{ criticalAuditResultLabel('unknown') }}</option>
         </select>
         <input v-model.trim="criticalAuditResourceTypeFilter" class="form-input" type="search"
           :placeholder="t('autonomous.audit.anyResourceType')" :aria-label="t('autonomous.audit.anyResourceType')" />
