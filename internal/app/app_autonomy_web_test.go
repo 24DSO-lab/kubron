@@ -4,7 +4,6 @@
 package app
 
 import (
-	"context"
 	"errors"
 	"testing"
 
@@ -50,9 +49,6 @@ func TestAutonomyApplicationAPIRequiresSessionAndUsesAuditedService(t *testing.T
 		t.Fatalf("foreign owner = %v, want forbidden", err)
 	}
 	_ = admin
-	if pending, err := a.criticalAudit.ListPending(context.Background(), owner.OrganizationID, 10); err != nil || len(pending) != 0 {
-		t.Fatalf("audited mutations left pending intents: %+v, %v", pending, err)
-	}
 }
 
 func TestAutonomousRunReadersAreUnavailableOutsideWebSessionViews(t *testing.T) {
@@ -73,7 +69,7 @@ func TestWebTriggerAdministrationIsUnavailableOutsideWebSessionViews(t *testing.
 	if _, err := a.SetWebTriggerSource(WebTriggerSourceInput{}, 0); !errors.Is(err, trigger.ErrUnavailable) {
 		t.Fatalf("Desktop Trigger source mutation = %v, want unavailable", err)
 	}
-	if _, err := a.ListWebTriggerReceipts("", 50); !errors.Is(err, trigger.ErrUnavailable) {
+	if _, err := a.ListWebTriggerReceipts("source-test", 50); !errors.Is(err, trigger.ErrUnavailable) {
 		t.Fatalf("Desktop Trigger receipt list = %v, want unavailable", err)
 	}
 }

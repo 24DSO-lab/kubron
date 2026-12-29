@@ -15,7 +15,7 @@ import (
 // AutonomyConfigurationView is an owner-scoped snapshot. It contains policy data only;
 // it never claims that a policy by itself authorizes execution.
 type AutonomyConfigurationView struct {
-	Policies []autonomy.Policy `json:"policies"`
+	Policies []autonomy.Policy  `json:"policies"`
 	Profiles []autonomy.Profile `json:"profiles"`
 	Bindings []autonomy.Binding `json:"bindings"`
 }
