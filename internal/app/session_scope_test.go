@@ -26,7 +26,8 @@ var appFieldOwners = map[string]fieldOwner{
 	"processDeps": ownerProcess,
 
 	"fileProcessLock": ownerRoot, "fileOwnershipErr": ownerRoot, "runRuntime": ownerRoot,
-	"triggerLifecycleMu": ownerRoot, "triggerRuntime": ownerRoot, "triggerStopping": ownerRoot,
+	"triggerLifecycleMu": ownerRoot, "triggerRuntime": ownerRoot, "triggerStopping": ownerRoot, "triggerProcessorConfiguredID": ownerRoot, "triggerProcessorActiveID": ownerRoot,
+	"triggerProcessorConfigLoaded": ownerRoot, "triggerProcessorReason": ownerRoot,
 	"scheduleCancel": ownerRoot, "scheduleDone": ownerRoot,
 	"planTrustedIdentity": ownerRoot, "planGrantEvaluator": ownerRoot,
 

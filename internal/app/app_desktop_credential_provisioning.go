@@ -172,6 +172,9 @@ func (a *App) BeginDesktopPrincipalCredentialProvisioning(principalID, clusterID
 }
 
 func (a *App) AnswerDesktopPrincipalCredentialProvisioning(sessionID, eventID, principalID string, principalRevision uint64, clusterID, bindingID string, bindingRevision uint64, challengeID string, answer credential.Answer) (DesktopPrincipalProvisioningResult, error) {
+	if err := a.authz(auth.PermClusterManage); err != nil {
+		return DesktopPrincipalProvisioningResult{}, credential.ErrProvisioningDenied
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	session := desktopProvisioningSession(sessionID, eventID, principalID, principalRevision, clusterID, bindingID, bindingRevision)
@@ -191,6 +194,9 @@ func (a *App) AnswerDesktopPrincipalCredentialProvisioning(sessionID, eventID, p
 }
 
 func (a *App) PollDesktopPrincipalCredentialProvisioning(sessionID, eventID, principalID string, principalRevision uint64, clusterID, bindingID string, bindingRevision uint64, challengeID string) (DesktopPrincipalProvisioningResult, error) {
+	if err := a.authz(auth.PermClusterManage); err != nil {
+		return DesktopPrincipalProvisioningResult{}, credential.ErrProvisioningDenied
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	session := desktopProvisioningSession(sessionID, eventID, principalID, principalRevision, clusterID, bindingID, bindingRevision)
@@ -212,6 +218,9 @@ func (a *App) PollDesktopPrincipalCredentialProvisioning(sessionID, eventID, pri
 }
 
 func (a *App) CancelDesktopPrincipalCredentialProvisioning(sessionID, eventID, principalID string, principalRevision uint64, clusterID, bindingID string, bindingRevision uint64, challengeID string) error {
+	if err := a.authz(auth.PermClusterManage); err != nil {
+		return credential.ErrProvisioningDenied
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	session := desktopProvisioningSession(sessionID, eventID, principalID, principalRevision, clusterID, bindingID, bindingRevision)

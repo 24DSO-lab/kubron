@@ -878,6 +878,15 @@ func TestDesktopAutonomousDenialMatrixNeverMutatesKubernetes(t *testing.T) {
 			}
 			if tc.mutateBeforeCompose && tc.mutateBefore != nil {
 				tc.mutateBefore(t, f, state, source, processor, processingGrant, localPermission)
+				// A missing processor processing Grant must prevent worker composition.
+				// Do not treat that expected startup denial as an unauthenticated Source
+				// failure in the test helper.
+				graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
+				if _, err := f.app.composeDesktopTriggerWorker(graph, recorder, manager); err == nil {
+					t.Fatal("worker unexpectedly composed without its processing Grant")
+				}
+				d3AssertNoKubernetesMutation(t, state, adapter)
+				return
 			}
 			worker := d3RunWorkerForTrigger(t, f, recorder, manager)
 			if tc.handoffMismatch != "" {
