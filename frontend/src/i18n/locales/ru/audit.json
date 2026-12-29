@@ -122,8 +122,8 @@
       "stop": "Терминал закрыт"
     },
     "nodeshell": {
-      "start": "Оболочка на узле открыта",
-      "stop": "Оболочка на узле закрыта"
+      "start": "Shell на узле открыт",
+      "stop": "Shell на узле закрыт"
     },
     "ResetClusterSharedAccount": "Общий вход кластера сброшен",
     "GetFluxStatus": "Flux: просмотр состояния",
