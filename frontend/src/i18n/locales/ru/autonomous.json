@@ -137,7 +137,10 @@
     "lookupCommitted": "Просмотр зафиксированного Plan",
     "principalInvalid": "Укажите корректный ID технического ServicePrincipal.",
     "catalogMismatch": "Выбранные Actions не соответствуют доверенному определению Operation. Обновите каталог и проверьте Draft.",
-    "draftHasUnappliedChanges": "В редакторе есть изменения, не сохранённые в Draft. Обновите Draft перед Commit."
+    "draftHasUnappliedChanges": "В редакторе есть изменения, не сохранённые в Draft. Обновите Draft перед Commit.",
+    "includeOptional": "Добавить поле {field}",
+    "addItem": "Добавить элемент",
+    "removeItem": "Удалить"
   },
   "triggers": {
     "explanation": "Настройка Trigger sources организации. Source principal, Action Grant и credential binding разделены и настраиваются отдельно в Technical identities.",

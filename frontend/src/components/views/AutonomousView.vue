@@ -224,9 +224,8 @@
             </div>
             <p class="hint">{{ t('autonomous.plans.schemaHelp') }}</p>
             <details><summary>{{ t('autonomous.plans.inputSchema') }}</summary><pre class="autonomous-json">{{ JSON.stringify(action.inputSchema, null, 2) }}</pre></details>
-            <label><span>{{ t('autonomous.plans.actionInput', { id: action.id }) }}</span>
-              <textarea v-model="actionInputJSON[actionKey(action)]" class="form-input autonomous-selector-editor" rows="8" spellcheck="false" required />
-            </label>
+            <SchemaInputEditor :schema="action.inputSchema" :model-value="actionInputValue(action)" :label="action.id"
+              @update:model-value="setActionInput(action, $event)" />
           </div>
           <div class="actions">
             <button v-if="!pendingDraft" class="btn" type="button" :disabled="planBusy || !canOperate || !planSnapshotID || !planPrincipalID" @click="savePlanDraft">{{ t('autonomous.plans.createDraft') }}</button>
@@ -366,6 +365,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { buildPlanDraftPayload, PlanEditorError, schemaInputTemplate } from './planEditor'
+import SchemaInputEditor from './SchemaInputEditor.vue'
 import { useI18n } from 'vue-i18n'
 import { callApp, type AppMethodArgs } from '../../platform/api'
 import { errorText } from '../../composables/errorText'
@@ -676,6 +676,13 @@ const editorActions = computed(() => {
 function resetActionInputs() {
   for (const key of Object.keys(actionInputJSON)) delete actionInputJSON[key]
   for (const action of editorActions.value) actionInputJSON[actionKey(action)] = JSON.stringify(schemaInputTemplate(action.inputSchema), null, 2)
+}
+function actionInputValue(action: CatalogAction): unknown {
+  try { return JSON.parse(actionInputJSON[actionKey(action)] ?? '{}') }
+  catch { return schemaInputTemplate(action.inputSchema) }
+}
+function setActionInput(action: CatalogAction, value: unknown) {
+  actionInputJSON[actionKey(action)] = JSON.stringify(value)
 }
 async function loadPlanCatalog() {
   if (planCatalogBusy.value || planCatalog.value) return
