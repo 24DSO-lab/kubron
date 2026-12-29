@@ -4,7 +4,7 @@
 
 The reviewed production mutating Action allowlist is limited to `kubernetes.deployment.scale@1`. Medium risk is unchanged. No other mutating Action is enabled automatically.
 
-The Web/PostgreSQL runtime uses the explicit Organization-to-ServicePrincipal processor mapping and PostgreSQL Trigger/receipt stores. The standalone Desktop runtime uses the process-scoped Run Engine and the File-backed Phase 3 graph. Desktop Trigger processing is opt-in through `KUBRON_DESKTOP_TRIGGER_PROCESSOR_PRINCIPAL_ID`; it does not require Kubron Server or a system daemon.
+The Web/PostgreSQL runtime uses the explicit Organization-to-ServicePrincipal processor mapping and PostgreSQL Trigger/receipt stores. The standalone Desktop runtime uses the process-scoped Run Engine and the File-backed Phase 3 graph. Desktop Trigger processing is opt-in through the Processor selection saved in the native Desktop **Technical identities** screen; the `KUBRON_DESKTOP_TRIGGER_PROCESSOR_PRINCIPAL_ID` environment variable is an optional deployment override. It does not require Kubron Server or a system daemon.
 
 ## Desktop processor configuration
 
@@ -31,7 +31,7 @@ The crash/reopen integration test injects a worker failure after durable Plan an
 - Save the Processor selection in the panel and fully restart Desktop; leave the environment override unset for the normal UI workflow.
 - Ensure the separate Trigger Source execution principal has its exact Action Grant, active credential binding and short-lived local `operate` LocalPermissionGrant.
 - Keep Kubernetes RBAC independently configured for the identity used by the Scale client. Kubron's local `operate` permission does not replace Kubernetes Authorization API.
-- Verify startup logs and run a controlled positive/negative acceptance against a non-production cluster. Revoke each grant using its audited CAS API when no longer needed.
+- Verify the worker status and diagnostic reason in the Desktop panel, then run a controlled positive/negative acceptance against a non-production cluster. Revoke each grant from the same UI using its audited revision-CAS operation when no longer needed.
 
 Processor provisioning is now self-service in the shipped Desktop UI. Do not edit File-backed identity or authorization records manually, and do not call the administrative methods through Web RPC, HTTP/curl or DevTools. Every create/revoke operation remains server-authorized and audited; stale revisions and insufficient permissions fail closed.
 

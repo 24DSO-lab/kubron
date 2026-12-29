@@ -1,6 +1,6 @@
 # PR #458 — итоговый отчёт приёмки Desktop Autonomous
 
-Дата проверки: 2026-12-28  
+Дата проверки: 2026-12-29  
 Статус: **ГОТОВО К РУЧНОЙ ПРИЁМКЕ** (не означает production acceptance).
 
 ## 1. Идентификация
@@ -8,69 +8,123 @@
 - PR: https://github.com/24DSO-lab/kubron/pull/458
 - Ветка: `feat/desktop-autonomous-parity`
 - Целевая ветка: `refactor`
-- Проверенный implementation HEAD: `cf3a4a2e9df6b8da47df7f14166a9208b657c0ad`.
-- Кодовый HEAD, на котором повторно завершился полный CI: `3536c6038304e47625f32c7b631e04537d6b5969`. Последующие изменения ветки — только report-only коммиты; их SHA и исключение по Signed-off-by перечислены в таблице коммитов ниже.
-- PR: открыт, Draft; merge не выполнялся.
-- GitHub показывает 551 commit в истории PR. PR содержит 99 файлов реализации/документации, перечисленных ниже, плюс этот итоговый отчёт — всего 100 изменённых файлов после его добавления. Ссылки на [commits](https://github.com/24DSO-lab/kubron/pull/458/commits) и [Files changed](https://github.com/24DSO-lab/kubron/pull/458/files).
+- Проверенный кодовый HEAD: `244f87dc893f6cc0f6d0a12b50f046e8dd7fed6c`.
+- Следующий report-only commit обновляет этот файл и readiness-документацию; исходный код после проверенного HEAD не меняется. Точный branch HEAD после публикации отчёта указан в PR и последнем commit PR.
+- PR открыт в состоянии Draft; merge не выполнялся.
+- PR содержит 120 изменённых файлов. Полный список приведён в разделе 3. Ссылки: [commits](https://github.com/24DSO-lab/kubron/pull/458/commits) и [Files changed](https://github.com/24DSO-lab/kubron/pull/458/files).
+- Issues не изменялись.
 
-## 2. Коммиты финальной стабилизации
+## 2. Коммиты финальной реализации
 
-Ниже перечислены коммиты, непосредственно относящиеся к заключительному readiness review и устранению найденных тестовых проблем (это не полный список 551 коммита PR):
+Коммиты после предыдущей синхронизации readiness report (не полный список истории PR):
 
-| Commit | Назначение |
-|---|---|
-| [269a8f8](https://github.com/24DSO-lab/kubron/commit/269a8f87b675122d0e3798835d134c0383b9ec73) | Финализация readiness audit и документации |
-| [5326479](https://github.com/24DSO-lab/kubron/commit/532647999a4e2353215dbffd892a5087e91394ff) | Уточнение обязательного независимого reviewer approval |
-| [1ccfd45](https://github.com/24DSO-lab/kubron/commit/1ccfd4505cd750bf5e54ae789aab563a3ff370fd) | Проверка Unknown Scale outcome и запрета повторного запуска |
-| [4f65b26](https://github.com/24DSO-lab/kubron/commit/4f65b267cbec75a8ba8882648332f091ad03beaf) | Проверка восстановления source facts после Unknown outcome/reopen |
-| [5a94266](https://github.com/24DSO-lab/kubron/commit/5a9426606d930399b15a1c7a7258cb39f1e2fd5f) | Восстановление полного readiness change set |
-| [0832e63](https://github.com/24DSO-lab/kubron/commit/0832e635f58796925470b480fc4907599d97833e) | Исправление test adapter declaration в crash recovery test |
-| [fcd1965](https://github.com/24DSO-lab/kubron/commit/fcd196559ea9398012eb9c32c2b55dfe147a3fea) | Устранение фиксированного Sleep при проверке receipt lease fencing |
-| [cf3a4a2](https://github.com/24DSO-lab/kubron/commit/cf3a4a2e9df6b8da47df7f14166a9208b657c0ad) | Устранение фиксированного Sleep при проверке stale-fact dispatch denial; финальный implementation HEAD |
-| [3697d2d](https://github.com/24DSO-lab/kubron/commit/3697d2db8c97d5b00aa5baa053eda098bb0a0c64) | Первоначальная публикация этого итогового отчёта (report-only commit) |
-| [d08000b](https://github.com/24DSO-lab/kubron/commit/d08000bc79338faba151993c169f4d1e39c49bba) | Уточнение инвентаря файлов отчёта (report-only commit) |
-| [3536c60](https://github.com/24DSO-lab/kubron/commit/3536c6038304e47625f32c7b631e04537d6b5969) | Финальная корректировка инвентаря файлов отчёта (report-only commit) |
-| [1e41d0f](https://github.com/24DSO-lab/kubron/commit/1e41d0fc8c7062fa8700bffe819edd968897e975) | Синхронизация описания PR и инструкции по Wails bindings (report-only; commit message без обязательного Signed-off-by) |
-| [91f370f](https://github.com/24DSO-lab/kubron/commit/91f370f1f35eaea3cfe53ca0ed1f230aa7739519) | Обновление CI evidence и явное описание операционного ограничения (report-only; commit message без обязательного Signed-off-by) |
+| Commit | Назначение | Signed-off-by |
+|---|---|---:|
+| [244f87d](https://github.com/24DSO-lab/kubron/commit/244f87dc893f6cc0f6d0a12b50f046e8dd7fed6c) | test: cover invalid cluster and expiry for Processor grants | Да |
+| [07545cd](https://github.com/24DSO-lab/kubron/commit/07545cd28b699c641c3873286c0ab3c132bf715d) | fix: keep Source and Processor identities separate in tests | Да |
+| [da2f919](https://github.com/24DSO-lab/kubron/commit/da2f919609f1952b907b0fcbfd7c3119807b4e01) | style: align Processor provisioning test table | Да |
+| [e979d25](https://github.com/24DSO-lab/kubron/commit/e979d259850b39aadac224b891ea577a1b1b699a) | fix: use Source identity for local permission flow | Да |
+| [9c00305](https://github.com/24DSO-lab/kubron/commit/9c0030514d17b73dc77980dd55ea504d84b34efc) | docs: update Autonomous readiness for native Processor UI | Да |
+| [5e703bc](https://github.com/24DSO-lab/kubron/commit/5e703bcef05f73975886565ec430fedbc6475d8d) | test: block Processor authority on Source grants and delegations | Да |
+| [371e767](https://github.com/24DSO-lab/kubron/commit/371e767100e502bad20f69710fbfd6ce03219a2c) | fix: reserve Trigger processing authority for Processor provisioning | Да |
+| [851bb57](https://github.com/24DSO-lab/kubron/commit/851bb575b78c013b3d3ec6e0b0f972e0290b1576) | test: block generic Source permissions on Processor identity | Да |
+| [2c4dae2](https://github.com/24DSO-lab/kubron/commit/2c4dae291ddbc3e27c5f40356d448e6cedec2cde) | fix: prevent generic grants and delegations on Processor identity | Да |
+| [758c4a6](https://github.com/24DSO-lab/kubron/commit/758c4a6d414b4849ec95d3bef043a05a7bdd028f) | fix: reserve Processor identity from generic identity mutations | Да |
+| [c851847](https://github.com/24DSO-lab/kubron/commit/c851847e5b2c3660b0acc55f95297cb8dc8db7f6) | style: format Processor provisioning integration assertions | Да |
+| [c968d23](https://github.com/24DSO-lab/kubron/commit/c968d2334f263556be2d3151559d3f2395413945) | test: enforce Source-only local permission provisioning | Да |
+| [558ad4e](https://github.com/24DSO-lab/kubron/commit/558ad4e442f69e5148c142d16f76bad0e31e53e1) | fix: isolate Source local permissions from Processor identity | Да |
+| [e644fc2](https://github.com/24DSO-lab/kubron/commit/e644fc29b4c32e17a529c5c1008431fb420fa2d0) | fix: keep Desktop-only credential and grant controls out of Web UI | Да |
+| [85be5e8](https://github.com/24DSO-lab/kubron/commit/85be5e8a5be0c48cebfe3cf97a58b18e855cb94e) | style: gofmt Processor provisioning test cases | Да |
+| [d5db531](https://github.com/24DSO-lab/kubron/commit/d5db5317c7a4ff122150fdfdbba8e14ad02288b5) | fix: require minimal exact scope for Processor grants | Да |
+| [d59b134](https://github.com/24DSO-lab/kubron/commit/d59b134bb14b5544aa5cfce088def23fcf1b6f7f) | fix: format Processor provisioning tests | Да |
+| [8df175a](https://github.com/24DSO-lab/kubron/commit/8df175a4446bbb3a8d5d770f6e3503664f39dfe2) | test: verify Processor grant recovery requires restart | Да |
+| [b319e15](https://github.com/24DSO-lab/kubron/commit/b319e15755d230976d7fd64b8ccc7566bbbdc2fe) | fix: report restart after restoring Processor grant | Да |
+| [5d9b8d7](https://github.com/24DSO-lab/kubron/commit/5d9b8d78d52f47ceedde255ed1bdd02501362afa) | test: cover expired and invalid Processor processing grants | Да |
+| [ad1306a](https://github.com/24DSO-lab/kubron/commit/ad1306a67968efc7fa638cc22122e6a454a4cc39) | fix: use explicit localized Processor status keys | Да |
+| [a23e94f](https://github.com/24DSO-lab/kubron/commit/a23e94fd09941cfc8e741946812cf3fe0dc95f6a) | test: cover Desktop Processor provisioning and Web RPC denial | Да |
+| [cc241b0](https://github.com/24DSO-lab/kubron/commit/cc241b00b896c35e860c35c92d8e802a35efabaa) | docs: document native Desktop Processor provisioning workflow | Да |
+| [1b8bb5a](https://github.com/24DSO-lab/kubron/commit/1b8bb5a68a9e21c7b6f0ea56e634f7d0bd16c335) | fix: stop active Processor worker when its grant is revoked | Да |
+| [fb38220](https://github.com/24DSO-lab/kubron/commit/fb38220baa71c000e753bb2b22ef187d408b4af3) | fix: scope Processor grant administration to reserved identity | Да |
+| [66c62aa](https://github.com/24DSO-lab/kubron/commit/66c62aa08c40b148355f16b8ff406d553a16d28d) | feat: integrate Processor provisioning into Desktop identity settings | Да |
+| [436d9cf](https://github.com/24DSO-lab/kubron/commit/436d9cfd8d7999d65857e211d1c799af4eff2b00) | feat: add native Desktop Processor provisioning panel | Да |
+| [48d31bd](https://github.com/24DSO-lab/kubron/commit/48d31bd3c260be7a5255a5035f3654d6bc61e84a) | fix: enforce Desktop credential authorization and processor startup denial | Да |
+| [ae5f697](https://github.com/24DSO-lab/kubron/commit/ae5f6970617465a4bef3dac127265b4bf061e7a8) | style: format Desktop Source grant wrapper | Да |
+| [0ea3aec](https://github.com/24DSO-lab/kubron/commit/0ea3aec79b0bdb17d24640f69b9d97d394772f68) | style: format Web RPC denial map | Да |
+| [fe74c4e](https://github.com/24DSO-lab/kubron/commit/fe74c4ec7f16db28e1343dd37e2f8215485c72a5) | fix: use primitive Wails DTO arguments for provisioning flows | Да |
+| [1bdf742](https://github.com/24DSO-lab/kubron/commit/1bdf7423612dc29a64c78706b09f496bacd0db34) | fix: localize credential binding states and format provisioning API | Да |
+| [7e126c7](https://github.com/24DSO-lab/kubron/commit/7e126c7921197ec72b437cd58673dc361b2238e6) | style: format Desktop credential provisioning Go code | Да |
+| [c000f52](https://github.com/24DSO-lab/kubron/commit/c000f52f6089607c1ceff9987cbfa03c6ebb6ff0) | fix: authorize credential setup and tighten Desktop grant UX | Да |
+| [30da7a9](https://github.com/24DSO-lab/kubron/commit/30da7a94d3c35d8921185a5a2117c4327eb2d030) | i18n: localize Source credential setup dialog | Да |
+| [66c2dc4](https://github.com/24DSO-lab/kubron/commit/66c2dc4d26ab04d1db629bf49a3d40111908ae33) | feat: add Source credential setup dialog in Desktop | Да |
+| [7234428](https://github.com/24DSO-lab/kubron/commit/723442875711f59c3f28bf0591b4c6d17cb3bb36) | feat: expose audited Desktop credential provisioning workflow | Да |
+| [e6b2808](https://github.com/24DSO-lab/kubron/commit/e6b2808391a2bdac7c4ad2320000934f960a1d17) | fix: require an active audited Processor processing grant | Да |
+| [c5d1012](https://github.com/24DSO-lab/kubron/commit/c5d1012b94fc5e83a93d5e94d31e630e1943e08d) | fix: use localized labels in Desktop provisioning screens | Да |
+| [ef47587](https://github.com/24DSO-lab/kubron/commit/ef475874dabbcd4bdef456977c6ce26356c0edbd) | i18n: add Desktop provisioning success and Action labels | Да |
+| [91704f5](https://github.com/24DSO-lab/kubron/commit/91704f50bd686affd4f80387acd51b0dcfedc38a) | fix: align Desktop settings with navigation and formatting contracts | Да |
+| [5bd7829](https://github.com/24DSO-lab/kubron/commit/5bd782976095d2f0672315c81b16f972289836ee) | feat: keep Processor identity separate from Source principals | Да |
+| [31c91a6](https://github.com/24DSO-lab/kubron/commit/31c91a625009fadcb70e3fb82aad01adc0ee4f2f) | i18n: localize Desktop Autonomous and Source permissions | Да |
+| [6101414](https://github.com/24DSO-lab/kubron/commit/61014140db8ff0f6cede2d189161e22382745765) | feat: add native Desktop Processor settings panel | Да |
+| [dd103e2](https://github.com/24DSO-lab/kubron/commit/dd103e2c908129ead92da83a4da5c75d7dd71dd7) | feat: enable Desktop Source identity and grant administration | Да |
+| [f39a04b](https://github.com/24DSO-lab/kubron/commit/f39a04bf284684e46dac0d4dd436c6f21e2b5a6a) | feat: use Desktop File graph for technical identity administration | Да |
+| [bcf9e68](https://github.com/24DSO-lab/kubron/commit/bcf9e68e2e3f44dd0f1dad2ed12a35ec7006258a) | feat: persist and inspect Desktop Autonomous Processor selection | Да |
+| [02c3cf1](https://github.com/24DSO-lab/kubron/commit/02c3cf1069312d4f5d09b1a76a8696079ae29825) | docs: clarify report-only head and CI validation scope | Да |
+| [f3aa5e3](https://github.com/24DSO-lab/kubron/commit/f3aa5e3b3d541329cd8e9d3d5c4bbfba136e1ec9) | docs: disclose report commit sign-off exceptions | Да |
+| [91f370f](https://github.com/24DSO-lab/kubron/commit/91f370f1f35eaea3cfe53ca0ed1f230aa7739519) | docs: record completed CI and Wails processor invocation | Нет |
+| [1e41d0f](https://github.com/24DSO-lab/kubron/commit/1e41d0fc8c7062fa8700bffe819edd968897e975) | docs: synchronize PR458 acceptance report and processor operations | Нет |
 
-Все перечисленные implementation-коммиты финальной стабилизации содержат обязательный trailer:
-
-`Signed-off-by: Vadim <vmilyash@mts.ru>`
-
-**Исключение по оформлению двух report-only коммитов:** `1e41d0f` и `91f370f` были опубликованы через GitHub Contents API без требуемого `Signed-off-by`. Это нарушение commit convention, не изменение исходного кода. Я не переписывал историю и не делал force-push; оба SHA оставлены явно отмеченными, чтобы не создавать ложного утверждения о sign-off. Последующий коммит этого исправления оформляется с обязательным trailer.
+Все новые implementation-коммиты этого этапа оформлены с trailer `Signed-off-by: Vadim <vmilyash@mts.ru>`. Ранее отмеченные report-only commits `1e41d0f` и `91f370f` в истории не переписывались; это исторические исключения commit convention из предыдущего этапа, не изменения кода. DCO job остаётся skipped по условию workflow; политика DCO не менялась.
 
 ## 3. Изменённые файлы PR
 
-Всего 99 файлов:
+Всего: **120 файлов**.
 
 <details>
-<summary>Полный перечень (99)</summary>
+<summary>Полный перечень файлов</summary>
 
+- `PR458_FINAL_ACCEPTANCE.md`
 - `docs-site/guide/desktop.md`
 - `docs-site/ru/guide/desktop.md`
 - `docs/adr/0040-targets-and-resource-scope.md`
 - `docs/adr/0072-autonomous-execution-and-desktop-parity.md`
 - `docs/trigger-production-readiness.md`
+- `frontend/src/components/Sidebar.vue`
+- `frontend/src/components/autonomy/DesktopAutonomousProvisioning.vue`
+- `frontend/src/components/credential/CredentialProvisioningPanel.vue`
+- `frontend/src/components/credential/DesktopProcessorProvisioningPanel.vue`
+- `frontend/src/components/views/ClusterSettings.vue`
+- `frontend/src/components/views/TechnicalIdentitiesView.vue`
 - `frontend/src/i18n/locales/cn/backend.json`
+- `frontend/src/i18n/locales/cn/settings.json`
+- `frontend/src/i18n/locales/cn/technicalIdentities.json`
 - `frontend/src/i18n/locales/en/backend.json`
+- `frontend/src/i18n/locales/en/settings.json`
+- `frontend/src/i18n/locales/en/technicalIdentities.json`
 - `frontend/src/i18n/locales/ru/backend.json`
+- `frontend/src/i18n/locales/ru/settings.json`
+- `frontend/src/i18n/locales/ru/technicalIdentities.json`
 - `internal/actioncatalog/builtin.go`
 - `internal/actioncatalog/builtin_test.go`
 - `internal/actioncatalog/catalog.go`
 - `internal/actioncatalog/types.go`
 - `internal/app/app.go`
+- `internal/app/app_authorization_admin.go`
 - `internal/app/app_autonomy.go`
 - `internal/app/app_autonomy_test.go`
 - `internal/app/app_controls.go`
 - `internal/app/app_desktop_controls.go`
+- `internal/app/app_desktop_credential_provisioning.go`
 - `internal/app/app_desktop_processor_authorization.go`
+- `internal/app/app_desktop_processor_authorization_test.go`
 - `internal/app/app_desktop_trigger_runtime.go`
 - `internal/app/app_desktop_trigger_runtime_test.go`
 - `internal/app/app_desktop_triggers.go`
+- `internal/app/app_identity_admin.go`
 - `internal/app/app_plan.go`
 - `internal/app/app_run_runtime.go`
 - `internal/app/d3_recording_audit_reader_test.go`
 - `internal/app/desktop_autonomous_composition.go`
+- `internal/app/desktop_autonomous_config.go`
+- `internal/app/desktop_autonomous_config_test.go`
 - `internal/app/desktop_autonomous_e2e_integration_test.go`
 - `internal/app/desktop_autonomous_evidence.go`
 - `internal/app/desktop_autonomous_evidence_test.go`
@@ -101,6 +155,7 @@
 - `internal/autonomy/controls_test.go`
 - `internal/autonomy/dispatch_controls.go`
 - `internal/autonomy/rollout.go`
+- `internal/credential/service.go`
 - `internal/identity/file.go`
 - `internal/pgstore/autonomous_plan_commit_test.go`
 - `internal/pgstore/plan.go`
@@ -132,6 +187,7 @@
 - `internal/run/guardrails/filestore/store.go`
 - `internal/run/guardrails/filestore/store_test.go`
 - `internal/run/step_outcome_hook.go`
+- `internal/server/contract_test.go`
 - `internal/server/methods.go`
 - `internal/store/filejournal/syncdir_windows.go`
 - `internal/store/phase3file/store.go`
@@ -145,7 +201,6 @@
 - `internal/trigger/worker_test.go`
 - `internal/webphase6/autonomous_permission_postgres_test.go`
 - `scripts/i18n-check.mjs`
-- `PR458_FINAL_ACCEPTANCE.md` (этот отчёт; report-only file)
 
 </details>
 
@@ -174,45 +229,31 @@
 
 ## 6. CI и автоматизированная проверка
 
-Полный набор implementation-проверок завершился успешно на `cf3a4a2e9df6b8da47df7f14166a9208b657c0ad` (ссылки ниже сохранены как историческое подтверждение). После report-only обновлений ветка достигла кодового HEAD `3536c6038304e47625f32c7b631e04537d6b5969`; актуальный набор workflow для него завершился следующим образом:
-
-| Workflow | Проверенный HEAD | Результат на момент синхронизации | Ссылка |
-|---|---|---:|---|
-| CI | `3536c6038304e47625f32c7b631e04537d6b5969` | success (20 jobs success, DCO skipped by workflow condition) | https://github.com/24DSO-lab/kubron/actions/runs/52324514398 |
-| E2E (Firefox, CSP) | `3536c6038304e47625f32c7b631e04537d6b5969` | success | https://github.com/24DSO-lab/kubron/actions/runs/52324514393 |
-| CodeQL | `3536c6038304e47625f32c7b631e04537d6b5969` | success | https://github.com/24DSO-lab/kubron/actions/runs/52324514346 |
-| Credential integration (Keycloak) | `3536c6038304e47625f32c7b631e04537d6b5969` | success | https://github.com/24DSO-lab/kubron/actions/runs/52324514545 |
-| Deploy docs to Cloudflare Pages | `3536c6038304e47625f32c7b631e04537d6b5969` | success | https://github.com/24DSO-lab/kubron/actions/runs/52324514447 |
-| Mirror to GitLab | `3536c6038304e47625f32c7b631e04537d6b5969` | success | https://github.com/24DSO-lab/kubron/actions/runs/52324505869 |
-
-Все шесть актуальных workflow выше завершились success на кодовом HEAD `3536c6038304e47625f32c7b631e04537d6b5969` (DCO job в CI пропущен по условию workflow). Этот HEAD содержит тот же implementation code, что и `cf3a4a2`; изменения между ними — только отчёт. Исторический полный зелёный набор на implementation HEAD:
+Все перечисленные workflow проверяли один и тот же кодовый HEAD `244f87dc893f6cc0f6d0a12b50f046e8dd7fed6c`. Итоговый CI завершился успешно. Restore check был повторён отдельно после временного таймаута загрузки GitHub action `actions/setup-go`; повтор завершился success.
 
 | Workflow | Результат | Ссылка |
 |---|---:|---|
-| CI | 21 jobs success, 1 skipped (DCO job по условию workflow) | https://github.com/24DSO-lab/kubron/actions/runs/52320757444 |
-| E2E (Firefox, CSP) | 2 jobs success | https://github.com/24DSO-lab/kubron/actions/runs/52320757235 |
-| CodeQL | 3 jobs success | https://github.com/24DSO-lab/kubron/actions/runs/52320757371 |
-| Credential integration (Keycloak) | 2 jobs success | https://github.com/24DSO-lab/kubron/actions/runs/52320757360 |
-| Deploy docs to Cloudflare Pages | success | https://github.com/24DSO-lab/kubron/actions/runs/52320757247 |
-| Mirror to GitLab | success | https://github.com/24DSO-lab/kubron/actions/runs/52320752523 |
+| CI | success; Go build/vet/test, race, Windows, PostgreSQL, frontend, lint, scheduler, dependency checks | https://github.com/24DSO-lab/kubron/actions/runs/52428461953 |
+| E2E (Firefox, CSP) | success | https://github.com/24DSO-lab/kubron/actions/runs/52428461907 |
+| CodeQL | success | https://github.com/24DSO-lab/kubron/actions/runs/52428461963 |
+| Credential integration (Keycloak) | success | https://github.com/24DSO-lab/kubron/actions/runs/52428461904 |
+| Deploy docs to Cloudflare Pages | success | https://github.com/24DSO-lab/kubron/actions/runs/52428462000 |
+| Mirror to GitLab | success | https://github.com/24DSO-lab/kubron/actions/runs/52428456012 |
 
-Состав CI, подтверждённый job results:
-- `gofmt`, `go vet`, build и полный `go test ./...` — success.
-- Go race detector — success.
-- Go Windows build — success.
-- golangci-lint — success.
-- PostgreSQL 16 migrations/integration и restore — success.
+DCO job был пропущен по условию workflow; это не failure и DCO policy не изменялась.
+
+Подтверждённые проверки:
+- `gofmt`, `go vet ./...`, build и полный `go test ./...` — success.
+- Go race detector, Go Windows build и golangci-lint — success.
+- PostgreSQL 16 migrations/integration, restore и backup/restore check — success.
 - Frontend tests, type-check, build; web frontend/server build — success.
 - Linux и Windows Desktop scheduler profiles — success.
-- govulncheck, npm audit/OSV, dependency licenses, license headers — success.
-- Playwright/kind, Argo CD/Flux, HA PostgreSQL, PostgreSQL teams, Firefox/CSP — success.
+- govulncheck, npm audit/OSV, dependency licenses и license headers — success.
+- Playwright/kind, Argo CD/Flux, HA PostgreSQL, PostgreSQL teams и Firefox/CSP — success.
 - Windows Credential Manager integration — success.
+- Keycloak OIDC/RBAC, password, refresh, PKCE и device flows — success.
 
-PostgreSQL integration tests, реально исполнявшиеся с PostgreSQL:
-- `TestPostgresAutonomousLocalPermissionDispatchEndToEnd` — PASS.
-- `TestPostgresAutonomousLocalPermissionExpiryWhileDispatchWaitsForRunLock` — PASS.
-
-Локальный запуск полного набора в отдельной среде в этом отчёте не заявляется; результаты выше — результаты CI.
+Локальный запуск полного набора в отдельной среде здесь не заявляется; результаты выше — результаты CI.
 
 ## 7. Положительные и отрицательные сценарии
 
@@ -262,7 +303,23 @@ PostgreSQL integration tests, реально исполнявшиеся с Postg
 | Binding revoked, credential Audit unknown/unavailable, Grant revoked, RBAC incomplete | `TestDesktopRunRuntimeD3NegativeBoundariesNeverDispatch` / subtests | PASS |
 | Missing/revoked/untrusted processor audit identity | `TestDesktopTriggerProcessorRequiresAuditedOrganizationServicePrincipal` / subtests | PASS |
 
-**Граница доказательств expiry:** PostgreSQL test явно доказывает истечение local `operate` LocalPermissionGrant во время ожидания Run lock. Receipt processing lease expiry отдельно покрыт fencing tests. В `TestDesktopAutonomousDenialMatrixNeverMutatesKubernetes` отдельного subtest для истёкшего именно processor processing Grant нет; поэтому он здесь не помечается как independently proven matrix case. Production revalidation описана в коде/документации, но это не заменяет отдельный acceptance test на истёкший processing Grant.
+**Expiry coverage:** отдельный тест `TestDesktopTriggerProcessingGrantRequiresActiveUnexpiredAuditedReservedScope` проверяет expired processing Grant, revoked Grant, неверные/дополнительные actions, team scope, отсутствие Critical Audit outcome и недоступность authorization store. PostgreSQL integration отдельно проверяет expiry local `operate` LocalPermissionGrant во время ожидания Run lock.
+
+### Desktop Processor provisioning и разделение полномочий
+
+| Сценарий | Проверяемый тест | Результат |
+|---|---|---:|
+| Wails методы экспортированы и прямой вызов без авторизованного администратора блокируется | `TestDesktopProcessorProvisioningWailsMethodsAreExportedAndRequirePermission` | PASS |
+| Создание Processor, exact local Organization identity, cluster-scoped processing Grant, сохранение выбора, restart status, ревизионный отзыв Grant и identity | `TestDesktopProcessorProvisioningUsesAuditedServicesAndStrictResourceScope` | PASS |
+| Некорректный cluster ID и некорректный/отсутствующий expiry отклоняются | `TestDesktopProcessorProvisioningUsesAuditedServicesAndStrictResourceScope` | PASS |
+| Истёкший/revoked Grant, неверное/дополнительное действие, team scope, отсутствующий Critical Audit outcome и недоступный store отклоняются | `TestDesktopTriggerProcessingGrantRequiresActiveUnexpiredAuditedReservedScope` | PASS |
+| Processor identity suspended/revoked не проходит worker validation | `TestDesktopTriggerProcessorRequiresAuditedOrganizationServicePrincipal` и identity-state subtests | PASS |
+| Все Processor provisioning методы запрещены Web RPC | `TestDesktopAutonomousProvisioningMethodsAreDeniedByWebRPC` | PASS |
+| Processor не получает Source Action/credential binding/LocalPermissionGrant; Source не получает Processor processing action/delegation | `TestDesktopProcessorProvisioningUsesAuditedServicesAndStrictResourceScope` | PASS |
+| Generic identity/grant/delegation APIs не могут создать/переименовать/изменить reserved Processor или выдать processing authority Source principal | `TestDesktopProcessorProvisioningUsesAuditedServicesAndStrictResourceScope` | PASS |
+| Source local `operate` создаётся и отзывается только в scope указанного Source principal | `TestDesktopProcessorProvisioningUsesAuditedServicesAndStrictResourceScope`, `TestDesktopAutonomousLocalPermissionIsRevalidated` | PASS |
+
+Frontend CI подтверждает тесты, type-check и сборку. Отдельный click-through UI E2E с упакованным Wails Desktop не выполнялся; реальный пользовательский workflow остаётся частью ручной приёмки ниже.
 
 ## 8. Доказательство отсутствия Kubernetes-мутаций в отрицательных сценариях
 
@@ -301,54 +358,41 @@ PostgreSQL integration tests, реально исполнявшиеся с Postg
 
 **Ограничение:** первый тест моделирует отказ worker после durable Run creation, но не убивает настоящий OS process. Второй тест — детерминированная fake API симуляция, а не outage настоящего Kubernetes cluster. Эти проверки не заявляются как доказательство поведения при физическом отключении питания или реальном сетевом partition.
 
-## 10. Настройка Desktop Processor
+## 10. Штатная настройка Desktop Processor и Source identity
 
-Подробная пользовательская инструкция находится в [Desktop guide](https://github.com/24DSO-lab/kubron/blob/3536c6038304e47625f32c7b631e04537d6b5969/docs-site/guide/desktop.md#desktop-autonomous-trigger-processing).
+Подробные инструкции доступны в [английском Desktop guide](https://github.com/24DSO-lab/kubron/blob/feat/desktop-autonomous-parity/docs-site/guide/desktop.md#desktop-autonomous-trigger-processing) и [русском Desktop guide](https://github.com/24DSO-lab/kubron/blob/feat/desktop-autonomous-parity/docs-site/ru/guide/desktop.md#автономная-обработка-trigger-в-desktop-расширенная-настройка).
 
-1. Подписанный в Desktop локальный администратор с разрешением Cluster management создаёт реальный активный ServicePrincipal, принадлежащий Organization `local` (без Team owner), через audited Wails method `CreateDesktopTriggerProcessorPrincipal(mutationID)`.
-2. Сохранить выданный principal ID. Создать cluster-scoped processing Grant для зарезервированной Trigger processing operation/action через `CreateDesktopTriggerProcessingGrant(principalID, clusterID, expiresAt, mutationID)`; использовать реальный cluster ID и future RFC3339 expiry.
-3. Source execution principal — отдельная identity. Для него требуются отдельные Action-specific Grant, credential binding и краткоживущий local `operate` LocalPermissionGrant через `CreateDesktopLocalPermissionGrant(sourcePrincipalID, clusterID, expiresAt, mutationID)`.
-4. Установить `KUBRON_DESKTOP_TRIGGER_PROCESSOR_PRINCIPAL_ID` в окружении, наследуемом процессом Kubron, равным фактически выданному principal ID.
-   - PowerShell: `$env:KUBRON_DESKTOP_TRIGGER_PROCESSOR_PRINCIPAL_ID = "<returned-principal-id>"`
-   - POSIX shell: `export KUBRON_DESKTOP_TRIGGER_PROCESSOR_PRINCIPAL_ID="<returned-principal-id>"`
-5. Полностью завершить и перезапустить Desktop. Изменение env var не подхватывается уже работающим process.
-6. Проверить startup logs. При отсутствии/некорректности/untrusted principal worker не запускается; ожидаемое диагностическое сообщение: `Desktop Trigger processing is disabled; trusted processor composition is unavailable`.
-7. Отдельно настроить и проверить Kubernetes RBAC/Authorization API для identity, используемой Scale client. Kubron local `operate` grant не является Kubernetes RBAC.
-8. Для отзыва использовать audited CAS methods `RevokeDesktopTriggerProcessorPrincipal`, `RevokeDesktopTriggerProcessingGrant`, `RevokeDesktopLocalPermissionGrant` с resource ID, актуальной expected revision и уникальным mutation ID. Source Action Grant и credential binding отзываются через соответствующие authorization/credential flows.
+### Processor — штатный UI workflow
 
-### Штатный вызов методов без Settings UI
+1. Запустить поставляемый **Kubron Desktop**, войти локальным администратором с правом **Cluster management** и открыть **Technical identities** в нижней части бокового меню.
+2. В панели **Desktop Autonomous Processor** нажать **Create Processor identity**. Приложение создаёт реальный активный ServicePrincipal в Organization `local` без Team owner через audited Identity service.
+3. Выбрать созданную identity, локальный Organization cluster и будущий expiry; нажать **Create processing grant**. Grant содержит только зарезервированные Trigger processing operation/action и ровно один кластер.
+4. Нажать **Use selected Processor**. Выбор сохраняется в управляемой приложением Desktop-конфигурации. Не нужно редактировать файлы, environment, DevTools, curl или временные frontend-сборки.
+5. Полностью закрыть и перезапустить Desktop. Панель различает сохранённую и фактически активную identity и сообщает, требуется ли перезапуск.
+6. После перезапуска обновить панель: проверить активный Processor, состояние Trigger worker, причину остановки и processing Grants (state, expiry, revision).
+7. Для отзыва нажать **Revoke grant** или **Revoke identity** и подтвердить действие. Операции используют актуальную revision, уникальный mutation ID и audited application services.
 
-Методы находятся на `app.App`, а корневая Wails-оболочка `main.App` в `main.go` встраивает этот тип и передаётся в `wails.Run(Bind: ...)`. Поэтому desktop runtime публикует их через **нативные Wails bindings** (генерируемый модуль `frontend/wailsjs/go/main/App`, runtime namespace `window.go.main.App`). Это не Web RPC: `internal/server/methods.go` намеренно относит все шесть методов создания/отзыва Processor и grants к `deniedMethods`.
+`KUBRON_DESKTOP_TRIGGER_PROCESSOR_PRINCIPAL_ID` остаётся необязательным deployment override. При его наличии он имеет приоритет над сохранённым UI-выбором и отображается как configured/active mismatch. Для обычной настройки оставлять его unset.
 
-Из доверенного frontend-контекста запущенного Kubron Desktop вызов выглядит так (пользователь должен быть авторизован локальным администратором с Cluster management):
+### Source execution identity — отдельный workflow
 
-```javascript
-const mutationID = crypto.randomUUID();
-const processor = await window.go.main.App.CreateDesktopTriggerProcessorPrincipal(mutationID);
-// Сохранить processor.ID; создать processing grant для реального cluster ID:
-const grant = await window.go.main.App.CreateDesktopTriggerProcessingGrant(
-  processor.ID, clusterID, expiresAtRFC3339, crypto.randomUUID()
-);
-// После проверки результата задать KUBRON_DESKTOP_TRIGGER_PROCESSOR_PRINCIPAL_ID
-// и полностью перезапустить Kubron.
-```
+Source principal не является Processor. В том же экране **Technical identities** выбрать отдельную Source ServicePrincipal и настроить:
+- cluster binding;
+- credential через существующий **Credential setup** flow;
+- Source Action Grant (текущий Desktop allowlist UI предоставляет только проверенный Deployment Scale Action);
+- краткоживущий локальный `operate` LocalPermissionGrant.
 
-Отзыв — по точному ID и текущей revision, с новым уникальным mutation ID:
+Source identity не получает Trigger processing authority. Processor не получает Source Action, credential binding или local `operate`. Серверные application checks повторяют эти ограничения; generic identity/grant/delegation APIs блокируют попытки пересечения полномочий.
 
-```javascript
-await window.go.main.App.RevokeDesktopTriggerProcessingGrant(
-  grant.ID, grant.Revision, crypto.randomUUID()
-);
-await window.go.main.App.RevokeDesktopTriggerProcessorPrincipal(
-  processor.ID, processor.Revision, crypto.randomUUID()
-);
-```
+### Lifecycle и security boundaries
 
-Аналогично вызываются `CreateDesktopLocalPermissionGrant(principalID, clusterID, expiresAtRFC3339, mutationID)` и `RevokeDesktopLocalPermissionGrant(id, expectedRevision, mutationID)`. Перед отзывом нужно получить актуальные ID/revision; не использовать revision из старого состояния. Ошибки/результаты вызова следует обработать и проверить в Critical Audit.
-
-**Ограничение интерфейса:** сейчас в поставляемом приложении нет Settings UI, CLI-команды или отдельного admin provisioning экрана. Следовательно, Wails binding — штатный технический интерфейс для desktop frontend, но готового пользовательского admin workflow для вызова этих методов пока нет. Не вызывать их через Web RPC, HTTP/curl или редактирование файлов. До появления dedicated UI вызов возможен только из доверенного локального Wails frontend-контекста (например, временного локального admin-компонента/сборки); DevTools console не является документированным административным интерфейсом. Это ограничение нужно учитывать при ручной приёмке.
-
-Не редактировать File-backed identity/authorization records вручную. В приложении пока нет отдельной Settings screen или processor health panel; provisioning требует доверенного Wails frontend-вызова и диагностируется по startup logs. Grant/identity state revalidates at operation boundaries; изменение env var требует полного restart.
+- Панель и credential/Source grant/local permission controls доступны только в native Desktop. Web UI скрывает эти элементы, а административные Wails methods явно запрещены Web RPC в `internal/server/methods.go`.
+- Processor worker не запускается с отсутствующей, неизвестной, suspended, revoked или не прошедшей Critical Audit identity, либо без активного неистёкшего processing Grant.
+- Изменение сохранённого Processor требует полного перезапуска Desktop. Если Grant был выдан после того, как текущий процесс уже не смог собрать worker, панель сообщает о требуемом restart.
+- Отзыв последнего действующего processing Grant останавливает worker. Отзыв identity останавливает worker.
+- Processor Grant не заменяет Source Action Grant, локальный `operate` не заменяет Kubernetes RBAC.
+- Перед Scale остаются обязательными независимая Kubernetes Authorization API проверка, typed ActionPreflight, Critical Audit и reviewer approval. Processor не может одобрить собственный Plan; fallback на интерактивного пользователя отсутствует.
+- Desktop остаётся автономным: worker и Run Engine работают в процессе Desktop; Kubron Web Server/daemon не требуется.
 
 ## 11. Ограничения автоматизированных тестов
 
@@ -356,35 +400,38 @@ await window.go.main.App.RevokeDesktopTriggerProcessorPrincipal(
 - Unknown outcome — fake Kubernetes API, не реальный кластерный outage.
 - Нет доказательства поведения при power loss, filesystem corruption или сетевом partition на реальном кластере.
 - CI не может подтвердить реальные production identities, реальные grants, credential binding, Kubernetes RBAC или организационные настройки конкретного пользователя.
-- Нет отдельного автоматизированного subtest на истёкший именно processor processing Grant в denial matrix; это явно отмечено выше.
-- Нет dedicated Desktop Settings UI/health panel для provisioning/status processor.
+- Frontend CI проверяет tests/type-check/build, но не заменяет click-through приёмку упакованного Wails Desktop и системных диалогов.
 - Полный Go и PostgreSQL прогон подтверждён CI; отдельный локальный прогон в этом отчёте не заявлен.
 
 ## 12. Точный чек-лист ручной приёмки
 
-- [ ] В непроизводственной Organization `local` создать настоящий processor ServicePrincipal через audited Wails method; убедиться, что он active и не имеет Team owner.
-- [ ] Создать processor processing Grant с минимально необходимым scope, реальным cluster ID и конечным expiry; сохранить ID/revision.
-- [ ] Создать отдельный Source execution principal, его Action-specific Grant, credential binding и короткоживущий local `operate` LocalPermissionGrant.
-- [ ] Настроить `KUBRON_DESKTOP_TRIGGER_PROCESSOR_PRINCIPAL_ID` в окружении Desktop и полностью перезапустить приложение.
-- [ ] Проверить startup diagnostics для unset, malformed, unknown и revoked/suspended processor identity.
+- [ ] В непроизводственном Kubron Desktop войти локальным администратором с Cluster management и открыть **Technical identities**.
+- [ ] Создать Processor identity; проверить Organization `local`, отсутствие Team owner, active state и отображение revision.
+- [ ] Создать processing Grant для реального local cluster с future expiry; проверить точное действие, scope, revision и expiry в панели.
+- [ ] Сохранить Processor selection, полностью закрыть Desktop, запустить снова; проверить configured ID = active ID и worker status/reason.
+- [ ] Убедиться, что worker не запускается при unset/invalid/unknown/suspended/revoked Processor или отсутствующем/expired/revoked processing Grant.
+- [ ] Создать отдельный Source execution principal; настроить binding, credential, Scale Action Grant и краткоживущий local `operate`.
+- [ ] Убедиться, что UI не предлагает Source credentials/Action/operate для Processor и не позволяет выдать Processor processing Grant Source identity.
+- [ ] Убедиться, что Processor provisioning, credential и local-grant controls отсутствуют в Web UI; прямые Web RPC вызовы административных методов отклоняются.
 - [ ] Запустить один разрешённый Scale flow в тестовом кластере; подтвердить независимый Kubernetes Authorization API check, typed preflight, Critical Audit и reviewer approval.
-- [ ] Убедиться, что processor principal не может одобрить собственный Plan; approval выполняет отдельный reviewer.
-- [ ] Отозвать processing Grant и повторить Trigger; проверить fail-closed и отсутствие Kubernetes mutation.
-- [ ] Дождаться expiry processing Grant и отдельно проверить отказ receipt processing; этот ручной пункт закрывает пробел отдельного expiry subtest.
-- [ ] Отозвать Source Action Grant и local `operate` grant по отдельности; проверить отказ execution.
-- [ ] Проверить Kubernetes RBAC deny, Authorization API unavailable и неполный ответ на реальном non-production cluster; подтвердить отсутствие изменения Deployment.
+- [ ] Убедиться, что Processor не может одобрить собственный Plan.
+- [ ] Отозвать processing Grant из панели; проверить остановку worker/deny следующего Trigger и отсутствие Kubernetes mutation.
+- [ ] Отозвать Processor identity; проверить диагностику и отсутствие fallback на интерактивного пользователя.
+- [ ] Отозвать Source Action Grant и local `operate` по отдельности; проверить отказ execution.
+- [ ] Проверить реальный Kubernetes RBAC deny, Authorization API unavailable и неполный ответ на non-production cluster; подтвердить отсутствие изменения Deployment.
 - [ ] Изменить Target UID/replicas или policy/rollout revision между Plan commit и dispatch; убедиться в отказе до mutation.
 - [ ] Воспроизвести ambiguous Kubernetes response/readback failure; проверить Unknown и запрет повторного Trigger/Runner.
-- [ ] Завершить процесс Desktop в момент receipt processing и проверить recovery после реального process restart на тестовом окружении.
+- [ ] Завершить процесс Desktop во время receipt processing и проверить recovery после реального process restart на тестовом окружении.
 - [ ] Проверить Windows packaged Desktop startup/shutdown и поведение OS session lock отдельно от Kubron sign-out.
-- [ ] Проверить отзыв всех временных grants и credentials после завершения тестов.
+- [ ] После приёмки отозвать временные grants и credentials.
 
 ## 13. Итог
 
 **ГОТОВО К РУЧНОЙ ПРИЁМКЕ.**
 
-Основание: implementation HEAD `cf3a4a2e9df6b8da47df7f14166a9208b657c0ad` и кодовый HEAD `3536c6038304e47625f32c7b631e04537d6b5969` прошли полный CI; между ними изменялся только отчёт. Актуальные ссылки и результаты CI приведены в разделе 6. Архитектурные ограничения и отрицательные сценарии покрыты проверяемыми тестами; ограничения тестовой симуляции явно раскрыты.
+Основание: кодовый HEAD `244f87dc893f6cc0f6d0a12b50f046e8dd7fed6c` прошёл полный CI, E2E Firefox/CSP, CodeQL, Keycloak integration, docs deployment и GitLab mirror. Restore check после временного timeout загрузки `actions/setup-go` был повторён и завершился success. Полные ссылки и job results приведены в разделе 6.
 
-Это не означает production acceptance: ручные проверки реальных identities/grants, Kubernetes RBAC, packaged Desktop, session behavior и реального process termination остаются обязательными.
+Это не означает production acceptance: ручные проверки реального администраторского workflow, packaged Desktop, реальных identities/grants, Kubernetes RBAC, session behavior и реального process termination остаются обязательными.
 
 PR #458 оставлен **Draft**, открыт против `refactor`. Merge не выполнялся. Issues не изменялись.
+
