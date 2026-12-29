@@ -21,3 +21,19 @@ describe('summarizeAutonomyConfiguration', () => {
     expect(summarizeAutonomyConfiguration(null)).toEqual({ activePolicies: 0, activeProfiles: 0, activeBindings: 0, unresolvedBindings: 0, bindings: [] })
   })
 })
+
+describe('summarizeAuthorizationGrants', () => {
+  it('distinguishes expiry, revocation and stale principal revision state', async () => {
+    const { summarizeAuthorizationGrants } = await import('./autonomousReadiness')
+    const now = Date.parse('2026-12-29T00:00:00Z')
+    const result = summarizeAuthorizationGrants([
+      { ID: 'valid', State: 'active', ExpiresAt: '2027-01-20T00:00:00Z', principalID: 'svc-a', principalState: 'active' },
+      { ID: 'soon', State: 'active', ExpiresAt: '2027-01-02T00:00:00Z', principalID: 'svc-b', principalState: 'active' },
+      { ID: 'expired', State: 'active', ExpiresAt: '2026-12-28T00:00:00Z', principalID: 'svc-c', principalState: 'active' },
+      { ID: 'revoked', State: 'revoked', ExpiresAt: '2027-02-01T00:00:00Z', principalID: 'svc-d', principalState: 'active' },
+      { ID: 'inactive', State: 'active', ExpiresAt: '2027-02-01T00:00:00Z', principalID: 'svc-e', principalState: 'revoked' },
+    ], now)
+    expect(result).toMatchObject({ unexpired: 1, expiringSoon: 1, expired: 1, revoked: 1, unknown: 1 })
+    expect(result.items.map(item => item.status)).toEqual(['unexpired', 'expiring-soon', 'expired', 'revoked', 'principal-inactive'])
+  })
+})

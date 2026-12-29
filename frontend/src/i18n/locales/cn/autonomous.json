@@ -54,7 +54,14 @@
     "unresolvedBindings": "没有有效配置档案的有效绑定",
     "profile": "配置档案",
     "noBindings": "此所有者范围尚未配置配置档案绑定。",
-    "authorizationUnknown": "此处不会评估执行授权。当前 Web 读取 API 不提供 Action Grant 或 LocalPermissionGrant 到期时间、凭据有效性、Kubernetes RBAC 或 dispatch 可用性。请将这些前提视为未知；服务器会在执行前重新验证。"
+    "authorizationUnknown": "此处不会评估执行授权。当前 Web 读取 API 不提供 Action Grant 或 LocalPermissionGrant 到期时间、凭据有效性、Kubernetes RBAC 或 dispatch 可用性。请将这些前提视为未知；服务器会在执行前重新验证。",
+    "grantExpiryTitle": "Action Grant 到期情况（仅元数据）",
+    "grantsUnexpired": "未到期",
+    "grantsExpiring": "将在 7 天内到期",
+    "grantsExpired": "已到期",
+    "grantsRevoked": "已撤销",
+    "expiresAt": "到期时间",
+    "noGrants": "此所有者范围内的技术身份没有返回 Action Grant。"
   },
   "policies": {
     "title": "策略",

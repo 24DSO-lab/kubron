@@ -21,3 +21,51 @@ export function summarizeAutonomyConfiguration(configuration: ConfigurationLike)
     bindings: rows,
   }
 }
+
+export interface AuthorizationGrantDiagnostic {
+  id: string
+  principalID: string
+  principalState: string
+  state: string
+  expiresAt: string
+  status: 'unexpired' | 'expiring-soon' | 'expired' | 'revoked' | 'principal-inactive' | 'unknown'
+}
+export interface AuthorizationGrantSummary {
+  unexpired: number
+  expiringSoon: number
+  expired: number
+  revoked: number
+  unknown: number
+  items: AuthorizationGrantDiagnostic[]
+}
+export function summarizeAuthorizationGrants(grants: Array<Record<string, unknown>>, nowMs: number): AuthorizationGrantSummary {
+  const items = grants.map(grant => {
+    const rawExpiry = String(field(grant, 'ExpiresAt', 'expiresAt') ?? '')
+    const expiry = Date.parse(rawExpiry)
+    const state = String(field(grant, 'State', 'state') ?? 'unknown')
+    const principalState = String(grant.principalState ?? 'unknown')
+    let status: AuthorizationGrantDiagnostic['status'] = 'unknown'
+    if (state === 'revoked') status = 'revoked'
+    else if (state !== 'active' || !Number.isFinite(expiry)) status = 'unknown'
+    else if (principalState !== 'active') status = 'principal-inactive'
+    else if (nowMs >= expiry) status = 'expired'
+    else if (expiry - nowMs <= 7 * 24 * 60 * 60 * 1000) status = 'expiring-soon'
+    else status = 'unexpired'
+    return {
+      id: String(field(grant, 'ID', 'id') ?? ''),
+      principalID: String(grant.principalID ?? ''),
+      principalState,
+      state,
+      expiresAt: rawExpiry,
+      status,
+    }
+  })
+  return {
+    unexpired: items.filter(item => item.status === 'unexpired').length,
+    expiringSoon: items.filter(item => item.status === 'expiring-soon').length,
+    expired: items.filter(item => item.status === 'expired').length,
+    revoked: items.filter(item => item.status === 'revoked').length,
+    unknown: items.filter(item => item.status === 'unknown' || item.status === 'principal-inactive').length,
+    items,
+  }
+}

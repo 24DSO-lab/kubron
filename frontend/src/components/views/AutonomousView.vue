@@ -54,6 +54,26 @@
           </li>
         </ul>
         <p v-else class="hint">{{ t('autonomous.overview.noBindings') }}</p>
+        <section class="autonomous-subsections">
+          <h5>{{ t('autonomous.overview.grantExpiryTitle') }}</h5>
+          <div v-if="authorizationDiagnosticsBusy" class="hint">{{ t('autonomous.loading') }}</div>
+          <template v-else-if="!authorizationDiagnosticsError">
+            <div class="autonomous-summary">
+              <div class="autonomous-stat"><strong>{{ grantSummary.unexpired }}</strong><span>{{ t('autonomous.overview.grantsUnexpired') }}</span></div>
+              <div class="autonomous-stat"><strong>{{ grantSummary.expiringSoon }}</strong><span>{{ t('autonomous.overview.grantsExpiring') }}</span></div>
+              <div class="autonomous-stat"><strong>{{ grantSummary.expired }}</strong><span>{{ t('autonomous.overview.grantsExpired') }}</span></div>
+              <div class="autonomous-stat"><strong>{{ grantSummary.revoked }}</strong><span>{{ t('autonomous.overview.grantsRevoked') }}</span></div>
+            </div>
+            <ul v-if="grantSummary.items.length" class="autonomous-list">
+              <li v-for="grant in grantSummary.items" :key="grant.id">
+                <strong>{{ grant.id }} · {{ grant.status }}</strong>
+                <span>{{ grant.principalID }} · {{ t('autonomous.overview.expiresAt') }}: {{ grant.expiresAt || t('autonomous.unknown') }}</span>
+              </li>
+            </ul>
+            <p v-else class="hint">{{ t('autonomous.overview.noGrants') }}</p>
+          </template>
+          <p v-else class="notice notice-pending">{{ authorizationDiagnosticsError }}</p>
+        </section>
         <p class="notice notice-pending">{{ t('autonomous.overview.authorizationUnknown') }}</p>
       </section>
       <h4>{{ t('autonomous.overview.policyCeilings') }}</h4>
@@ -461,7 +481,7 @@ import { useI18n } from 'vue-i18n'
 import { callApp, type AppMethodArgs } from '../../platform/api'
 import { errorText } from '../../composables/errorText'
 import { can } from '../../composables/useAuth'
-import { summarizeAutonomyConfiguration } from './autonomousReadiness'
+import { summarizeAutonomyConfiguration, summarizeAuthorizationGrants } from './autonomousReadiness'
 import { Perm } from '../../types/auth'
 
 interface OwnerOption { kind: string; orgId: string; teamId?: string }
@@ -496,6 +516,10 @@ const owners = ref<OwnerOption[]>([])
 const selectedOwnerKey = ref('')
 const configuration = ref<Configuration | null>(null)
 const readiness = computed(() => summarizeAutonomyConfiguration(configuration.value))
+const authorizationGrants = ref<Array<Record<string, any>>>([])
+const authorizationDiagnosticsBusy = ref(false)
+const authorizationDiagnosticsError = ref('')
+const grantSummary = computed(() => summarizeAuthorizationGrants(authorizationGrants.value, Date.now()))
 const editing = ref<{ id?: string; revision?: number; constraints?: Record<string, any> } | null>(null)
 const form = reactive({ scopeKind: 'organization', clusterId: '', modeCeiling: 'observe', maxRisk: 0, requireVerification: true, requireRecovery: true, requireAudit: true, advancedJSON: '{}' })
 const profileEditing = ref<{ id?: string; revision?: number; constraints?: Record<string, any> } | null>(null)
@@ -586,10 +610,42 @@ async function loadOwners() {
 async function ownerChanged() {
   beginTargetGroupCreate()
   await loadConfiguration()
+  await loadAuthorizationDiagnostics()
   await loadRuns()
   await loadTargetGroups()
   await loadTriggerSources()
   if (tab.value === 'audit') await loadCriticalAudit()
+}
+async function loadAuthorizationDiagnostics() {
+  const owner = selectedOwner.value
+  authorizationGrants.value = []
+  authorizationDiagnosticsError.value = ''
+  if (!owner) return
+  authorizationDiagnosticsBusy.value = true
+  try {
+    const principals = await callApp('ListTechnicalIdentities', {
+      Kind: owner.kind, OrgID: owner.orgId, TeamID: owner.teamId ?? '',
+    }) as Array<Record<string, any>>
+    const batches = await Promise.all(principals.map(async principal => {
+      const grants = await callApp('ListTechnicalIdentityGrants', {
+        Kind: principal.Kind ?? principal.kind,
+        ID: principal.ID ?? principal.id,
+        OrgID: principal.OrgID ?? principal.orgId,
+        TeamID: principal.TeamID ?? principal.teamId ?? '',
+      }) as Array<Record<string, any>>
+      return grants.map(grant => ({
+        ...grant,
+        principalID: principal.ID ?? principal.id ?? '',
+        principalState: principal.State ?? principal.state ?? 'unknown',
+      }))
+    }))
+    authorizationGrants.value = batches.flat()
+  } catch (e) {
+    authorizationGrants.value = []
+    authorizationDiagnosticsError.value = errorText(e)
+  } finally {
+    authorizationDiagnosticsBusy.value = false
+  }
 }
 async function loadConfiguration() {
   if (!selectedOwner.value) { configuration.value = null; return }
@@ -601,7 +657,7 @@ async function loadConfiguration() {
 }
 async function refresh() {
   loading.value = true; error.value = ''
-  try { await loadOwners(); await loadConfiguration(); await loadRuns(); await loadTargetGroups(); await loadTriggerSources(); if (tab.value === 'audit') await loadCriticalAudit() } catch (e) { error.value = errorText(e) }
+  try { await loadOwners(); await loadConfiguration(); await loadAuthorizationDiagnostics(); await loadRuns(); await loadTargetGroups(); await loadTriggerSources(); if (tab.value === 'audit') await loadCriticalAudit() } catch (e) { error.value = errorText(e) }
   finally { loading.value = false }
 }
 function selectTab(next: (typeof tabs)[number]['id']) {
