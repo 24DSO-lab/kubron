@@ -39,6 +39,19 @@ func (b *localPermissionListBackend) ListLocalPermissionGrants(_ context.Context
 	return out, nil
 }
 
+func (b *localPermissionListBackend) ListLocalPermissionGrantsByOwnerScope(_ context.Context, orgID, _ string) ([]LocalPermissionGrant, error) {
+	if b.err != nil {
+		return nil, b.err
+	}
+	out := make([]LocalPermissionGrant, 0, len(b.grants))
+	for _, grant := range b.grants {
+		if grant.Principal.OrgID == orgID {
+			out = append(out, grant)
+		}
+	}
+	return out, nil
+}
+
 func (b *localPermissionListBackend) RevokeLocalPermissionGrant(context.Context, string, uint64, string, string) (LocalPermissionGrant, error) {
 	return LocalPermissionGrant{}, ErrUnavailable
 }
@@ -75,6 +88,14 @@ func (a *localPermissionListAdmin) AuthorizeLocalPermissionGrant(_ context.Conte
 
 func (a *localPermissionListAdmin) AuthorizeLocalPermissionOwnerScope(_ context.Context, _ identity.ActorRef, _ identity.PrincipalRef, ownerTeamID string) error {
 	a.calls = append(a.calls, "scope:"+ownerTeamID)
+	if a.deniedCluster != "" && ownerTeamID == a.deniedCluster {
+		return identity.ErrForbidden
+	}
+	return nil
+}
+
+func (a *localPermissionListAdmin) AuthorizeLocalPermissionOrganizationOwnerScope(_ context.Context, _ identity.ActorRef, orgID, ownerTeamID string) error {
+	a.calls = append(a.calls, "org-scope:"+orgID+":"+ownerTeamID)
 	if a.deniedCluster != "" && ownerTeamID == a.deniedCluster {
 		return identity.ErrForbidden
 	}
@@ -164,5 +185,43 @@ func TestListLocalPermissionGrantsAuthorizesEmptyOwnerScope(t *testing.T) {
 	}
 	if len(admin.calls) != 1 || admin.calls[0] != "scope:team-secret" {
 		t.Fatalf("scope authorization calls = %#v", admin.calls)
+	}
+}
+
+
+func TestListLocalPermissionGrantsForOwnerScopeUsesCurrentOwnerAndAuthorizesEmptyScope(t *testing.T) {
+	backend := &localPermissionListBackend{grants: []LocalPermissionGrant{
+		localPermissionListGrant("grant-a", "cluster-a", "team-old"),
+		localPermissionListGrant("grant-b", "cluster-b", "team-b"),
+		localPermissionListGrant("grant-org", "cluster-org", ""),
+	}}
+	owners := localPermissionListOwners{facts: map[string]TargetFacts{
+		"cluster-a":   {OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-a"},
+		"cluster-b":   {OrgID: "org-a", OwnerKind: identity.OwnerTeam, TeamID: "team-b"},
+		"cluster-org": {OrgID: "org-a", OwnerKind: identity.OwnerOrganization},
+	}}
+	admin := &localPermissionListAdmin{}
+	svc := &Service{localPermissions: backend, localAdmin: admin, owners: owners}
+	actor := identity.ActorRef{Kind: identity.ActorUser, ID: "user-a"}
+	got, err := svc.ListLocalPermissionGrantsForOwnerScope(context.Background(), ListLocalPermissionGrantOwnerScopeRequest{
+		Actor: actor, OrgID: "org-a", OwnerTeamID: "team-a",
+	})
+	if err != nil || len(got) != 1 || got[0].ID != "grant-a" {
+		t.Fatalf("Team A owner-scope list = %#v, %v; want only current Team A grant", got, err)
+	}
+	if len(admin.calls) != 2 || admin.calls[0] != "org-scope:org-a:team-a" || admin.calls[1] != "cluster-a:read" {
+		t.Fatalf("authorization calls = %#v; want scope preauthorization and per-grant authorization", admin.calls)
+	}
+
+	denied := &localPermissionListAdmin{deniedCluster: "team-empty"}
+	emptySvc := &Service{localPermissions: backend, localAdmin: denied, owners: owners}
+	empty, err := emptySvc.ListLocalPermissionGrantsForOwnerScope(context.Background(), ListLocalPermissionGrantOwnerScopeRequest{
+		Actor: actor, OrgID: "org-a", OwnerTeamID: "team-empty",
+	})
+	if !errors.Is(err, ErrForbidden) || empty != nil {
+		t.Fatalf("empty unauthorized Team scope = %#v, %v; want nil result and forbidden", empty, err)
+	}
+	if len(denied.calls) != 1 || denied.calls[0] != "org-scope:org-a:team-empty" {
+		t.Fatalf("empty scope authorization calls = %#v", denied.calls)
 	}
 }
