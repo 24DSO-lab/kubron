@@ -42,11 +42,10 @@ type CreateLocalPermissionGrantRequest struct {
 	MutationID string
 }
 
-
 type ListLocalPermissionGrantRequest struct {
-	Actor        identity.ActorRef
-	Principal    identity.PrincipalRef
-	OwnerTeamID  string
+	Actor       identity.ActorRef
+	Principal   identity.PrincipalRef
+	OwnerTeamID string
 }
 
 // ListLocalPermissionGrants returns a complete list for one current cluster-owner scope.
