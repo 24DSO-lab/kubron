@@ -223,5 +223,8 @@
     "observe": "Observe",
     "assisted": "Assisted",
     "autonomous": "Autonomous"
-  }
+  },
+  "advancedConstraints": "Advanced constraints (JSON)",
+  "advancedConstraintsHelp": "Optional full constraints object. Use this to configure allowed/denied Actions, required approvals, budgets and time-window rules. The mode, risk and evidence controls above remain authoritative for their fields.",
+  "invalidConstraintsJSON": "Advanced constraints must be a valid JSON object."
 }

@@ -223,5 +223,8 @@
     "observe": "观察",
     "assisted": "辅助",
     "autonomous": "自主"
-  }
+  },
+  "advancedConstraints": "高级约束（JSON）",
+  "advancedConstraintsHelp": "可选的完整约束对象。可在此配置允许/拒绝的 Action、必需审批、预算和时间窗口规则。上方的模式、风险和证据控件仍负责对应字段。",
+  "invalidConstraintsJSON": "高级约束必须是有效的 JSON 对象。"
 }

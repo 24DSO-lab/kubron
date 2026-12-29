@@ -138,6 +138,11 @@
         <label class="autonomous-check"><input v-model="form.requireRecovery" type="checkbox" /><span>{{ t('autonomous.policies.requireRecovery') }}</span></label>
         <label class="autonomous-check"><input v-model="form.requireAudit" type="checkbox" /><span>{{ t('autonomous.policies.requireAudit') }}</span></label>
         <p class="hint">{{ t('autonomous.policies.modeIsCeiling') }}</p>
+        <details class="autonomous-advanced">
+          <summary>{{ t('autonomous.advancedConstraints') }}</summary>
+          <p class="hint">{{ t('autonomous.advancedConstraintsHelp') }}</p>
+          <textarea v-model="form.advancedJSON" class="form-input autonomous-selector-editor" rows="12" spellcheck="false" />
+        </details>
         <div class="actions">
           <button class="btn" type="submit" :disabled="busy || !canManagePolicies">{{ t('autonomous.save') }}</button>
           <button class="btn btn-secondary" type="button" :disabled="busy" @click="editing = null">{{ t('autonomous.cancel') }}</button>
@@ -163,6 +168,11 @@
           <label class="autonomous-check"><input v-model="profileForm.requireVerification" type="checkbox" /><span>{{ t('autonomous.policies.requireVerification') }}</span></label>
           <label class="autonomous-check"><input v-model="profileForm.requireRecovery" type="checkbox" /><span>{{ t('autonomous.policies.requireRecovery') }}</span></label>
           <label class="autonomous-check"><input v-model="profileForm.requireAudit" type="checkbox" /><span>{{ t('autonomous.policies.requireAudit') }}</span></label>
+          <details class="autonomous-advanced">
+            <summary>{{ t('autonomous.advancedConstraints') }}</summary>
+            <p class="hint">{{ t('autonomous.advancedConstraintsHelp') }}</p>
+            <textarea v-model="profileForm.advancedJSON" class="form-input autonomous-selector-editor" rows="12" spellcheck="false" />
+          </details>
           <div class="actions"><button class="btn" type="submit" :disabled="busy || !canManagePolicies">{{ t('autonomous.save') }}</button><button class="btn btn-secondary" type="button" @click="profileEditing = null">{{ t('autonomous.cancel') }}</button></div>
         </form>
         <h4>{{ t('autonomous.bindings.title') }}</h4>
@@ -354,9 +364,9 @@ const owners = ref<OwnerOption[]>([])
 const selectedOwnerKey = ref('')
 const configuration = ref<Configuration | null>(null)
 const editing = ref<{ id?: string; revision?: number; constraints?: Record<string, any> } | null>(null)
-const form = reactive({ scopeKind: 'organization', clusterId: '', modeCeiling: 'observe', maxRisk: 0, requireVerification: true, requireRecovery: true, requireAudit: true })
+const form = reactive({ scopeKind: 'organization', clusterId: '', modeCeiling: 'observe', maxRisk: 0, requireVerification: true, requireRecovery: true, requireAudit: true, advancedJSON: '{}' })
 const profileEditing = ref<{ id?: string; revision?: number; constraints?: Record<string, any> } | null>(null)
-const profileForm = reactive({ modeCeiling: 'observe', maxRisk: 0, requireVerification: true, requireRecovery: true, requireAudit: true })
+const profileForm = reactive({ modeCeiling: 'observe', maxRisk: 0, requireVerification: true, requireRecovery: true, requireAudit: true, advancedJSON: '{}' })
 const bindingEditing = ref<{ id?: string; revision?: number } | null>(null)
 const bindingForm = reactive({ profileID: '', scopeKind: 'organization', clusterID: '', namespace: '', targetGroupID: '' })
 const planID = ref('')
@@ -625,7 +635,7 @@ async function createOrCommitPlan() {
 }
 function beginCreate() {
   form.scopeKind = 'organization'; form.clusterId = ''; form.modeCeiling = 'observe'; form.maxRisk = 0
-  form.requireVerification = true; form.requireRecovery = true; form.requireAudit = true
+  form.requireVerification = true; form.requireRecovery = true; form.requireAudit = true; form.advancedJSON = '{}'
   editing.value = {}
 }
 function beginEdit(policy: PolicyRow) {
@@ -633,13 +643,17 @@ function beginEdit(policy: PolicyRow) {
   form.scopeKind = String(scope.Kind ?? 'organization'); form.clusterId = String(scope.ClusterID ?? '')
   form.modeCeiling = String(constraints.ModeCeiling ?? 'observe'); form.maxRisk = Number(constraints.MaxRisk ?? 0)
   form.requireVerification = Boolean(constraints.RequireVerification); form.requireRecovery = Boolean(constraints.RequireRecovery)
-  form.requireAudit = Boolean(constraints.RequireAudit); editing.value = { id: policy.ID, revision: policy.Revision, constraints: { ...constraints } }
+  form.requireAudit = Boolean(constraints.RequireAudit); form.advancedJSON = JSON.stringify(constraints, null, 2)
+  editing.value = { id: policy.ID, revision: policy.Revision, constraints: { ...constraints } }
+}
+function parseAdvancedConstraints(raw: string): Record<string, any> {
+  const parsed: unknown = JSON.parse(raw)
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error(t('autonomous.invalidConstraintsJSON'))
+  return parsed as Record<string, any>
 }
 function policyInput() {
   const owner = selectedOwner.value!
-  // Preserve advanced constraints that this focused form does not edit. Replacing them
-  // with empty arrays on save would silently widen or narrow an existing policy.
-  const constraints = { ...(editing.value?.constraints ?? {}) }
+  const constraints = parseAdvancedConstraints(form.advancedJSON)
   Object.assign(constraints, {
     ModeCeiling: form.modeCeiling, MaxRisk: form.maxRisk,
     RequireVerification: form.requireVerification, RequireRecovery: form.requireRecovery, RequireAudit: form.requireAudit,
@@ -669,9 +683,7 @@ async function deactivate(policy: PolicyRow) {
   finally { busy.value = false }
 }
 function profileInput() {
-  // Keep catalog restrictions, approval requirements, budgets and time windows that
-  // are not editable in this compact form when updating an existing profile.
-  const constraints = { ...(profileEditing.value?.constraints ?? {}) }
+  const constraints = parseAdvancedConstraints(profileForm.advancedJSON)
   Object.assign(constraints, {
     ModeCeiling: profileForm.modeCeiling, MaxRisk: profileForm.maxRisk,
     RequireVerification: profileForm.requireVerification, RequireRecovery: profileForm.requireRecovery, RequireAudit: profileForm.requireAudit,
@@ -679,12 +691,13 @@ function profileInput() {
   return { Constraints: constraints }
 }
 function beginProfileCreate() {
-  Object.assign(profileForm, { modeCeiling: 'observe', maxRisk: 0, requireVerification: true, requireRecovery: true, requireAudit: true })
+  Object.assign(profileForm, { modeCeiling: 'observe', maxRisk: 0, requireVerification: true, requireRecovery: true, requireAudit: true, advancedJSON: '{}' })
   profileEditing.value = {}
 }
 function beginProfileEdit(profile: Record<string, any>) {
   Object.assign(profileForm, { modeCeiling: profile.Constraints.ModeCeiling, maxRisk: profile.Constraints.MaxRisk,
-    requireVerification: profile.Constraints.RequireVerification, requireRecovery: profile.Constraints.RequireRecovery, requireAudit: profile.Constraints.RequireAudit })
+    requireVerification: profile.Constraints.RequireVerification, requireRecovery: profile.Constraints.RequireRecovery, requireAudit: profile.Constraints.RequireAudit,
+    advancedJSON: JSON.stringify(profile.Constraints, null, 2) })
   profileEditing.value = { id: profile.ID, revision: profile.Revision, constraints: { ...profile.Constraints } }
 }
 async function saveProfile() {
@@ -795,6 +808,8 @@ onMounted(refresh)
 .autonomous-plan { margin-top: 1rem; }
 .autonomous-plan dl { display: grid; grid-template-columns: minmax(120px, 180px) minmax(0, 1fr); gap: .35rem .75rem; overflow-wrap: anywhere; }
 .autonomous-plan dd { margin: 0; }
+.autonomous-advanced { margin: .75rem 0; }
+.autonomous-advanced summary { cursor: pointer; font-weight: 600; }
 .autonomous-selector-editor { font-family: monospace; min-height: 12rem; white-space: pre; }
 .autonomous-json { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 28rem; overflow: auto; padding: .8rem; background: var(--surface-secondary); border-radius: .4rem; }
 .mono { font-family: monospace; }
