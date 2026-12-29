@@ -1,5 +1,11 @@
 {
   "title": "概览",
+  "layout": {
+    "button": "卡片",
+    "title": "显示卡片",
+    "summary": "汇总指标",
+    "helm": "Helm"
+  },
   "updated": "更新于 {time}",
   "staleData": "更新失败，显示上次数据",
   "refreshing": "刷新中…",
