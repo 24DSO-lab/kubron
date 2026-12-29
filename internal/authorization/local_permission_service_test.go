@@ -62,7 +62,7 @@ type localPermissionListAdmin struct {
 	calls         []string
 }
 
-func (a *localPermissionListAdmin)} AuthorizeLocalPermissionGrant(_ context.Context, _ identity.ActorRef, _ identity.PrincipalRef,
+func (a *localPermissionListAdmin) AuthorizeLocalPermissionGrant(_ context.Context, _ identity.ActorRef, _ identity.PrincipalRef,
 	clusterID, _ string, action LocalPermissionAdminAction, _ identity.ActorRef) error {
 	a.calls = append(a.calls, clusterID+":"+string(action))
 	if a.deniedCluster != "" && clusterID == a.deniedCluster {
