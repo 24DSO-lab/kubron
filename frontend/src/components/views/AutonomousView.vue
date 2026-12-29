@@ -553,6 +553,7 @@ const selectedOwnerKey = ref('')
 // Invalidate in-flight reads and mutations whenever the selected tenant scope changes.
 const ownerScopeGeneration = ref(0)
 const runDetailGeneration = ref(0)
+const runListRequestGeneration = ref(0)
 const targetRequestGeneration = ref(0)
 const targetGroupListGeneration = ref(0)
 const criticalAuditRequestGeneration = ref(0)
@@ -930,12 +931,16 @@ async function loadRuns(cursor: { createdAt?: string; id?: string } = {}) {
   const generation = ownerScopeGeneration.value
   const owner = selectedOwner.value
   const key = owner ? ownerKey(owner) : ''
-  const isCurrent = () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value
+  const request = ++runListRequestGeneration.value
+  const isCurrent = () => generation === ownerScopeGeneration.value &&
+    key === selectedOwnerKey.value && request === runListRequestGeneration.value
   if (!owner) { runPage.value = null; return }
   runBusy.value = true
   try {
     const page = await callApp('ListAutonomousRuns', ownerPayload(owner), { planId: '', states: [] }, cursor, 50) as { items: Array<Record<string, any>>; nextCursor: { createdAt?: string; id?: string } }
-    if (isCurrent()) runPage.value = cursor.id && runPage.value ? { items: [...runPage.value.items, ...page.items], nextCursor: page.nextCursor } : page
+    if (isCurrent()) runPage.value = cursor.id && runPage.value
+      ? { items: [...runPage.value.items, ...page.items], nextCursor: page.nextCursor }
+      : page
   } catch (e) { if (isCurrent()) error.value = errorText(e) }
   finally { if (isCurrent()) runBusy.value = false }
 }
