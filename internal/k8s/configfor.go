@@ -291,9 +291,9 @@ func ConfigFor(p ConnPlan) (*rest.Config, error) {
 		if tok.ClientCertificate == nil {
 			return nil, principalPlanError("the client certificate credential is unavailable")
 		}
-		rc.TLSClientConfig.CertData = append([]byte(nil), tok.ClientCertificate.CertificatePEM...)
-		rc.TLSClientConfig.KeyData = append([]byte(nil), tok.ClientCertificate.PrivateKeyPEM...)
-		rc.TLSClientConfig.CertFile, rc.TLSClientConfig.KeyFile = "", ""
+		rc.CertData = append([]byte(nil), tok.ClientCertificate.CertificatePEM...)
+		rc.KeyData = append([]byte(nil), tok.ClientCertificate.PrivateKeyPEM...)
+		rc.CertFile, rc.KeyFile = "", ""
 		p.clientCertDigest = clientCertificateDigest(tok.ClientCertificate)
 	}
 	if (p.principal != nil || !p.Desc.Kind.KubeconfigCredentials()) && !p.anonymous {

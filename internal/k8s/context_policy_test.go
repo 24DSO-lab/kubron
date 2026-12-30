@@ -58,6 +58,10 @@ var backgroundAllowed = map[string]string{
 	"node_actions.go:StartNodeShell":         "создаёт Pod: оборванный запуск оставил бы его без очистки",
 	"node_actions.go:deleteNodeShellPod":     "очистка обязана пережить отменённую сессию",
 	"helm_progress.go:collectDiagnostics":    "диагностика после таймаута готовности работает уже после отмены контекста операции",
+
+	// ConfigFor не принимает контекст как параметр (публичная функция), но внутри нужно получить токен
+	// у брокера. Контекст без отмены: операция кратковременная и не привязана к сессии вида.
+	"configfor.go:ConfigFor":                 "получение токена клиентского сертификата внутри ConfigFor",
 }
 
 func TestBackgroundContextsAreAllowlisted(t *testing.T) {

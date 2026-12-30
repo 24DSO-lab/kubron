@@ -128,10 +128,10 @@ func TestPrincipalClientCertificateIsAppliedToTLSAndNeverSentAsBearer(t *testing
 	if err != nil {
 		t.Fatalf("ConfigFor: %v", err)
 	}
-	if string(cfg.TLSClientConfig.CertData) != string(cert.CertificatePEM) || string(cfg.TLSClientConfig.KeyData) != string(cert.PrivateKeyPEM) ||
+	if string(cfg.CertData) != string(cert.CertificatePEM) || string(cfg.KeyData) != string(cert.PrivateKeyPEM) ||
 		cfg.BearerToken != "" || cfg.BearerTokenFile != "" || cfg.Username != "" || cfg.Password != "" || cfg.WrapTransport == nil {
 		t.Fatalf("client certificate was not installed as TLS identity: cert=%t key=%t bearer=%t wrapped=%t",
-			len(cfg.TLSClientConfig.CertData) > 0, len(cfg.TLSClientConfig.KeyData) > 0, cfg.BearerToken != "", cfg.WrapTransport != nil)
+			len(cfg.CertData) > 0, len(cfg.KeyData) > 0, cfg.BearerToken != "", cfg.WrapTransport != nil)
 	}
 	var authorization string
 	rt := cfg.WrapTransport(rtFunc(func(req *http.Request) (*http.Response, error) {
