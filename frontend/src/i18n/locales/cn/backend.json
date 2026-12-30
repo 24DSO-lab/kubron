@@ -1642,5 +1642,6 @@
   "{p0}: {p1}: {p2}; audit outcome: {p3}": "{p0}：{p1}：{p2}；审计结果：{p3}",
   "{p0}: autonomous evidence unavailable: {p1}": "{p0}：自主证据不可用：{p1}",
   "Plan authorization coverage: {p0}": "Plan 授权覆盖范围：{p0}",
-  "Plan Autonomy completeness: {p0}": "Plan 自主性完整性：{p0}"
+  "Plan Autonomy completeness: {p0}": "Plan 自主性完整性：{p0}",
+  "listTriggerReceiptsForSource": "获取源 {p0} 的触发器回执失败：{p1}"
 }

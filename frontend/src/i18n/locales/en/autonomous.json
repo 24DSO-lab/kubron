@@ -146,6 +146,8 @@
     "scaleGrantHelp": "Issue a Scale grant for an Organization ServicePrincipal on one cluster.",
     "principalId": "ServicePrincipal ID",
     "clusterId": "Cluster ID",
+    "principalIdPlaceholder": "sid-...",
+    "clusterIdPlaceholder": "wsl-test",
     "expiresAt": "Expires at (RFC3339)",
     "mutationId": "Mutation ID (optional)",
     "createGrant": "Create grant",
@@ -288,6 +290,11 @@
     "anyResult": "Any outcome",
     "anyResourceType": "Any resource type",
     "anyActorKind": "Any actor kind",
+    "actorKind": {
+      "user": "User",
+      "service": "Service",
+      "system": "System"
+    },
     "loading": "Loading critical audit history…",
     "empty": "No critical audit records are visible in this owner scope.",
     "actor": "Actor",

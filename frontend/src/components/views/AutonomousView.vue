@@ -304,8 +304,8 @@
         <h4>{{ t('autonomous.identities.scaleGrantTitle') }}</h4>
         <p class="hint">{{ t('autonomous.identities.scaleGrantHelp') }}</p>
         <form class="autonomous-form" @submit.prevent="createSourceScaleGrant">
-          <label><span>{{ t('autonomous.identities.principalId') }}</span><input v-model="sourceScaleGrantForm.principalID" class="form-input" placeholder="sid-..." /></label>
-          <label><span>{{ t('autonomous.identities.clusterId') }}</span><input v-model="sourceScaleGrantForm.clusterID" class="form-input" placeholder="wsl-test" /></label>
+          <label><span>{{ t('autonomous.identities.principalId') }}</span><input v-model="sourceScaleGrantForm.principalID" class="form-input" :placeholder="t('autonomous.identities.principalIdPlaceholder')" /></label>
+          <label><span>{{ t('autonomous.identities.clusterId') }}</span><input v-model="sourceScaleGrantForm.clusterID" class="form-input" :placeholder="t('autonomous.identities.clusterIdPlaceholder')" /></label>
           <label><span>{{ t('autonomous.identities.expiresAt') }}</span><input v-model="sourceScaleGrantForm.expiresAt" class="form-input" /></label>
           <label><span>{{ t('autonomous.identities.mutationId') }}</span><input v-model="sourceScaleGrantForm.mutationID" class="form-input" /></label>
           <button class="btn" type="submit" :disabled="sourceScaleGrantBusy">{{ sourceScaleGrantBusy ? t('autonomous.loading') : t('autonomous.identities.createGrant') }}</button>
@@ -447,7 +447,7 @@
           :placeholder="t('autonomous.audit.anyResourceType')" :aria-label="t('autonomous.audit.anyResourceType')" maxlength="128" />
         <select v-model="criticalAuditActorKindFilter" class="form-input" :aria-label="t('autonomous.audit.anyActorKind')">
           <option value="">{{ t('autonomous.audit.anyActorKind') }}</option>
-          <option value="user">user</option><option value="service">service</option><option value="system">system</option>
+          <option value="user">{{ t('autonomous.audit.actorKind.user') }}</option><option value="service">{{ t('autonomous.audit.actorKind.service') }}</option><option value="system">{{ t('autonomous.audit.actorKind.system') }}</option>
         </select>
         <button class="btn btn-secondary" type="submit" :disabled="criticalAuditBusy">{{ t('autonomous.audit.applyFilters') }}</button>
       </form>

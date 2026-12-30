@@ -146,6 +146,8 @@
     "scaleGrantHelp": "Выдать Scale grant для Organization ServicePrincipal на одном кластере.",
     "principalId": "ID ServicePrincipal",
     "clusterId": "ID кластера",
+    "principalIdPlaceholder": "sid-...",
+    "clusterIdPlaceholder": "wsl-test",
     "expiresAt": "Истекает (RFC3339)",
     "mutationId": "Mutation ID (необязательно)",
     "createGrant": "Выдать grant",
@@ -288,6 +290,11 @@
     "anyResult": "Любой результат",
     "anyResourceType": "Любой тип ресурса",
     "anyActorKind": "Любой тип субъекта",
+    "actorKind": {
+      "user": "Пользователь",
+      "service": "Сервис",
+      "system": "Система"
+    },
     "loading": "Загрузка критичного аудита…",
     "empty": "В этой области владельца нет доступных записей Critical Audit.",
     "actor": "Субъект",

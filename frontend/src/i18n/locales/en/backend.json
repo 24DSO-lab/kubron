@@ -1642,5 +1642,6 @@
   "{p0}: {p1}: {p2}; audit outcome: {p3}": "{p0}: {p1}: {p2}; audit outcome: {p3}",
   "{p0}: autonomous evidence unavailable: {p1}": "{p0}: autonomous evidence unavailable: {p1}",
   "Plan authorization coverage: {p0}": "Plan authorization coverage: {p0}",
-  "Plan Autonomy completeness: {p0}": "Plan Autonomy completeness: {p0}"
+  "Plan Autonomy completeness: {p0}": "Plan Autonomy completeness: {p0}",
+  "listTriggerReceiptsForSource": "list trigger receipts for source {p0}: {p1}"
 }

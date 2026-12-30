@@ -146,6 +146,8 @@
     "scaleGrantHelp": "为组织 ServicePrincipal 在一个集群上颁发 Scale grant.",
     "principalId": "ServicePrincipal ID",
     "clusterId": "集群 ID",
+    "principalIdPlaceholder": "sid-...",
+    "clusterIdPlaceholder": "wsl-test",
     "expiresAt": "过期时间 (RFC3339)",
     "mutationId": "Mutation ID (可选)",
     "createGrant": "颁发 grant",
@@ -288,6 +290,11 @@
     "anyResult": "任意结果",
     "anyResourceType": "任意资源类型",
     "anyActorKind": "任意主体类型",
+    "actorKind": {
+      "user": "用户",
+      "service": "服务",
+      "system": "系统"
+    },
     "loading": "正在加载关键审计历史…",
     "empty": "此所有者范围内没有可见的 Critical Audit 记录。",
     "actor": "执行主体",
