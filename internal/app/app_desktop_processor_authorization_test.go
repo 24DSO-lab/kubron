@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/24DSO-lab/kubron/internal/audit"
 	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/identity"
@@ -447,5 +448,12 @@ func TestDesktopTriggerProcessingGrantRequiresActiveUnexpiredAuditedReservedScop
 	if err := verifyDesktopTriggerProcessorProcessingGrant(ctx, desktopProcessorGrantReader{err: errors.New("authorization store unavailable")},
 		outcomes, processor.ID, time.Now().UTC()); err == nil {
 		t.Fatal("unavailable authorization store must fail closed")
+	}
+	failedOutcome := desktopTriggerOutcomeReader{outcome: audit.CriticalOutcome{
+		EventID: grant.LastAuditEventID, Result: audit.CriticalFailed, ResourceRevision: grant.Revision,
+	}}
+	if got := desktopTriggerWorkerReason(verifyDesktopTriggerProcessorProcessingGrant(ctx,
+		desktopProcessorGrantReader{grants: []authorization.Grant{grant}}, failedOutcome, processor.ID, time.Now().UTC())); got != "processing_grant_audit_unconfirmed" {
+		t.Fatalf("failed Processing Grant audit collapsed to reason %q", got)
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
 	"github.com/24DSO-lab/kubron/internal/target"
+	"github.com/24DSO-lab/kubron/internal/trigger"
 )
 
 const desktopTriggerProcessorDisplayName = "Kubron Desktop Trigger Processor"
@@ -461,9 +462,18 @@ func (a *App) GetDesktopAutonomousProvisioning() (DesktopAutonomousProvisioningV
 	if out.ActiveProcessorPrincipalID != "" {
 		recorder, auditOK := a.criticalAudit.(authorization.OutcomeReader)
 		graphStore, graphOK := a.store.(interface{ Phase3Graph() *phase3file.Store })
-		if !auditOK || !graphOK || graphStore.Phase3Graph() == nil ||
-			verifyDesktopTriggerProcessorProcessingGrant(ctx, graphStore.Phase3Graph().Authorization, recorder, out.ActiveProcessorPrincipalID, time.Now()) != nil {
-			out.WorkerReason = "processing_grant_unavailable"
+		var trustErr error
+		if !auditOK || !graphOK || graphStore.Phase3Graph() == nil {
+			trustErr = desktopTriggerReasonError{reason: "processor_dependencies_unavailable", cause: trigger.ErrUnavailable}
+		} else {
+			trustErr = verifyDesktopTriggerProcessorPrincipal(ctx, ids, recorder, out.ActiveProcessorPrincipalID)
+			if trustErr == nil {
+				trustErr = verifyDesktopTriggerProcessorProcessingGrant(ctx, graphStore.Phase3Graph().Authorization,
+					recorder, out.ActiveProcessorPrincipalID, time.Now())
+			}
+		}
+		if trustErr != nil {
+			out.WorkerReason = desktopTriggerWorkerReason(trustErr)
 		} else if !out.WorkerRunning && out.WorkerReason == "processing_grant_unavailable" {
 			// The identity was loaded at startup, but the worker could not be composed
 			// because its grant was missing/expired. Creating a grant does not hot-start

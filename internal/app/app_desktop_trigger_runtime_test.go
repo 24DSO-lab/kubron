@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/audit"
+	"github.com/24DSO-lab/kubron/internal/authorization"
 	"github.com/24DSO-lab/kubron/internal/credential"
 	"github.com/24DSO-lab/kubron/internal/identity"
+	"github.com/24DSO-lab/kubron/internal/k8s"
 	"github.com/24DSO-lab/kubron/internal/store"
 	"github.com/24DSO-lab/kubron/internal/store/fileprocesslock"
 	"github.com/24DSO-lab/kubron/internal/store/phase3file"
@@ -93,6 +95,106 @@ func TestDesktopTriggerProcessorRequiresAuditedOrganizationServicePrincipal(t *t
 			}
 		})
 	}
+	failedOutcome := desktopTriggerOutcomeReader{outcome: audit.CriticalOutcome{
+		EventID: principal.LastAuditEventID, Result: audit.CriticalFailed, ResourceRevision: principal.Revision,
+	}}
+	if got := desktopTriggerWorkerReason(verifyDesktopTriggerProcessorPrincipal(ctx, identities, failedOutcome, ref.ID)); got != "processor_identity_audit_unconfirmed" {
+		t.Fatalf("failed Processor audit collapsed to reason %q", got)
+	}
+}
+
+func TestDesktopTriggerProcessorAndGrantStartFromFileGraphAfterRestart(t *testing.T) {
+	f := newD3Fixture(t)
+	t.Setenv(desktopTriggerProcessorPrincipalEnv, "")
+	ctx := context.Background()
+	processor, err := f.app.CreateDesktopTriggerProcessorPrincipal("startup-processor-create")
+	if err != nil {
+		t.Fatalf("create Processor through Desktop service: %v", err)
+	}
+	if processor.State != string(identity.IdentityActive) || processor.Revision != 1 {
+		t.Fatalf("unexpected Processor state: %+v", processor)
+	}
+	grant, err := f.app.CreateDesktopTriggerProcessingGrant(processor.ID, d3ClusterID,
+		time.Now().UTC().Add(time.Hour).Format(time.RFC3339), "startup-processing-grant-create")
+	if err != nil {
+		t.Fatalf("create exact Processing Grant through Desktop service: %v", err)
+	}
+	if grant.State != string(authorization.GrantActive) || grant.Revision != 1 {
+		t.Fatalf("unexpected Processing Grant state: %+v", grant)
+	}
+	if err := store.CloseCriticalRecorder(f.app.store); err != nil {
+		t.Fatalf("close File Critical Audit before simulated restart: %v", err)
+	}
+	reopenedAudit, err := store.OpenCriticalRecorder(f.app.store)
+	if err != nil {
+		t.Fatalf("reopen File Critical Audit after simulated restart: %v", err)
+	}
+	f.app.criticalAudit = reopenedAudit
+	graph := f.app.store.(interface{ Phase3Graph() *phase3file.Store }).Phase3Graph()
+	identities, err := f.app.newDesktopIdentityService(graph, reopenedAudit)
+	if err != nil {
+		t.Fatalf("reopen Processor identity service: %v", err)
+	}
+	outcomes, ok := reopenedAudit.(authorization.OutcomeReader)
+	if !ok {
+		t.Fatal("File Critical Audit does not expose authoritative outcomes")
+	}
+	principalRef := identity.PrincipalRef{Kind: identity.PrincipalService, ID: processor.ID, OrgID: target.LocalOrgID}
+	principal, err := identities.Resolve(ctx, principalRef)
+	if err != nil {
+		t.Fatalf("resolve persisted Processor from File graph: %v", err)
+	}
+	principalOutcome, err := outcomes.GetOutcome(ctx, target.LocalOrgID, principal.LastAuditEventID)
+	if err != nil || principalOutcome.Result != audit.CriticalSucceeded || principalOutcome.ResourceRevision != principal.Revision {
+		t.Fatalf("Processor Critical Audit outcome mismatch: identityRevision=%d event=%s outcome=%+v err=%v",
+			principal.Revision, principal.LastAuditEventID, principalOutcome, err)
+	}
+	grantService, _, err := f.app.desktopProcessorAuthorizationService(ctx)
+	if err != nil {
+		t.Fatalf("open File Processing Grant service: %v", err)
+	}
+	persistedGrant, err := grantService.GetGrant(ctx, grant.ID)
+	if err != nil {
+		t.Fatalf("resolve persisted Processing Grant from File graph: %v", err)
+	}
+	grantOutcome, err := outcomes.GetOutcome(ctx, target.LocalOrgID, persistedGrant.LastAuditEventID)
+	if err != nil || grantOutcome.Result != audit.CriticalSucceeded || grantOutcome.ResourceRevision != persistedGrant.Revision {
+		t.Fatalf("Processing Grant Critical Audit outcome mismatch: grantRevision=%d event=%s outcome=%+v err=%v",
+			persistedGrant.Revision, persistedGrant.LastAuditEventID, grantOutcome, err)
+	}
+	if err := f.app.SetDesktopTriggerProcessorPrincipal(processor.ID); err != nil {
+		t.Fatalf("persist Processor selection: %v", err)
+	}
+	// Simulate the next process loading the saved selection from the same File graph.
+	if err := f.app.loadDesktopTriggerProcessorConfiguration(); err != nil {
+		t.Fatalf("load saved Processor selection: %v", err)
+	}
+	if f.app.triggerProcessorActiveID != processor.ID || f.app.triggerProcessorConfiguredID != processor.ID {
+		t.Fatalf("loaded Processor selection differs: active=%q configured=%q want=%q",
+			f.app.triggerProcessorActiveID, f.app.triggerProcessorConfiguredID, processor.ID)
+	}
+	if graph.Triggers == nil {
+		if err := graph.OpenTriggers(f.app.criticalAudit); err != nil {
+			t.Fatalf("open File Trigger graph: %v", err)
+		}
+	}
+	worker, err := f.app.composeDesktopTriggerWorker(graph, f.app.criticalAudit)
+	if err != nil {
+		t.Fatalf("valid persisted Processor and Grant failed production Trigger worker composition: reason=%s err=%v",
+			desktopTriggerWorkerReason(err), err)
+	}
+	if err := worker.Validate(); err != nil {
+		t.Fatalf("composed production Trigger worker is invalid: %v", err)
+	}
+	// The app process was relaunched: its lifecycle gate is open and Run Engine is ready.
+	f.app.triggerStopping = false
+	f.app.triggerProcessorReason = ""
+	f.app.runRuntime = &RunRuntime{}
+	f.app.startDesktopTriggerTick(func(context.Context) (int, error) { return 0, nil }, worker.WorkerID)
+	if f.app.triggerRuntime == nil {
+		t.Fatalf("valid Processor and Grant did not start worker lifecycle: reason=%s", f.app.triggerProcessorReason)
+	}
+	f.app.stopDesktopTriggerRuntime()
 }
 
 func TestDesktopTriggerShutdownWaitsForInFlightReceiptBeforeTeardown(t *testing.T) {
@@ -240,6 +342,34 @@ func TestDesktopTriggerProcessorPrincipalConfigurationFailsClosed(t *testing.T) 
 	t.Setenv(desktopTriggerProcessorPrincipalEnv, "processor-valid-1")
 	if id, err := desktopTriggerProcessorPrincipalID(); err != nil || id != "processor-valid-1" {
 		t.Fatalf("valid processor configuration returned id=%q err=%v", id, err)
+	}
+}
+
+func TestDesktopTriggerProcessorEnvironmentCannotSilentlyOverrideSavedSelection(t *testing.T) {
+	root := t.TempDir()
+	previous := k8s.GetKubronDir()
+	k8s.SetKubronDir(root)
+	t.Cleanup(func() { k8s.SetKubronDir(previous) })
+	if err := writeDesktopTriggerProcessorConfiguration("processor-saved"); err != nil {
+		t.Fatalf("write saved Processor selection: %v", err)
+	}
+	a := NewApp(nil)
+	t.Setenv(desktopTriggerProcessorPrincipalEnv, "processor-env")
+	if err := a.loadDesktopTriggerProcessorConfiguration(); err == nil {
+		t.Fatal("mismatched Processor environment override was silently accepted")
+	}
+	if a.triggerProcessorActiveID != "" || a.triggerProcessorConfiguredID != "processor-saved" ||
+		a.triggerProcessorReason != "processor_configuration_mismatch" {
+		t.Fatalf("mismatched Processor configuration did not fail closed with an explicit reason: %+v", a)
+	}
+	_, processorErr := a.desktopTriggerProcessorPrincipalID()
+	if got := desktopTriggerWorkerReason(processorErr); got != "processor_configuration_mismatch" {
+		t.Fatalf("mismatched Processor configuration was diagnosed as %q", got)
+	}
+	t.Setenv(desktopTriggerProcessorPrincipalEnv, "processor-saved")
+	if err := a.loadDesktopTriggerProcessorConfiguration(); err != nil || a.triggerProcessorActiveID != "processor-saved" {
+		t.Fatalf("matching environment value did not retain the saved selection: active=%q err=%v",
+			a.triggerProcessorActiveID, err)
 	}
 }
 

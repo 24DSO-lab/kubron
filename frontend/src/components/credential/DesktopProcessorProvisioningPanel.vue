@@ -20,7 +20,7 @@
           {{ provisioning.workerRunning ? t('technicalIdentities.processor.running') : t('technicalIdentities.processor.stopped') }}
         </span>
       </p>
-      <p><strong>{{ t('technicalIdentities.processor.reason') }}:</strong> {{ reasonLabel(provisioning.workerReason) }}</p>
+      <p><strong>{{ t('technicalIdentities.processor.reason') }}:</strong> <code>{{ provisioning.workerReason || 'ready' }}</code> — {{ reasonLabel(provisioning.workerReason) }}</p>
       <p><strong>{{ t('technicalIdentities.processor.configured') }}:</strong> <code>{{ provisioning.configuredProcessorPrincipalId || '—' }}</code></p>
       <p><strong>{{ t('technicalIdentities.processor.active') }}:</strong> <code>{{ provisioning.activeProcessorPrincipalId || '—' }}</code></p>
       <p v-if="provisioning.restartRequired" class="processor-warning" role="status">
@@ -182,7 +182,11 @@ function reasonLabel(reason: string) {
   switch (reason) {
     case 'processor_not_configured': return t('technicalIdentities.processor.reasons.processor_not_configured')
     case 'processor_configuration_invalid': return t('technicalIdentities.processor.reasons.processor_configuration_invalid')
+    case 'processor_configuration_mismatch': return t('technicalIdentities.processor.reasons.processor_configuration_mismatch')
     case 'processor_identity_invalid': return t('technicalIdentities.processor.reasons.processor_identity_invalid')
+    case 'processor_identity_audit_unconfirmed': return t('technicalIdentities.processor.reasons.processor_identity_audit_unconfirmed')
+    case 'processing_grant_audit_unconfirmed': return t('technicalIdentities.processor.reasons.processing_grant_audit_unconfirmed')
+    case 'processor_grant_store_unavailable': return t('technicalIdentities.processor.reasons.processor_grant_store_unavailable')
     case 'processing_grant_unavailable': return t('technicalIdentities.processor.reasons.processing_grant_unavailable')
     case 'processor_dependencies_unavailable': return t('technicalIdentities.processor.reasons.processor_dependencies_unavailable')
     case 'worker_composition_invalid': return t('technicalIdentities.processor.reasons.worker_composition_invalid')

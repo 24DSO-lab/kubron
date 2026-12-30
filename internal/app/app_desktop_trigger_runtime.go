@@ -274,21 +274,30 @@ func verifyDesktopTriggerProcessorPrincipal(ctx context.Context, identities inte
 }, outcomes authorization.OutcomeReader, principalID string) error {
 	ref := identity.PrincipalRef{Kind: identity.PrincipalService, ID: principalID, OrgID: target.LocalOrgID}
 	if ctx == nil || ctx.Err() != nil || identities == nil || outcomes == nil || ref.Validate() != nil {
-		return trigger.ErrUnavailable
+		return desktopTriggerReasonError{reason: "processor_dependencies_unavailable", cause: trigger.ErrUnavailable}
 	}
 	principal, err := identities.Resolve(ctx, ref)
 	if err != nil || principal.Validate() != nil || principal.Ref != ref || principal.State != identity.IdentityActive ||
 		principal.Owner != (identity.OwnerScope{Kind: identity.OwnerOrganization, OrgID: target.LocalOrgID}) ||
 		principal.Revision == 0 || !identity.ValidID(principal.LastAuditEventID) {
-		return trigger.ErrUnauthenticated
+		return desktopTriggerReasonError{reason: "processor_identity_invalid", cause: trigger.ErrUnauthenticated}
 	}
 	outcome, err := outcomes.GetOutcome(ctx, target.LocalOrgID, principal.LastAuditEventID)
 	if err != nil || outcome.Validate() != nil || outcome.EventID != principal.LastAuditEventID ||
 		outcome.Result != audit.CriticalSucceeded || outcome.ResourceRevision != principal.Revision {
-		return trigger.ErrUnauthenticated
+		return desktopTriggerReasonError{reason: "processor_identity_audit_unconfirmed", cause: trigger.ErrUnauthenticated}
 	}
 	return nil
 }
+
+type desktopTriggerReasonError struct {
+	reason string
+	cause  error
+}
+
+func (e desktopTriggerReasonError) Error() string          { return "Desktop Trigger trust validation failed" }
+func (e desktopTriggerReasonError) Unwrap() error          { return e.cause }
+func (e desktopTriggerReasonError) SafeReasonCode() string { return e.reason }
 
 func (a *App) startDesktopTriggerRuntime(graph *phase3file.Store, recorder audit.CriticalRecorder, managers ...planidentity.PlanConnectionManager) {
 	if a == nil {
@@ -405,6 +414,10 @@ func (a *App) stopDesktopTriggerRuntime() {
 }
 
 func desktopTriggerWorkerReason(err error) string {
+	var reason interface{ SafeReasonCode() string }
+	if errors.As(err, &reason) {
+		return reason.SafeReasonCode()
+	}
 	switch {
 	case errors.Is(err, trigger.ErrUnauthenticated):
 		return "processor_identity_invalid"
@@ -420,12 +433,13 @@ func verifyDesktopTriggerProcessorProcessingGrant(ctx context.Context, grants in
 }, outcomes authorization.OutcomeReader, principalID string, now time.Time) error {
 	ref := identity.PrincipalRef{Kind: identity.PrincipalService, ID: principalID, OrgID: target.LocalOrgID}
 	if ctx == nil || ctx.Err() != nil || grants == nil || outcomes == nil || ref.Validate() != nil {
-		return trigger.ErrUnavailable
+		return desktopTriggerReasonError{reason: "processor_dependencies_unavailable", cause: trigger.ErrUnavailable}
 	}
 	items, err := grants.ListGrants(ctx, ref)
 	if err != nil {
-		return trigger.ErrUnavailable
+		return desktopTriggerReasonError{reason: "processor_grant_store_unavailable", cause: trigger.ErrUnavailable}
 	}
+	auditableGrantFound := false
 	for _, item := range items {
 		if item.Validate() != nil || item.Principal != ref || item.State != authorization.GrantActive ||
 			!item.ExpiresAt.After(now) || item.Targets.OrgID != target.LocalOrgID ||
@@ -437,11 +451,15 @@ func verifyDesktopTriggerProcessorProcessingGrant(ctx context.Context, grants in
 			!identity.ValidID(item.LastAuditEventID) {
 			continue
 		}
+		auditableGrantFound = true
 		outcome, err := outcomes.GetOutcome(ctx, target.LocalOrgID, item.LastAuditEventID)
 		if err == nil && outcome.Validate() == nil && outcome.EventID == item.LastAuditEventID &&
 			outcome.Result == audit.CriticalSucceeded && outcome.ResourceRevision == item.Revision {
 			return nil
 		}
 	}
-	return trigger.ErrUnauthenticated
+	if auditableGrantFound {
+		return desktopTriggerReasonError{reason: "processing_grant_audit_unconfirmed", cause: trigger.ErrUnauthenticated}
+	}
+	return desktopTriggerReasonError{reason: "processing_grant_unavailable", cause: trigger.ErrUnauthenticated}
 }

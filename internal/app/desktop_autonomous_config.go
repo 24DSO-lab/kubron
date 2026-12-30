@@ -104,7 +104,7 @@ func writeDesktopTriggerProcessorConfiguration(principalID string) error {
 }
 
 // loadDesktopTriggerProcessorConfiguration captures the environment/configuration once at process startup.
-// An explicitly set but invalid environment override fails closed instead of falling back to the saved value.
+// The environment remains a supported source when no saved selection exists; a mismatch with saved state fails closed.
 func (a *App) loadDesktopTriggerProcessorConfiguration() error {
 	if a == nil {
 		return trigger.ErrUnavailable
@@ -113,6 +113,11 @@ func (a *App) loadDesktopTriggerProcessorConfiguration() error {
 	a.triggerProcessorConfiguredID = saved
 	a.triggerProcessorConfigLoaded = true
 	env := strings.TrimSpace(os.Getenv(desktopTriggerProcessorPrincipalEnv))
+	if err != nil {
+		a.triggerProcessorActiveID = ""
+		a.triggerProcessorReason = "processor_configuration_invalid"
+		return err
+	}
 	switch {
 	case env != "":
 		if !identity.ValidID(env) {
@@ -120,11 +125,12 @@ func (a *App) loadDesktopTriggerProcessorConfiguration() error {
 			a.triggerProcessorReason = "processor_configuration_invalid"
 			return trigger.ErrUnauthenticated
 		}
+		if saved != "" && env != saved {
+			a.triggerProcessorActiveID = ""
+			a.triggerProcessorReason = "processor_configuration_mismatch"
+			return trigger.ErrUnauthenticated
+		}
 		a.triggerProcessorActiveID = env
-	case err != nil:
-		a.triggerProcessorActiveID = ""
-		a.triggerProcessorReason = "processor_configuration_invalid"
-		return err
 	default:
 		a.triggerProcessorActiveID = saved
 	}
@@ -137,9 +143,17 @@ func (a *App) loadDesktopTriggerProcessorConfiguration() error {
 func (a *App) desktopTriggerProcessorPrincipalID() (string, error) {
 	if a != nil && a.triggerProcessorConfigLoaded {
 		if !identity.ValidID(a.triggerProcessorActiveID) {
-			return "", trigger.ErrUnauthenticated
+			reason := a.triggerProcessorReason
+			if reason == "" {
+				reason = "processor_not_configured"
+			}
+			return "", desktopTriggerReasonError{reason: reason, cause: trigger.ErrUnauthenticated}
 		}
 		return a.triggerProcessorActiveID, nil
 	}
-	return desktopTriggerProcessorPrincipalID()
+	principalID, err := desktopTriggerProcessorPrincipalID()
+	if err != nil {
+		return "", desktopTriggerReasonError{reason: "processor_configuration_invalid", cause: err}
+	}
+	return principalID, nil
 }
