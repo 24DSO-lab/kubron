@@ -141,7 +141,17 @@
   "identities": {
     "title": "Execution identities and Action Grants",
     "description": "Manage supported organizational ServicePrincipals and Action Grants in the existing Technical identities screen. Desktop-local Processor provisioning is never exposed here.",
-    "open": "Open Technical identities"
+    "open": "Open Technical identities",
+    "scaleGrantTitle": "Source Action Grant (kubernetes.deployment.scale)",
+    "scaleGrantHelp": "Issue a Scale grant for an Organization ServicePrincipal on one cluster.",
+    "principalId": "ServicePrincipal ID",
+    "clusterId": "Cluster ID",
+    "expiresAt": "Expires at (RFC3339)",
+    "mutationId": "Mutation ID (optional)",
+    "createGrant": "Create grant",
+    "existingGrants": "Existing Scale Grants",
+    "requiredFields": "ServicePrincipal ID, cluster ID and expiry are required",
+    "grantCreated": "Source Scale Grant created"
   },
   "plans": {
     "title": "Plan review and Run creation",

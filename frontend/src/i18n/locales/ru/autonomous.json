@@ -141,7 +141,17 @@
   "identities": {
     "title": "Execution identities и Action Grants",
     "description": "Управление поддерживаемыми организационными ServicePrincipal и Action Grants доступно на существующем экране Technical identities. Локальный Desktop Processor здесь не настраивается.",
-    "open": "Открыть Technical identities"
+    "open": "Открыть Technical identities",
+    "scaleGrantTitle": "Source Action Grant (kubernetes.deployment.scale)",
+    "scaleGrantHelp": "Выдать Scale grant для Organization ServicePrincipal на одном кластере.",
+    "principalId": "ID ServicePrincipal",
+    "clusterId": "ID кластера",
+    "expiresAt": "Истекает (RFC3339)",
+    "mutationId": "Mutation ID (необязательно)",
+    "createGrant": "Выдать grant",
+    "existingGrants": "Существующие Scale Grants",
+    "requiredFields": "Необходимо указать ID ServicePrincipal, ID кластера и срок действия",
+    "grantCreated": "Source Scale Grant выдан"
   },
   "plans": {
     "title": "Согласование Plan и создание Run",

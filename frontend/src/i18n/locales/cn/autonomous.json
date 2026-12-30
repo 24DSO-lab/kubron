@@ -141,7 +141,17 @@
   "identities": {
     "title": "执行身份与 Action Grants",
     "description": "请在现有 Technical identities 页面管理组织 ServicePrincipal 和 Action Grants。此处不会配置本地 Desktop Processor。",
-    "open": "打开 Technical identities"
+    "open": "打开 Technical identities",
+    "scaleGrantTitle": "Source Action Grant (kubernetes.deployment.scale)",
+    "scaleGrantHelp": "为组织 ServicePrincipal 在一个集群上颁发 Scale grant.",
+    "principalId": "ServicePrincipal ID",
+    "clusterId": "集群 ID",
+    "expiresAt": "过期时间 (RFC3339)",
+    "mutationId": "Mutation ID (可选)",
+    "createGrant": "颁发 grant",
+    "existingGrants": "现有 Scale Grants",
+    "requiredFields": "需要 ServicePrincipal ID、集群 ID 和到期时间",
+    "grantCreated": "Source Scale Grant 已颁发"
   },
   "plans": {
     "title": "Plan 审批与 Run 创建",

@@ -299,6 +299,26 @@
       <h3>{{ t('autonomous.identities.title') }}</h3>
       <p>{{ t('autonomous.identities.description') }}</p>
       <button class="btn" type="button" @click="emit('navigate', 'technical-identities')">{{ t('autonomous.identities.open') }}</button>
+
+      <section class="autonomous-subsections">
+        <h4>{{ t('autonomous.identities.scaleGrantTitle') }}</h4>
+        <p class="hint">{{ t('autonomous.identities.scaleGrantHelp') }}</p>
+        <form class="autonomous-form" @submit.prevent="createSourceScaleGrant">
+          <label><span>{{ t('autonomous.identities.principalId') }}</span><input v-model="sourceScaleGrantForm.principalID" class="form-input" placeholder="sid-..." /></label>
+          <label><span>{{ t('autonomous.identities.clusterId') }}</span><input v-model="sourceScaleGrantForm.clusterID" class="form-input" placeholder="wsl-test" /></label>
+          <label><span>{{ t('autonomous.identities.expiresAt') }}</span><input v-model="sourceScaleGrantForm.expiresAt" class="form-input" /></label>
+          <label><span>{{ t('autonomous.identities.mutationId') }}</span><input v-model="sourceScaleGrantForm.mutationID" class="form-input" /></label>
+          <button class="btn" type="submit" :disabled="sourceScaleGrantBusy">{{ sourceScaleGrantBusy ? t('autonomous.loading') : t('autonomous.identities.createGrant') }}</button>
+        </form>
+
+        <div v-if="sourceScaleGrants.length" class="autonomous-list">
+          <h4>{{ t('autonomous.identities.existingGrants') }}</h4>
+          <ul>
+            <li v-for="g in sourceScaleGrants" :key="g.id">{{ g.id }} · {{ g.State }} · {{ g.ExpiresAt }}</li>
+          </ul>
+        </div>
+        <button v-if="sourceScaleGrantForm.principalID" class="btn btn-secondary" type="button" :disabled="sourceScaleGrantBusy" @click="loadSourceScaleGrants">{{ t('autonomous.refresh') }}</button>
+      </section>
     </section>
 
     <section v-else-if="tab === 'plans'" class="panel">
@@ -593,6 +613,14 @@ const autonomousStatus = ref<{
   pendingReceipts: number
   workerReason: string
 } | null>(null)
+const sourceScaleGrants = ref<Array<Record<string, any>>>([])
+const sourceScaleGrantBusy = ref(false)
+const sourceScaleGrantForm = reactive({
+  principalID: '',
+  clusterID: '',
+  expiresAt: '',
+  mutationID: '',
+})
 const readiness = computed(() => summarizeAutonomyConfiguration(configuration.value))
 const authorizationGrants = ref<Array<Record<string, any>>>([])
 const authorizationDiagnosticsBusy = ref(false)
@@ -860,6 +888,46 @@ async function stopWorker() {
     notice.value = 'Trigger worker stopped'
   } catch (e) {
     error.value = errorText(e)
+  }
+}
+
+async function loadSourceScaleGrants() {
+  sourceScaleGrantBusy.value = true
+  sourceScaleGrants.value = []
+  try {
+    const grants = await callApp('ListDesktopSourceScaleGrants', sourceScaleGrantForm.principalID) as Array<Record<string, any>>
+    sourceScaleGrants.value = grants
+  } catch (e) {
+    error.value = errorText(e)
+  } finally {
+    sourceScaleGrantBusy.value = false
+  }
+}
+
+async function createSourceScaleGrant() {
+  if (!sourceScaleGrantForm.principalID || !sourceScaleGrantForm.clusterID || !sourceScaleGrantForm.expiresAt) {
+    error.value = t('autonomous.identities.requiredFields')
+    return
+  }
+  sourceScaleGrantBusy.value = true
+  error.value = ''
+  try {
+    await callApp('CreateDesktopSourceScaleGrant',
+      sourceScaleGrantForm.principalID,
+      sourceScaleGrantForm.clusterID,
+      sourceScaleGrantForm.expiresAt,
+      sourceScaleGrantForm.mutationID || `mut-${Date.now()}`,
+    )
+    notice.value = t('autonomous.identities.grantCreated')
+    sourceScaleGrantForm.principalID = ''
+    sourceScaleGrantForm.clusterID = ''
+    sourceScaleGrantForm.expiresAt = ''
+    sourceScaleGrantForm.mutationID = ''
+    await loadSourceScaleGrants()
+  } catch (e) {
+    error.value = errorText(e)
+  } finally {
+    sourceScaleGrantBusy.value = false
   }
 }
 async function refresh() {
