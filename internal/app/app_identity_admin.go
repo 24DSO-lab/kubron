@@ -75,9 +75,13 @@ func rejectDesktopProcessorPrincipal(ctx context.Context, svc *identity.Service,
 	if svc == nil || ctx == nil || ctx.Err() != nil {
 		return identity.ErrUnavailable
 	}
-	principal, err := svc.Resolve(ctx, ref)
+	principal, err := svc.Get(ctx, ref)
 	if err != nil {
 		return err
+	}
+	owner, ownerErr := ref.Owner()
+	if ownerErr != nil || principal.Validate() != nil || principal.Ref != ref || principal.Owner != owner {
+		return identity.ErrUnavailable
 	}
 	if principal.DisplayName == desktopTriggerProcessorDisplayName {
 		return identity.ErrForbidden

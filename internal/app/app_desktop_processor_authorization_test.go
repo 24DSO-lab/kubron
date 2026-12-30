@@ -259,6 +259,130 @@ func TestDesktopProcessorProvisioningUsesAuditedServicesAndStrictResourceScope(t
 	}
 }
 
+func TestTechnicalIdentityResumeAndDesktopProcessorGuardAcrossLifecycleStates(t *testing.T) {
+	f := newD3Fixture(t)
+	t.Setenv(desktopTriggerProcessorPrincipalEnv, "")
+
+	// The public App methods preserve the ordinary audited lifecycle for Source identities.
+	suspended, err := f.app.SuspendTechnicalIdentity(f.principal.Ref, f.principal.Revision, "d3-source-resume-suspend")
+	if err != nil || suspended.State != string(identity.IdentitySuspended) || suspended.Revision != 2 {
+		t.Fatalf("suspend Source identity: view=%+v err=%v", suspended, err)
+	}
+	ctx := context.Background()
+	svc, actor, err := f.app.technicalIdentityAdmin(ctx)
+	if err != nil {
+		t.Fatalf("construct identity service: %v", err)
+	}
+	if _, err := svc.Resolve(ctx, f.principal.Ref); !errors.Is(err, identity.ErrForbidden) {
+		t.Fatalf("Resolve suspended identity must remain forbidden, got %v", err)
+	}
+	resumed, err := f.app.ResumeTechnicalIdentity(f.principal.Ref, suspended.Revision, "d3-source-resume-resume")
+	if err != nil || resumed.State != string(identity.IdentityActive) || resumed.Revision != 3 {
+		t.Fatalf("resume Source identity through App: view=%+v err=%v", resumed, err)
+	}
+	revoked, err := f.app.RevokeTechnicalIdentity(f.principal.Ref, resumed.Revision, "d3-source-resume-revoke")
+	if err != nil || revoked.State != string(identity.IdentityRevoked) {
+		t.Fatalf("revoke Source identity: view=%+v err=%v", revoked, err)
+	}
+	if _, err := f.app.ResumeTechnicalIdentity(f.principal.Ref, revoked.Revision, "d3-source-resume-after-revoke"); !errors.Is(err, identity.ErrRevoked) {
+		t.Fatalf("Resume after Revoke must remain forbidden, got %v", err)
+	}
+
+	processor, err := f.app.CreateDesktopTriggerProcessorPrincipal("d3-processor-lifecycle-guard-create")
+	if err != nil {
+		t.Fatalf("create Desktop Processor: %v", err)
+	}
+	processorRef := identity.PrincipalRef{Kind: identity.PrincipalService, ID: processor.ID, OrgID: target.LocalOrgID}
+	processorSuspended, err := f.app.SuspendTechnicalIdentity(processorRef, processor.Revision, "d3-processor-guard-suspend")
+	if err == nil {
+		t.Fatalf("ordinary Suspend unexpectedly succeeded for Processor: %+v", processorSuspended)
+	}
+	// Exercise the guard against a stored non-active Processor record, as can occur after
+	// dedicated lifecycle actions or persisted state changes.
+	svc, actor, err = f.app.technicalIdentityAdmin(ctx)
+	if err != nil {
+		t.Fatalf("construct identity service for Processor state: %v", err)
+	}
+	processorSuspendedIdentity, err := svc.Suspend(ctx, identity.TransitionRequest{
+		Actor: actor, Ref: processorRef, ExpectedRevision: processor.Revision, MutationID: "d3-processor-direct-suspend",
+	})
+	if err != nil {
+		t.Fatalf("suspend Processor through underlying audited lifecycle: %v", err)
+	}
+	if _, err := f.app.ResumeTechnicalIdentity(processorRef, processorSuspendedIdentity.Revision, "d3-processor-guard-resume"); !errors.Is(err, identity.ErrForbidden) {
+		t.Fatalf("ordinary Resume must reject suspended Processor, got %v", err)
+	}
+	if _, err := f.app.UpdateTechnicalIdentityDisplayName(processorRef, processorSuspendedIdentity.Revision, "renamed", "d3-processor-guard-rename"); !errors.Is(err, identity.ErrForbidden) {
+		t.Fatalf("ordinary Rename must reject suspended Processor, got %v", err)
+	}
+	if _, err := f.app.RevokeTechnicalIdentity(processorRef, processorSuspendedIdentity.Revision, "d3-processor-guard-revoke"); !errors.Is(err, identity.ErrForbidden) {
+		t.Fatalf("ordinary Revoke must reject suspended Processor, got %v", err)
+	}
+	processorRevokedIdentity, err := svc.Revoke(ctx, identity.TransitionRequest{
+		Actor: actor, Ref: processorRef, ExpectedRevision: processorSuspendedIdentity.Revision, MutationID: "d3-processor-direct-revoke",
+	})
+	if err != nil || processorRevokedIdentity.State != identity.IdentityRevoked {
+		t.Fatalf("revoke Processor through underlying audited lifecycle: identity=%+v err=%v", processorRevokedIdentity, err)
+	}
+	if _, err := f.app.ResumeTechnicalIdentity(processorRef, processorRevokedIdentity.Revision, "d3-processor-guard-revoked-resume"); !errors.Is(err, identity.ErrForbidden) {
+		t.Fatalf("ordinary Resume must reject revoked Processor, got %v", err)
+	}
+	if _, err := f.app.UpdateTechnicalIdentityDisplayName(processorRef, processorRevokedIdentity.Revision, "renamed", "d3-processor-guard-revoked-rename"); !errors.Is(err, identity.ErrForbidden) {
+		t.Fatalf("ordinary Rename must reject revoked Processor, got %v", err)
+	}
+	if _, err := f.app.RevokeTechnicalIdentity(processorRef, processorRevokedIdentity.Revision, "d3-processor-guard-revoked-revoke"); !errors.Is(err, identity.ErrForbidden) {
+		t.Fatalf("ordinary Revoke must reject revoked Processor, got %v", err)
+	}
+}
+
+type desktopProcessorGuardBackend struct {
+	identity.Backend
+	principal identity.Identity
+	err       error
+}
+
+func (b desktopProcessorGuardBackend) Get(context.Context, identity.PrincipalRef) (identity.Identity, error) {
+	return b.principal, b.err
+}
+
+type desktopProcessorGuardAdmin struct{}
+
+func (desktopProcessorGuardAdmin) AuthorizeIdentityAdmin(context.Context, identity.ActorRef, identity.AdminAction, identity.OwnerScope) error {
+	return nil
+}
+
+type desktopProcessorGuardClusterOwner struct{}
+
+func (desktopProcessorGuardClusterOwner) ResolveClusterOwner(context.Context, string) (identity.OwnerScope, error) {
+	return identity.OwnerScope{}, nil
+}
+
+func TestDesktopProcessorGuardFailsClosedOnReadErrorsAndCorruptRecords(t *testing.T) {
+	f := newD3Fixture(t)
+	ref := identity.PrincipalRef{Kind: identity.PrincipalService, ID: "guard-test-principal", OrgID: target.LocalOrgID}
+	for _, tc := range []struct {
+		name string
+		got  identity.Identity
+		err  error
+	}{
+		{name: "read error", err: identity.ErrUnavailable},
+		{name: "invalid stored revision", got: identity.Identity{Ref: ref, Owner: identity.OwnerScope{Kind: identity.OwnerOrganization, OrgID: target.LocalOrgID}, Revision: 0}},
+		{name: "mismatched principal", got: identity.Identity{Ref: identity.PrincipalRef{Kind: identity.PrincipalService, ID: "other-principal", OrgID: target.LocalOrgID}, Owner: identity.OwnerScope{Kind: identity.OwnerOrganization, OrgID: target.LocalOrgID}, State: identity.IdentitySuspended, Revision: 1, CreatedBy: identity.ActorRef{Kind: identity.ActorUser, ID: "guard-test-user"}, CreatedAt: time.Now(), UpdatedAt: time.Now(), DisplayName: "ordinary", LastMutationID: "guard-test-mutation", LastAuditEventID: "guard-test-event"}},
+		{name: "mismatched owner", got: identity.Identity{Ref: ref, Owner: identity.OwnerScope{Kind: identity.OwnerTeam, OrgID: target.LocalOrgID, TeamID: "guard-test-team"}, State: identity.IdentitySuspended, Revision: 1, CreatedBy: identity.ActorRef{Kind: identity.ActorUser, ID: "guard-test-user"}, CreatedAt: time.Now(), UpdatedAt: time.Now(), DisplayName: "ordinary", LastMutationID: "guard-test-mutation", LastAuditEventID: "guard-test-event"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, err := identity.NewService(desktopProcessorGuardBackend{principal: tc.got, err: tc.err}, f.app.criticalAudit,
+				desktopProcessorGuardAdmin{}, desktopProcessorGuardClusterOwner{})
+			if err != nil {
+				t.Fatalf("construct identity service: %v", err)
+			}
+			if err := rejectDesktopProcessorPrincipal(context.Background(), svc, ref); err == nil {
+				t.Fatal("processor guard allowed an unavailable, corrupt, or mismatched record")
+			}
+		})
+	}
+}
+
 type desktopProcessorGrantReader struct {
 	grants []authorization.Grant
 	err    error
