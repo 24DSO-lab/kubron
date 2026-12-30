@@ -55,7 +55,10 @@
   },
   "errors": {
     "invalidExpiry": "Неверная дата истечения срока grant.",
-    "grantCreatedListFailed": "Grant создан, но список grants не удалось обновить."
+    "grantCreatedListFailed": "Grant создан, но список grants не удалось обновить.",
+    "noSourceSelected": "Сначала выберите Source identity.",
+    "noClusterSelected": "Сначала выберите кластер.",
+    "grantBusy": "Создание grant уже выполняется."
   },
   "sourceGrantsTitle": "Action grants для Source",
   "sourceGrantsHint": "Source principal получает только выбранный Action grant. Kubernetes RBAC проверяется независимо.",

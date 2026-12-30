@@ -55,7 +55,10 @@
   },
   "errors": {
     "invalidExpiry": "Invalid grant expiry date.",
-    "grantCreatedListFailed": "Grant was created, but the grant list could not be refreshed."
+    "grantCreatedListFailed": "Grant was created, but the grant list could not be refreshed.",
+    "noSourceSelected": "Select a Source identity first.",
+    "noClusterSelected": "Select a cluster first.",
+    "grantBusy": "Grant creation is in progress."
   },
   "sourceGrantsTitle": "Source Action grants",
   "sourceGrantsHint": "This Source principal receives only the selected Action grant. Kubernetes RBAC is checked independently.",

@@ -126,7 +126,8 @@
             <option v-for="cluster in eligibleClusters" :key="cluster.id" :value="cluster.id">{{ cluster.displayName }}</option>
           </select>
           <input v-model="grantExpiry" class="form-input" type="datetime-local" />
-          <button class="btn" type="button" :disabled="!grantCluster || grantBusy" @click="createSourceGrant">
+          <button class="btn" type="button" :disabled="!grantCluster || grantBusy || !selected"
+                  :title="grantDisabledReason || undefined" @click="createSourceGrant">
             {{ t('technicalIdentities.createScaleGrant') }}
           </button>
         </div>
@@ -351,6 +352,12 @@ function defaultLocalPermissionExpiry() {
 function grantState(item: { state: string; expiresAt: string }) {
   return item.state === 'active' && Date.parse(item.expiresAt) <= Date.now() ? 'expired' : item.state
 }
+const grantDisabledReason = computed(() => {
+  if (!selected.value) return t('technicalIdentities.errors.noSourceSelected')
+  if (!grantCluster.value) return t('technicalIdentities.errors.noClusterSelected')
+  if (grantBusy.value) return t('technicalIdentities.errors.grantBusy')
+  return ''
+})
 
 async function reload() {
   loading.value = true
@@ -440,7 +447,14 @@ async function loadLocalPermissions() {
 }
 
 async function createSourceGrant() {
-  if (!selected.value || !grantCluster.value) return
+  if (!selected.value) {
+    notifications.notifyError(t('technicalIdentities.errors.noSourceSelected'))
+    return
+  }
+  if (!grantCluster.value) {
+    notifications.notifyError(t('technicalIdentities.errors.noClusterSelected'))
+    return
+  }
   const expiry = new Date(grantExpiry.value)
   if (Number.isNaN(expiry.getTime())) {
     notifications.notifyError(t('technicalIdentities.errors.invalidExpiry'))

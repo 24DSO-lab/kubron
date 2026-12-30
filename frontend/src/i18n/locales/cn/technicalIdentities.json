@@ -55,7 +55,10 @@
   },
   "errors": {
     "invalidExpiry": "无效的 grant 过期日期。",
-    "grantCreatedListFailed": "Grant 已创建，但无法刷新 grant 列表。"
+    "grantCreatedListFailed": "Grant 已创建，但无法刷新 grant 列表。",
+    "noSourceSelected": "请先选择 Source identity。",
+    "noClusterSelected": "请先选择集群。",
+    "grantBusy": "正在创建 grant，请稍候。"
   },
   "sourceGrantsTitle": "Source Action grants",
   "sourceGrantsHint": "此 Source principal 仅获得所选 Action grant。Kubernetes RBAC 将独立检查。",
