@@ -382,9 +382,22 @@ func TestProvisioningRefusesBadActorsAndBindings(t *testing.T) {
 	if _, err := tr.svc.BeginProvisioning(bg, foreign, by, desc); !errors.Is(err, credential.ErrBindingUnusable) {
 		t.Errorf("foreign binding: %v", err)
 	}
-	// Static descriptors have no technical identity.
-	if _, err := tr.svc.BeginProvisioning(bg, sub, by, credential.Descriptor{Kind: credential.KindStatic}); !errors.Is(err, credential.ErrUnsupported) {
-		t.Errorf("static: %v", err)
+	// Static client-certificate kubeconfigs are recognized but cannot provision a Source credential.
+	staticKubeconfig, err := os.ReadFile(filepath.Join("testdata", "static-client-cert.kubeconfig"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	staticDescriptor, err := credential.Describe(staticKubeconfig, "")
+	if err != nil || staticDescriptor.Kind != credential.KindStatic {
+		t.Fatalf("describe client-certificate kubeconfig: kind=%q err=%v", staticDescriptor.Kind, err)
+	}
+	_, provisionErr := tr.svc.BeginProvisioning(bg, sub, by, staticDescriptor)
+	if provisionErr != credential.ErrStaticProvisioningUnsupported {
+		t.Errorf("static client certificate did not return the specific unsupported error: %v", provisionErr)
+	}
+	if provisionErr == nil || !strings.Contains(provisionErr.Error(), "client certificates") ||
+		!strings.Contains(provisionErr.Error(), "OIDC") || !strings.Contains(provisionErr.Error(), "exec plugins") {
+		t.Errorf("static provisioning error lacks supported-method guidance: %v", provisionErr)
 	}
 	// Denied authority: nothing starts.
 	tr.authz.deny.Store(true)

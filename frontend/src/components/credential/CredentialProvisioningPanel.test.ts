@@ -7,6 +7,7 @@ import { mount, type VueWrapper } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import CredentialProvisioningPanel from './CredentialProvisioningPanel.vue'
 import technicalIdentities from '../../i18n/locales/en/technicalIdentities.json'
+import { setLocale } from '../../i18n'
 
 const { callApp, notifySuccess } = vi.hoisted(() => ({
   callApp: vi.fn(),
@@ -67,5 +68,16 @@ describe('CredentialProvisioningPanel', () => {
     await view.get('button').trigger('click')
     await vi.waitFor(() => expect(view.find('[data-testid="challenge-dialog"]').exists()).toBe(true))
     expect(callApp).toHaveBeenCalledTimes(2)
+  })
+
+  it('shows the specific backend reason for unsupported static Source credentials', async () => {
+    await setLocale('en', { persist: false })
+    callApp.mockRejectedValueOnce(new Error('static kubeconfig authentication (bearer tokens, username/password and client certificates) cannot be provisioned as Source credentials; supported methods are OIDC, AWS EKS, Google GKE, Azure AKS and supported Kubernetes exec plugins (non-interactive and without client-certificate output)'))
+    const view = render()
+    await view.get('button').trigger('click')
+    await vi.waitFor(() => expect(view.get('[role="alert"]').text()).toContain('static kubeconfig authentication'))
+    expect(view.get('[role="alert"]').text()).toContain('client certificates')
+    expect(view.get('[role="alert"]').text()).toContain('OIDC')
+    expect(view.get('[role="alert"]').text()).toContain('exec plugins')
   })
 })

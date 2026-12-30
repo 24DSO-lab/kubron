@@ -211,9 +211,10 @@ var (
 	// ErrInvalidAnswer: the answer cannot be used at all (an empty field, a value that is not a token, a document
 	// that is not an ExecCredential). Unlike ErrAnswerRejected it is not a wrong guess: it does not use up an
 	// attempt, and the dialog stays open with the entered value.
-	ErrInvalidAnswer = apierr.WithCode(apierr.AnswerInvalid, errors.New("the value could not be used"))
-	ErrInvalidGrant  = apierr.WithCode(apierr.GrantInvalid, errors.New("the saved sign-in is no longer valid"))
-	ErrUnsupported   = errors.New("this sign-in method is not supported")
+	ErrInvalidAnswer                 = apierr.WithCode(apierr.AnswerInvalid, errors.New("the value could not be used"))
+	ErrInvalidGrant                  = apierr.WithCode(apierr.GrantInvalid, errors.New("the saved sign-in is no longer valid"))
+	ErrUnsupported                   = errors.New("this sign-in method is not supported")
+	ErrStaticProvisioningUnsupported = errors.New("static kubeconfig authentication (bearer tokens, username/password and client certificates) cannot be provisioned as Source credentials; supported methods are OIDC, AWS EKS, Google GKE, Azure AKS and supported Kubernetes exec plugins (non-interactive and without client-certificate output)")
 )
 
 // Провод RPC (JSON, camelCase). Методы: ConnectCluster(clusterId), AnswerChallenge(challengeId, values),

@@ -706,7 +706,10 @@ func (s *Service) BeginProvisioning(ctx context.Context, sub Subject, by Provisi
 	if err := s.checkProvisioning(ctx, sub, by); err != nil {
 		return Result{}, err
 	}
-	if d.Kind == "" || d.Kind == KindStatic {
+	if d.Kind == KindStatic {
+		return Result{}, ErrStaticProvisioningUnsupported
+	}
+	if d.Kind == "" {
 		return Result{}, ErrUnsupported
 	}
 	b, err := s.provisioningBinding(ctx, sub)

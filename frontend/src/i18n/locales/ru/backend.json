@@ -572,6 +572,7 @@
   "credCoreCredentialsRejected": "учётные данные отклонены",
   "credCoreSavedSignInInvalid": "сохранённый вход больше не действителен",
   "credCoreSignInMethodUnsupported": "этот способ входа не поддерживается",
+  "credCoreStaticProvisioningUnsupported": "Статическую аутентификацию kubeconfig (bearer token, имя пользователя и пароль или клиентский сертификат) нельзя настроить как Source credential; поддерживаются OIDC, AWS EKS, Google GKE, Azure AKS и поддерживаемые exec-плагины Kubernetes (без интерактивного терминала и без выдачи клиентских сертификатов)",
   "credCoreIdPFileUnreadable": "не удалось прочитать файл сертификата поставщика удостоверений, указанный в kubeconfig",
   "credCoreValueUnusable": "введённое значение нельзя использовать",
   "credCoreSignInServiceUnavailable": "сервис входа недоступен",
