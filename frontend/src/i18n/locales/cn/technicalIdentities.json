@@ -50,7 +50,12 @@
     "resumed": "技术身份已恢复。",
     "revoked": "技术身份已撤销。",
     "assigned": "已创建待激活的集群关联。",
-    "bindingRevoked": "集群关联已撤销。"
+    "bindingRevoked": "集群关联已撤销。",
+    "scaleGrantCreated": "Deployment Scale grant 已创建。"
+  },
+  "errors": {
+    "invalidExpiry": "无效的 grant 过期日期。",
+    "grantCreatedListFailed": "Grant 已创建，但无法刷新 grant 列表。"
   },
   "sourceGrantsTitle": "Source Action grants",
   "sourceGrantsHint": "此 Source principal 仅获得所选 Action grant。Kubernetes RBAC 将独立检查。",

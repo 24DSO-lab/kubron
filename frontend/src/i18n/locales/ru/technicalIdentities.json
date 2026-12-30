@@ -50,7 +50,12 @@
     "resumed": "Техническая identity возобновлена.",
     "revoked": "Техническая identity отозвана.",
     "assigned": "Создана ожидающая привязка к кластеру.",
-    "bindingRevoked": "Привязка к кластеру отозвана."
+    "bindingRevoked": "Привязка к кластеру отозвана.",
+    "scaleGrantCreated": "Deployment Scale grant создан."
+  },
+  "errors": {
+    "invalidExpiry": "Неверная дата истечения срока grant.",
+    "grantCreatedListFailed": "Grant создан, но список grants не удалось обновить."
   },
   "sourceGrantsTitle": "Action grants для Source",
   "sourceGrantsHint": "Source principal получает только выбранный Action grant. Kubernetes RBAC проверяется независимо.",

@@ -457,3 +457,54 @@ func TestDesktopTriggerProcessingGrantRequiresActiveUnexpiredAuditedReservedScop
 		t.Fatalf("failed Processing Grant audit collapsed to reason %q", got)
 	}
 }
+
+func TestDesktopSourceScaleGrantRequiresStrictScope(t *testing.T) {
+	f := newD3Fixture(t)
+	t.Setenv(desktopTriggerProcessorPrincipalEnv, "")
+
+	// Source identity must be active and in local Organization, not the Processor.
+	source := f.principal
+	future := time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
+
+	t.Run("successful creation for active Source on selected cluster", func(t *testing.T) {
+		view, err := f.app.CreateDesktopSourceScaleGrant(source.Ref.ID, d3ClusterID, future, "d3-source-scale-grant-create")
+		if err != nil {
+			t.Fatalf("create Source Scale Grant: %v", err)
+		}
+		if view.Principal.ID != source.Ref.ID || view.Principal.OrgID != target.LocalOrgID || view.Principal.TeamID != "" {
+			t.Fatalf("grant principal mismatch: %+v", view.Principal)
+		}
+		if len(view.Actions) != 1 || view.Actions[0].OperationID != "kubernetes.deployment.scale" || view.Actions[0].ActionID != "kubernetes.deployment.scale" {
+			t.Fatalf("grant action is not kubernetes.deployment.scale: %+v", view.Actions)
+		}
+		if len(view.Targets.ClusterIDs) != 1 || view.Targets.ClusterIDs[0] != d3ClusterID || len(view.Targets.TeamIDs) != 0 ||
+			len(view.Targets.Namespaces) != 0 || len(view.Targets.Objects) != 0 || view.Targets.OrgID != target.LocalOrgID {
+			t.Fatalf("grant targets are broader than the selected cluster: %+v", view.Targets)
+		}
+		if view.State != string(authorization.GrantActive) || view.Revision == 0 || view.ExpiresAt == "" {
+			t.Fatalf("grant is not active/revision/expires: %+v", view)
+		}
+	})
+
+	t.Run("rejects invalid expiry", func(t *testing.T) {
+		if _, err := f.app.CreateDesktopSourceScaleGrant(source.Ref.ID, d3ClusterID, "not-an-expiry", "d3-source-scale-bad-expiry"); err == nil {
+			t.Fatal("Source Scale Grant was created without a valid mandatory expiry")
+		}
+	})
+
+	t.Run("rejects non-existent cluster", func(t *testing.T) {
+		if _, err := f.app.CreateDesktopSourceScaleGrant(source.Ref.ID, "missing-local-cluster", future, "d3-source-scale-bad-cluster"); err == nil {
+			t.Fatal("Source Scale Grant was created for a cluster that does not exist")
+		}
+	})
+
+	t.Run("rejects Processor identity", func(t *testing.T) {
+		processor, err := f.app.CreateDesktopTriggerProcessorPrincipal("d3-source-scale-processor-identity")
+		if err != nil {
+			t.Fatalf("create Processor: %v", err)
+		}
+		if _, err := f.app.CreateDesktopSourceScaleGrant(processor.ID, d3ClusterID, future, "d3-source-scale-processor-grant"); err == nil {
+			t.Fatal("Source Scale Grant was created for the Processor identity")
+		}
+	})
+}

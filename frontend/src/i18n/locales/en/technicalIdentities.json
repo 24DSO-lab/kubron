@@ -50,7 +50,12 @@
     "resumed": "Technical identity resumed.",
     "revoked": "Technical identity revoked.",
     "assigned": "Cluster assignment created in pending state.",
-    "bindingRevoked": "Cluster assignment revoked."
+    "bindingRevoked": "Cluster assignment revoked.",
+    "scaleGrantCreated": "Deployment Scale grant created."
+  },
+  "errors": {
+    "invalidExpiry": "Invalid grant expiry date.",
+    "grantCreatedListFailed": "Grant was created, but the grant list could not be refreshed."
   },
   "sourceGrantsTitle": "Source Action grants",
   "sourceGrantsHint": "This Source principal receives only the selected Action grant. Kubernetes RBAC is checked independently.",

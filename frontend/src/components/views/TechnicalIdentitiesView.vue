@@ -441,15 +441,30 @@ async function loadLocalPermissions() {
 
 async function createSourceGrant() {
   if (!selected.value || !grantCluster.value) return
+  const expiry = new Date(grantExpiry.value)
+  if (Number.isNaN(expiry.getTime())) {
+    notifications.notifyError(t('technicalIdentities.errors.invalidExpiry'))
+    return
+  }
   grantBusy.value = true
+  let created = false
   try {
     await callApp('CreateDesktopSourceScaleGrant', selected.value.id, grantCluster.value,
-      new Date(grantExpiry.value).toISOString(), crypto.randomUUID())
-    await loadSourceGrants()
+      expiry.toISOString(), crypto.randomUUID())
+    created = true
+    notifications.notifySuccess(t('technicalIdentities.toast.scaleGrantCreated'))
   } catch (e) {
     notifications.notifyError(errorText(e))
   } finally {
     grantBusy.value = false
+  }
+  if (created) {
+    try {
+      await loadSourceGrants()
+    } catch (e) {
+      // Успешное создание не считается неудачей из-за ошибки обновления списка.
+      notifications.notifyError(t('technicalIdentities.errors.grantCreatedListFailed'))
+    }
   }
 }
 

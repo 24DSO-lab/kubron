@@ -573,11 +573,14 @@ func (a *App) CreateDesktopSourceScaleGrant(principalID, clusterID, expiresAt, m
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	svc, actor, ownerID, err := a.authorizationAdmin(ctx)
-	if err != nil || ownerID != target.LocalOrgID {
-		return AuthorizationGrantView{}, authorization.ErrForbidden
+	svc, actor, err := a.desktopProcessorAuthorizationService(ctx)
+	if err != nil {
+		return AuthorizationGrantView{}, err
 	}
 	ref := identity.PrincipalRef{Kind: identity.PrincipalService, ID: principalID, OrgID: target.LocalOrgID}
+	if ref.Validate() != nil {
+		return AuthorizationGrantView{}, authorization.ErrInvalid
+	}
 	graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store })
 	if !ok || graphStore.Phase3Graph() == nil {
 		return AuthorizationGrantView{}, authorization.ErrUnavailable
@@ -587,7 +590,8 @@ func (a *App) CreateDesktopSourceScaleGrant(principalID, clusterID, expiresAt, m
 		return AuthorizationGrantView{}, err
 	}
 	principal, err := ids.Resolve(ctx, ref)
-	if err != nil || principal.State != identity.IdentityActive ||
+	if err != nil || principal.Ref != ref ||
+		principal.State != identity.IdentityActive ||
 		principal.Owner != (identity.OwnerScope{Kind: identity.OwnerOrganization, OrgID: target.LocalOrgID}) ||
 		principal.DisplayName == desktopTriggerProcessorDisplayName {
 		return AuthorizationGrantView{}, authorization.ErrForbidden
