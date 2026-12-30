@@ -5,6 +5,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/24DSO-lab/kubron/internal/auth"
@@ -51,7 +52,7 @@ func (a *App) GetDesktopAutonomousStatus() (DesktopAutonomousStatus, error) {
 	for _, s := range sources {
 		receipts, err := a.ListDesktopTriggerReceipts(s.ID, 50)
 		if err != nil {
-			continue
+			return DesktopAutonomousStatus{}, fmt.Errorf("list trigger receipts for source %s: %w", s.ID, err)
 		}
 		for _, r := range receipts.Items {
 			if r.State == string(trigger.ReceiptAccepted) || r.State == string(trigger.ReceiptProcessing) {
