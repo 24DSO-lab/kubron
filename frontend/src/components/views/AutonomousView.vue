@@ -136,6 +136,22 @@
         <p class="notice notice-pending">{{ t('autonomous.overview.decisionBoundary') }}</p>
       </section>
       <p class="notice notice-pending">{{ t('autonomous.overview.noExecutionClaim') }}</p>
+
+      <section v-if="autonomousStatus" class="autonomous-subsections">
+        <h4>{{ t('autonomous.overview.autonomousStatus') }}</h4>
+        <div class="autonomous-summary">
+          <div class="autonomous-stat"><strong :class="{ 'status-good': autonomousStatus.processorActive, 'status-bad': !autonomousStatus.processorActive }">{{ autonomousStatus.processorActive ? t('autonomous.yes') : t('autonomous.no') }}</strong><span>{{ t('autonomous.overview.processorActive') }}</span></div>
+          <div class="autonomous-stat"><strong :class="{ 'status-good': autonomousStatus.workerRunning, 'status-bad': !autonomousStatus.workerRunning }">{{ autonomousStatus.workerRunning ? t('autonomous.yes') : t('autonomous.no') }}</strong><span>{{ t('autonomous.overview.workerRunning') }}</span></div>
+          <div class="autonomous-stat"><strong>{{ autonomousStatus.triggerSources }}</strong><span>{{ t('autonomous.overview.triggerSources') }}</span></div>
+          <div class="autonomous-stat"><strong>{{ autonomousStatus.enabledSources }}</strong><span>{{ t('autonomous.overview.enabledSources') }}</span></div>
+          <div class="autonomous-stat"><strong :class="{ 'status-bad': autonomousStatus.pendingReceipts > 0 }">{{ autonomousStatus.pendingReceipts }}</strong><span>{{ t('autonomous.overview.pendingReceipts') }}</span></div>
+        </div>
+        <p v-if="autonomousStatus.workerReason" class="hint">{{ autonomousStatus.workerReason }}</p>
+        <div class="actions">
+          <button v-if="!autonomousStatus.workerRunning" class="btn btn-secondary" type="button" :disabled="workerBusy" @click="startWorker">{{ t('autonomous.overview.startWorker') }}</button>
+          <button v-else class="btn btn-secondary" type="button" :disabled="workerBusy" @click="stopWorker">{{ t('autonomous.overview.stopWorker') }}</button>
+        </div>
+      </section>
     </section>
 
     <section v-else-if="tab === 'targets'" class="panel">
@@ -546,6 +562,7 @@ const tab = ref<(typeof tabs)[number]['id']>('overview')
 const loading = ref(false)
 const busy = ref(false)
 const planBusy = ref(false)
+const workerBusy = ref(false)
 const error = ref('')
 const notice = ref('')
 const owners = ref<OwnerOption[]>([])
@@ -568,6 +585,14 @@ function ownerScopeIsCurrent(generation = ownerScopeGeneration.value, key = sele
   return () => generation === ownerScopeGeneration.value && key === selectedOwnerKey.value
 }
 const configuration = ref<Configuration | null>(null)
+const autonomousStatus = ref<{
+  processorActive: boolean
+  workerRunning: boolean
+  triggerSources: number
+  enabledSources: number
+  pendingReceipts: number
+  workerReason: string
+} | null>(null)
 const readiness = computed(() => summarizeAutonomyConfiguration(configuration.value))
 const authorizationGrants = ref<Array<Record<string, any>>>([])
 const authorizationDiagnosticsBusy = ref(false)
@@ -787,6 +812,56 @@ async function loadConfiguration() {
     if (isCurrent()) { error.value = errorText(e); configuration.value = null }
   } finally { if (isCurrent()) loading.value = false }
 }
+
+async function loadAutonomousStatus() {
+  workerBusy.value = true
+  try {
+    const status = await callApp('GetDesktopAutonomousStatus') as {
+      processorConfigured: boolean
+      processorActive: boolean
+      processorReason: string
+      workerRunning: boolean
+      workerReason: string
+      restartRequired: boolean
+      triggerSources: number
+      enabledSources: number
+      pendingReceipts: number
+    }
+    autonomousStatus.value = {
+      processorActive: status.processorActive,
+      workerRunning: status.workerRunning,
+      triggerSources: status.triggerSources,
+      enabledSources: status.enabledSources,
+      pendingReceipts: status.pendingReceipts,
+      workerReason: status.workerReason,
+    }
+  } catch (e) {
+    autonomousStatus.value = null
+    error.value = errorText(e)
+  } finally {
+    workerBusy.value = false
+  }
+}
+
+async function startWorker() {
+  try {
+    await callApp('StartDesktopTriggerWorker')
+    await loadAutonomousStatus()
+    notice.value = 'Trigger worker started'
+  } catch (e) {
+    error.value = errorText(e)
+  }
+}
+
+async function stopWorker() {
+  try {
+    await callApp('StopDesktopTriggerWorker')
+    await loadAutonomousStatus()
+    notice.value = 'Trigger worker stopped'
+  } catch (e) {
+    error.value = errorText(e)
+  }
+}
 async function refresh() {
   const generation = ownerScopeGeneration.value
   loading.value = true; error.value = ''
@@ -795,6 +870,7 @@ async function refresh() {
     if (generation !== ownerScopeGeneration.value) return
     await Promise.all([
       loadConfiguration(),
+      loadAutonomousStatus(),
       loadAuthorizationDiagnostics(),
       loadRuns(),
       loadTargetGroups(),
