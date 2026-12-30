@@ -269,7 +269,7 @@ func TestTechnicalIdentityResumeAndDesktopProcessorGuardAcrossLifecycleStates(t 
 		t.Fatalf("suspend Source identity: view=%+v err=%v", suspended, err)
 	}
 	ctx := context.Background()
-	svc, actor, err := f.app.technicalIdentityAdmin(ctx)
+	svc, _, err := f.app.technicalIdentityAdmin(ctx)
 	if err != nil {
 		t.Fatalf("construct identity service: %v", err)
 	}
@@ -299,7 +299,7 @@ func TestTechnicalIdentityResumeAndDesktopProcessorGuardAcrossLifecycleStates(t 
 	}
 	// Exercise the guard against a stored non-active Processor record, as can occur after
 	// dedicated lifecycle actions or persisted state changes.
-	svc, actor, err = f.app.technicalIdentityAdmin(ctx)
+	svc, actor, err := f.app.technicalIdentityAdmin(ctx)
 	if err != nil {
 		t.Fatalf("construct identity service for Processor state: %v", err)
 	}
