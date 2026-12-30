@@ -74,7 +74,7 @@
   "permission": "Permission",
   "noLocalOperate": "No local operate grants.",
   "confirmRevokeLocalOperate": "Revoke this local operate grant?",
-  "actionScale": "Kubernetes Deployment Scale (kubernetes.deployment.scale@1)",
+  "actionScale": "Kubernetes Deployment Scale (kubernetes.deployment.scale)",
   "credentialSetup": {
     "title": "Credential setup",
     "hint": "Provision or rotate the credential for each Source principal binding. Secrets are sent directly to the local credential broker and are never displayed as stored values.",
