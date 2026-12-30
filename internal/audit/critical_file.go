@@ -127,9 +127,9 @@ type FileCriticalRecorder struct {
 }
 
 var (
-	_ CriticalRecorder        = (*FileCriticalRecorder)(nil)
-	_ CriticalIntentReader    = (*FileCriticalRecorder)(nil)
-	_ CriticalHistoryReader   = (*FileCriticalRecorder)(nil)
+	_ CriticalRecorder          = (*FileCriticalRecorder)(nil)
+	_ CriticalIntentReader      = (*FileCriticalRecorder)(nil)
+	_ CriticalHistoryReader     = (*FileCriticalRecorder)(nil)
 	_ CriticalHistoryPageReader = (*FileCriticalRecorder)(nil)
 )
 
