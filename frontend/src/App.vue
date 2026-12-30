@@ -260,6 +260,7 @@ const mgmtViews = computed(() => managementViews({
   teams: caps.value.teams, users: can(Perm.UsersManage), audit: can(Perm.AuditRead),
   parentObservation: import.meta.env.VITE_TARGET === 'web',
   technicalIdentities: caps.value.teams && (can(Perm.UsersManage) || can(Perm.ClusterManage)),
+  autonomous: caps.value.teams && (can(Perm.UsersManage) || can(Perm.ClusterManage)),
 }))
 const managementOpen = computed(() =>
   !activeClusterId.value && isManagementView(currentView.value) && mgmtViews.value.some(m => m.view === currentView.value))

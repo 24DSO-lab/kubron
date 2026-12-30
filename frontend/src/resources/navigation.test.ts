@@ -60,6 +60,7 @@ describe('navigation: пункты меню и реестр', () => {
     const at = (slot: 'top' | 'bottom') => screens.filter(s => s.sidebar?.slot === slot)
     expect(at('top').map(s => s.view)).toEqual(['overview'])
     expect(at('bottom').map(s => [s.view, s.sidebar?.requires ?? null])).toEqual([
+      ['autonomous', null],
       ['settings', null],
       ['teams', 'teams'],
       ['incidents', null],

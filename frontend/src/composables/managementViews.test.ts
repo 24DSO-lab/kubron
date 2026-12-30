@@ -22,8 +22,13 @@ describe('managementViews', () => {
     expect(managementViews({ teams: false, users: true, audit: true, technicalIdentities: false }).map(v => v.view))
       .toEqual(['users', 'audit'])
   })
+  it('Autonomous доступен с правом управления кластером', () => {
+    expect(managementViews({ teams: true, users: true, audit: true, autonomous: true }).map(v => v.view))
+      .toEqual(['teams', 'users', 'audit', 'autonomous'])
+  })
   it('узнаёт только разделы управления', () => {
     expect(isManagementView('teams')).toBe(true)
+    expect(isManagementView('autonomous')).toBe(true)
     expect(isManagementView('pods')).toBe(false)
     expect(isManagementView('settings')).toBe(false)
   })
