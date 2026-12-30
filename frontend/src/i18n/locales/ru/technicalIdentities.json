@@ -72,6 +72,7 @@
     "hint": "Настройте или обновите credential для каждой привязки Source principal. Секреты передаются напрямую локальному credential broker и не отображаются как сохранённые значения.",
     "setup": "Настроить credential",
     "rotate": "Обновить credential",
+    "loading": "Запуск…",
     "complete": "Credential Source настроен, привязка активирована."
   },
   "bindingPending": "Ожидает",

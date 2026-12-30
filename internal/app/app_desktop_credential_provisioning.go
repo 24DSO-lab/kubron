@@ -100,6 +100,9 @@ func (a *App) BeginDesktopPrincipalCredentialProvisioning(principalID, clusterID
 	if err := a.authz(auth.PermClusterManage); err != nil {
 		return DesktopPrincipalProvisioningResult{}, credential.ErrProvisioningDenied
 	}
+	if a.store == nil || a.broker == nil {
+		return DesktopPrincipalProvisioningResult{}, credential.ErrNotConfigured
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	ref := identity.PrincipalRef{Kind: identity.PrincipalService, ID: principalID, OrgID: target.LocalOrgID}

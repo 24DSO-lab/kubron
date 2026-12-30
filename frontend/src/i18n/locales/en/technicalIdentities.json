@@ -72,6 +72,7 @@
     "hint": "Provision or rotate the credential for each Source principal binding. Secrets are sent directly to the local credential broker and are never displayed as stored values.",
     "setup": "Set up credential",
     "rotate": "Rotate credential",
+    "loading": "Starting…",
     "complete": "Source credential provisioned and binding activated."
   },
   "bindingPending": "Pending",
