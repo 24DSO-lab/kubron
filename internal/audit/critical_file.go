@@ -43,6 +43,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -126,8 +127,10 @@ type FileCriticalRecorder struct {
 }
 
 var (
-	_ CriticalRecorder     = (*FileCriticalRecorder)(nil)
-	_ CriticalIntentReader = (*FileCriticalRecorder)(nil)
+	_ CriticalRecorder        = (*FileCriticalRecorder)(nil)
+	_ CriticalIntentReader    = (*FileCriticalRecorder)(nil)
+	_ CriticalHistoryReader   = (*FileCriticalRecorder)(nil)
+	_ CriticalHistoryPageReader = (*FileCriticalRecorder)(nil)
 )
 
 // OpenCriticalFile открывает (или создаёт) критичный журнал в dir и валидирует его.
@@ -358,6 +361,133 @@ func (r *FileCriticalRecorder) GetOutcome(ctx context.Context, orgID, eventID st
 		return CriticalOutcome{}, ErrCriticalNotFound
 	}
 	return *e.out, nil
+}
+
+// ListHistory реализует CriticalHistoryReader. Возвращает все записи (с и без outcome)
+// для организации, от новых к старым, ограниченно limit.
+func (r *FileCriticalRecorder) ListHistory(ctx context.Context, orgID, teamID string, limit int) ([]CriticalHistoryRecord, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !validToken(orgID, criticalMaxFieldLen) {
+		return nil, invalidField("OrgID")
+	}
+	if teamID != "" && !validToken(teamID, criticalMaxFieldLen) {
+		return nil, invalidField("TeamID")
+	}
+	switch {
+	case limit <= 0:
+		limit = CriticalHistoryDefaultLimit
+	case limit > CriticalHistoryMaxLimit:
+		limit = CriticalHistoryMaxLimit - 1
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.readyLocked(); err != nil {
+		return nil, err
+	}
+	out := make([]CriticalHistoryRecord, 0, 8)
+	for i := len(r.order) - 1; i >= 0; i-- {
+		e := r.order[i]
+		if e.in.OrgID != orgID {
+			continue
+		}
+		if teamID != "" && e.in.TeamID != teamID {
+			continue
+		}
+		out = append(out, CriticalHistoryRecord{Sequence: uint64(i + 1), Intent: e.in, Outcome: e.out})
+		if len(out) == limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+// ListHistoryPage реализует CriticalHistoryPageReader с keyset-пагинацией по beforeSequence.
+func (r *FileCriticalRecorder) ListHistoryPage(ctx context.Context, orgID, teamID string, query CriticalHistoryQuery, beforeSequence uint64, limit int) ([]CriticalHistoryRecord, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !validToken(orgID, criticalMaxFieldLen) {
+		return nil, invalidField("OrgID")
+	}
+	if teamID != "" && !validToken(teamID, criticalMaxFieldLen) {
+		return nil, invalidField("TeamID")
+	}
+	switch {
+	case limit <= 0:
+		limit = CriticalHistoryDefaultLimit
+	case limit > CriticalHistoryMaxLimit:
+		limit = CriticalHistoryMaxLimit - 1
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.readyLocked(); err != nil {
+		return nil, err
+	}
+	out := make([]CriticalHistoryRecord, 0, 8)
+	for i := len(r.order) - 1; i >= 0; i-- {
+		e := r.order[i]
+		if e.in.OrgID != orgID {
+			continue
+		}
+		if teamID != "" && e.in.TeamID != teamID {
+			continue
+		}
+		seq := uint64(i + 1)
+		if beforeSequence != 0 && seq >= beforeSequence {
+			continue
+		}
+		if !matchesCriticalQuery(e, query) {
+			continue
+		}
+		out = append(out, CriticalHistoryRecord{Sequence: seq, Intent: e.in, Outcome: e.out})
+		if len(out) == limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+// matchesCriticalQuery проверяет запись на соответствие фильтрам (подстрока по полям).
+func matchesCriticalQuery(e *criticalEntry, query CriticalHistoryQuery) bool {
+	in := e.in
+	if query.Text != "" {
+		text := strings.ToLower(query.Text)
+		fields := []string{
+			in.ActorKind, in.ActorID, in.Action, in.ResourceType, in.ResourceID,
+			in.PrincipalKind, in.PrincipalID, in.ClusterID,
+		}
+		found := false
+		for _, f := range fields {
+			if strings.Contains(strings.ToLower(f), text) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	if query.ResourceID != "" && in.ResourceID != query.ResourceID {
+		return false
+	}
+	if query.Result != "" {
+		result := ""
+		if e.out != nil {
+			result = string(e.out.Result)
+		}
+		if result != query.Result {
+			return false
+		}
+	}
+	if query.ResourceType != "" && in.ResourceType != query.ResourceType {
+		return false
+	}
+	if query.ActorKind != "" && in.ActorKind != query.ActorKind {
+		return false
+	}
+	return true
 }
 
 // ListPending реализует CriticalRecorder.

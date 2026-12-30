@@ -836,8 +836,8 @@ async function loadTriggerReceipts(source: Record<string, any>) {
   selectedTriggerSource.value = source
   receiptsBusy.value = true; triggerReceipts.value = []
   try {
-    const receipts = await callApp('ListWebTriggerReceipts', sourceID, 50) as Array<Record<string, any>>
-    if (isCurrent()) triggerReceipts.value = receipts
+    const page = await callApp('ListDesktopTriggerReceipts', sourceID, 50) as { items: Array<Record<string, any>>; truncated: boolean }
+    if (isCurrent()) triggerReceipts.value = page.items ?? []
   } catch (e) { if (isCurrent()) error.value = errorText(e) }
   finally { if (isCurrent()) receiptsBusy.value = false }
 }
@@ -863,7 +863,7 @@ async function loadTriggerSources() {
   }
   sourceBusy.value = true
   try {
-    const sources = await callApp('ListWebTriggerSources') as Array<Record<string, any>>
+    const sources = await callApp('ListTriggerSources', null) as Array<Record<string, any>>
     if (isCurrent()) triggerSources.value = sources
   } catch (e) {
     if (isCurrent()) { error.value = errorText(e); triggerSources.value = [] }
@@ -892,7 +892,7 @@ async function saveTriggerSource() {
       TargetBindings: JSON.parse(sourceForm.targetBindings), MaxEventAgeSeconds: sourceForm.maxEventAgeSeconds,
       RateLimitPerMinute: sourceForm.rateLimitPerMinute, State: sourceForm.state,
     }
-    await callApp('PutWebTriggerSource', input as unknown as AppMethodArgs<'PutWebTriggerSource'>[0], sourceForm.expectedRevision)
+    await callApp('SetTriggerSource', null, input as unknown as AppMethodArgs<'SetTriggerSource'>[1], sourceForm.expectedRevision)
     if (!isCurrent()) return
     sourceEditing.value = false; notice.value = t('autonomous.triggers.saved'); await loadTriggerSources()
   } catch (e) { if (isCurrent()) error.value = errorText(e) }
@@ -907,7 +907,7 @@ async function revokeSource(source: Record<string, any>) {
     key === selectedOwnerKey.value && organizationID === (organizationOwner.value?.orgId ?? '')
   sourceBusy.value = true; error.value = ''
   try {
-    await callApp('RevokeWebTriggerSource', source.keyId, source.revision)
+    await callApp('RevokeDesktopTriggerSource', source.id, source.revision)
     if (!isCurrent()) return
     notice.value = t('autonomous.triggers.revoked'); await loadTriggerSources()
   } catch (e) { if (isCurrent()) error.value = errorText(e) }
@@ -934,7 +934,7 @@ async function loadCriticalAudit(cursor = '', append = false) {
   criticalAuditBusy.value = true
   try {
     const query = { Text: criticalAuditFilter.value, ResourceID: criticalAuditResourceFilter.value, Result: criticalAuditResultFilter.value, ResourceType: criticalAuditResourceTypeFilter.value, ActorKind: criticalAuditActorKindFilter.value }
-    const page = await callApp('ListAutonomousCriticalAuditPage', ownerPayload(owner), query, cursor, 100) as { items: Array<Record<string, any>>; nextCursor: string; hasMore: boolean }
+    const page = await callApp('ListDesktopCriticalAuditPage', ownerPayload(owner), query, cursor, 100) as { items: Array<Record<string, any>>; nextCursor: string; hasMore: boolean }
     if (isCurrent()) criticalAuditPage.value = append && criticalAuditPage.value ? { ...page, items: [...criticalAuditPage.value.items, ...page.items] } : page
   } catch (e) { if (isCurrent()) { error.value = errorText(e); if (!append) criticalAuditPage.value = null } }
   finally { if (isCurrent()) criticalAuditBusy.value = false }
@@ -954,7 +954,7 @@ async function loadRuns(cursor: { createdAt?: string; id?: string } = {}) {
   if (!owner) { runPage.value = null; return }
   runBusy.value = true
   try {
-    const page = await callApp('ListAutonomousRuns', ownerPayload(owner), { planId: '', states: [] }, cursor, 50) as { items: Array<Record<string, any>>; nextCursor: { createdAt?: string; id?: string } }
+    const page = await callApp('ListDesktopAutonomousRuns', ownerPayload(owner), { planId: '', states: [] }, cursor, 50) as { items: Array<Record<string, any>>; nextCursor: { createdAt?: string; id?: string } }
     if (isCurrent()) runPage.value = cursor.id && runPage.value
       ? { items: [...runPage.value.items, ...page.items], nextCursor: page.nextCursor }
       : page
@@ -976,7 +976,7 @@ async function loadRunSteps(item: Record<string, any>) {
   if (!owner) return
   runBusy.value = true; selectedRun.value = item; selectedSteps.value = []; attemptDetail.value = null
   try {
-    const page = await callApp('ListAutonomousRunSteps', ownerPayload(owner), item.runId, {}, 100) as { items: Array<Record<string, any>> }
+    const page = await callApp('ListDesktopAutonomousRunSteps', ownerPayload(owner), item.runId, {}, 100) as { items: Array<Record<string, any>> }
     if (isCurrent()) selectedSteps.value = page.items
   } catch (e) { if (isCurrent()) { error.value = errorText(e); selectedSteps.value = [] } }
   finally { if (isCurrent()) runBusy.value = false }
@@ -996,7 +996,7 @@ async function loadAttempt(step: Record<string, any>) {
   attemptDetail.value = null
   runBusy.value = true
   try {
-    const result = await callApp('GetAutonomousRunAttempt', ownerPayload(owner), step.stepId, step.lastAttemptId)
+    const result = await callApp('GetDesktopAutonomousRunAttempt', ownerPayload(owner), step.stepId, step.lastAttemptId)
     if (isCurrent()) attemptDetail.value = result
   } catch (e) { if (isCurrent()) error.value = errorText(e) }
   finally { if (isCurrent()) runBusy.value = false }

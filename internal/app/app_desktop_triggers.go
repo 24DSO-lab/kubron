@@ -225,3 +225,61 @@ func (a *App) SetTriggerSource(ctx context.Context, input DesktopTriggerSource,
 	}
 	return desktopTriggerSourceView(stored), nil
 }
+
+// RevokeDesktopTriggerSource отзывает Trigger source с Critical Audit и проверкой ревизии.
+// Отозванный источник не принимает новые события.
+func (a *App) RevokeDesktopTriggerSource(sourceID string, expectedRevision uint64) (DesktopTriggerSource, error) {
+	if err := a.authz(auth.PermClusterManage); err != nil {
+		return DesktopTriggerSource{}, err
+	}
+	actor, err := a.autonomyActor()
+	if err != nil {
+		return DesktopTriggerSource{}, trigger.ErrUnauthenticated
+	}
+	if err := (desktopTriggerSourceAccess{app: a}).AuthorizeTriggerSourceMutation(context.Background(),
+		identity.ActorRef{Kind: identity.ActorUser, ID: actor.ID}, target.LocalOrgID, sourceID); err != nil {
+		return DesktopTriggerSource{}, trigger.ErrUnauthenticated
+	}
+	sources, recorder, err := a.desktopTriggerStore()
+	if err != nil {
+		return DesktopTriggerSource{}, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	current, readErr := sources.GetSourceForManagement(ctx, target.LocalOrgID, sourceID)
+	if readErr != nil || current.Revision != expectedRevision {
+		return DesktopTriggerSource{}, trigger.ErrConflict
+	}
+	if current.State == trigger.SourceRevoked {
+		return desktopTriggerSourceView(current), nil
+	}
+	current.State = trigger.SourceRevoked
+	current.Revision++
+	current.UpdatedAt = time.Now().UTC()
+	mutationID, err := desktopTriggerID("mut-")
+	if err != nil {
+		return DesktopTriggerSource{}, err
+	}
+	auditEventID, err := desktopTriggerID("evt-")
+	if err != nil {
+		return DesktopTriggerSource{}, err
+	}
+	current.MutationID = mutationID
+	current.LastAuditEventID = auditEventID
+	if current.Validate() != nil {
+		return DesktopTriggerSource{}, trigger.ErrInvalid
+	}
+	manager := trigger.RegistryManager{
+		Authorizer: desktopTriggerSourceAccess{app: a}, Repository: sources, Audit: recorder,
+	}
+	stored, err := manager.Put(ctx, current, expectedRevision,
+		identity.ActorRef{Kind: identity.ActorUser, ID: actor.ID}, mutationID, auditEventID)
+	if err != nil {
+		if errors.Is(err, trigger.ErrInvalid) || errors.Is(err, trigger.ErrConflict) ||
+			errors.Is(err, trigger.ErrUnauthenticated) {
+			return DesktopTriggerSource{}, err
+		}
+		return DesktopTriggerSource{}, trigger.ErrUnavailable
+	}
+	return desktopTriggerSourceView(stored), nil
+}

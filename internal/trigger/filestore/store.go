@@ -669,6 +669,33 @@ func (s *Store) GetReceiptByID(ctx context.Context, orgID, receiptID string) (ou
 	return
 }
 
+// ListReceiptsBySource возвращает все receipts для заданного источника, от новых к старым.
+func (s *Store) ListReceiptsBySource(ctx context.Context, orgID, sourceID string, limit int) (out []trigger.Receipt, err error) {
+	if !identity.ValidID(orgID) || !identity.ValidID(sourceID) {
+		return nil, trigger.ErrInvalid
+	}
+	if limit <= 0 {
+		limit = defaultList
+	}
+	if limit > maxList {
+		limit = maxList
+	}
+	err = s.with(ctx, func(context.Context) error {
+		out = make([]trigger.Receipt, 0)
+		for i := len(s.doc.Receipts) - 1; i >= 0; i-- {
+			r := s.doc.Receipts[i].Receipt
+			if r.OrganizationID == orgID && r.SourceID == sourceID {
+				out = append(out, r)
+				if len(out) == limit {
+					break
+				}
+			}
+		}
+		return nil
+	})
+	return
+}
+
 func (s *Store) ListPending(ctx context.Context, limit int) (out []trigger.Receipt, err error) {
 	if limit <= 0 {
 		limit = defaultList
