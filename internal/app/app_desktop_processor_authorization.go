@@ -565,6 +565,42 @@ func (a *App) ListDesktopLocalPermissionGrants(principalID string) ([]DesktopLoc
 	return out, nil
 }
 
+// ListDesktopSourceScaleGrants returns the active kubernetes.deployment.scale Action Grants
+// for one local Organization ServicePrincipal.
+func (a *App) ListDesktopSourceScaleGrants(principalID string) ([]AuthorizationGrantView, error) {
+	if err := a.authz(auth.PermClusterManage); err != nil {
+		return nil, authorization.ErrForbidden
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	_, _, err := a.desktopProcessorAuthorizationService(ctx)
+	if err != nil {
+		return nil, err
+	}
+	principal, err := a.desktopSourceExecutionPrincipal(ctx, principalID)
+	if err != nil {
+		return nil, err
+	}
+	graphStore, ok := a.store.(interface{ Phase3Graph() *phase3file.Store })
+	if !ok || graphStore.Phase3Graph() == nil || graphStore.Phase3Graph().Authorization == nil {
+		return nil, authorization.ErrUnavailable
+	}
+	items, err := graphStore.Phase3Graph().Authorization.ListGrants(ctx, principal)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]AuthorizationGrantView, 0, len(items))
+	for _, grant := range items {
+		for _, action := range grant.Actions {
+			if action.OperationID == "kubernetes.deployment.scale" && action.ActionID == "kubernetes.deployment.scale" {
+				out = append(out, authorizationGrantView(grant))
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
 // CreateDesktopSourceScaleGrant issues the single currently enabled Source Action grant through the existing
 // audited authorization service. The UI cannot choose arbitrary Actions or broaden the target scope.
 func (a *App) CreateDesktopSourceScaleGrant(principalID, clusterID, expiresAt, mutationID string) (AuthorizationGrantView, error) {
