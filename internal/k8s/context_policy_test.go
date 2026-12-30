@@ -61,7 +61,7 @@ var backgroundAllowed = map[string]string{
 
 	// ConfigFor не принимает контекст как параметр (публичная функция), но внутри нужно получить токен
 	// у брокера. Контекст без отмены: операция кратковременная и не привязана к сессии вида.
-	"configfor.go:ConfigFor":                 "получение токена клиентского сертификата внутри ConfigFor",
+	"configfor.go:ConfigFor": "получение токена клиентского сертификата внутри ConfigFor",
 }
 
 func TestBackgroundContextsAreAllowlisted(t *testing.T) {
