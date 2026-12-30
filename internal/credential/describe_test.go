@@ -5,6 +5,7 @@ package credential
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -25,6 +26,11 @@ func readTestdata(t *testing.T, name string) []byte {
 	b, err := os.ReadFile(filepath.Join("testdata", name+".kubeconfig"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if name == "static-client-cert" {
+		certPEM, keyPEM := makeTestClientCertificate(t)
+		b = []byte(strings.ReplaceAll(string(b), "Q0VSVA==", base64.StdEncoding.EncodeToString(certPEM)))
+		b = []byte(strings.ReplaceAll(string(b), "S0VZ", base64.StdEncoding.EncodeToString(keyPEM)))
 	}
 	return b
 }
@@ -78,7 +84,7 @@ func TestDescribeKinds(t *testing.T) {
 	}{
 		{"static-token", KindStatic, nil, []string{"grant"}, false, ""},
 		{"static-token-openshift", KindStatic, nil, nil, false, ""},
-		{"static-client-cert", KindStatic, nil, nil, false, ""},
+		{"static-client-cert", KindClientCertificate, nil, nil, false, ""},
 		{"static-basic", KindStatic, nil, nil, false, ""},
 		{"static-rancher-token", KindStatic, nil, nil, false, ""},
 		{"anonymous-no-user", KindStatic, map[string]string{ParamClusterInsecure: "true", ParamClusterTLSName: "api.internal"}, nil, false, ""},
@@ -311,7 +317,7 @@ func FuzzDescribe(f *testing.F) {
 			return
 		}
 		switch d.Kind {
-		case KindStatic, KindOIDC, KindEKS, KindGKE, KindAKS, KindExec:
+		case KindStatic, KindClientCertificate, KindOIDC, KindEKS, KindGKE, KindAKS, KindExec:
 		default:
 			t.Fatalf("unknown kind %q", d.Kind)
 		}

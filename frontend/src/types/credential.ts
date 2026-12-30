@@ -9,7 +9,7 @@
 
 export type CredentialScope = 'user' | 'team'
 
-export type CredentialKind = 'static' | 'oidc' | 'cloud-eks' | 'cloud-gke' | 'cloud-aks' | 'exec'
+export type CredentialKind = 'static' | 'client-certificate' | 'oidc' | 'cloud-eks' | 'cloud-gke' | 'cloud-aks' | 'exec'
 
 export type ChallengeKind =
   | 'credentials'

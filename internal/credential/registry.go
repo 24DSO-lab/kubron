@@ -50,9 +50,9 @@ func (r *Registry) Register(p Provider) error {
 	return nil
 }
 
-// Resolve returns the provider for d, or ErrUnsupported. KindStatic never has a provider.
+// Resolve returns the provider for d, or ErrUnsupported. Kubeconfig credentials never have a provider.
 func (r *Registry) Resolve(d Descriptor) (Provider, error) {
-	if d.Kind == KindStatic {
+	if d.Kind.KubeconfigCredentials() {
 		return nil, ErrUnsupported
 	}
 	r.mu.RLock()

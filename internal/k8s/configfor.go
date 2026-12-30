@@ -5,6 +5,7 @@ package k8s
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -49,6 +50,7 @@ type ConnPlan struct {
 	// there is no AuthSession (no user, no web session, no interactive callback) behind it, and none is fabricated.
 	principal         *principalPlan
 	credentialVersion uint64
+	clientCertDigest  [32]byte
 }
 
 // principalPlan is what a technical connection needs from the outside: the broker that holds its credential.
@@ -109,7 +111,7 @@ func (p ConnPlan) InCluster() bool { return p.inCluster }
 // choice of a cluster administrator, ModeTeamAccount) belong to the team; every other interactive kind is
 // personal. The owner of a team is its id ("default" where there are no teams).
 func scopeFor(d credential.Descriptor, src ClusterAuthSource, userID string) (credential.Scope, string) {
-	if d.Kind == credential.KindStatic || src.Mode == ModeTeamAccount {
+	if d.Kind.KubeconfigCredentials() || src.Mode == ModeTeamAccount {
 		if src.TeamID == "" {
 			return credential.ScopeTeam, "default"
 		}
@@ -235,7 +237,7 @@ func ConfigFor(p ConnPlan) (*rest.Config, error) {
 	if p.inCluster {
 		return inClusterRestConfig()
 	}
-	if p.Desc.Kind != credential.KindStatic && p.tokenBroker() == nil {
+	if (p.principal != nil || !p.Desc.Kind.KubeconfigCredentials()) && p.tokenBroker() == nil {
 		return nil, errNoBroker
 	}
 	if p.principal != nil && p.Desc.Kind == credential.KindStatic {
@@ -265,13 +267,36 @@ func ConfigFor(p ConnPlan) (*rest.Config, error) {
 	if c := cfg.Contexts[ctxName]; c != nil {
 		if ai := cfg.AuthInfos[c.AuthInfo]; ai != nil {
 			ai.Exec, ai.AuthProvider = nil, nil
+			if p.principal != nil || !p.Desc.Kind.KubeconfigCredentials() {
+				// A technical principal never inherits any part of the shared account. Broker-managed user
+				// sign-ins also must not fall through to a static kubeconfig credential.
+				ai.Token, ai.TokenFile = "", ""
+				ai.Username, ai.Password = "", ""
+				ai.ClientCertificateData, ai.ClientKeyData = nil, nil
+				ai.ClientCertificate, ai.ClientKey = "", ""
+			}
 		}
 	}
 	rc, err := clientcmd.NewNonInteractiveClientConfig(*cfg, ctxName, &clientcmd.ConfigOverrides{}, nil).ClientConfig()
 	if err != nil {
 		return nil, fmt.Errorf("configuration error: %w", err)
 	}
-	if p.Desc.Kind != credential.KindStatic && !p.anonymous {
+	if p.principal != nil && p.Desc.Kind == credential.KindClientCertificate {
+		// The cluster's kubeconfig certificate authenticates the shared account. Replace it with the audited
+		// certificate stored for this exact technical subject and binding.
+		tok, err := p.token(context.Background())
+		if err != nil {
+			return nil, err
+		}
+		if tok.ClientCertificate == nil {
+			return nil, principalPlanError("the client certificate credential is unavailable")
+		}
+		rc.TLSClientConfig.CertData = append([]byte(nil), tok.ClientCertificate.CertificatePEM...)
+		rc.TLSClientConfig.KeyData = append([]byte(nil), tok.ClientCertificate.PrivateKeyPEM...)
+		rc.TLSClientConfig.CertFile, rc.TLSClientConfig.KeyFile = "", ""
+		p.clientCertDigest = clientCertificateDigest(tok.ClientCertificate)
+	}
+	if (p.principal != nil || !p.Desc.Kind.KubeconfigCredentials()) && !p.anonymous {
 		rc.Wrap(brokerTransport(p))
 	}
 	finishRestConfig(rc)
@@ -339,13 +364,35 @@ func (t *brokerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error
 		}
 		return nil, err
 	}
+	if t.p.Desc.Kind == credential.KindClientCertificate {
+		if tok.ClientCertificate == nil || clientCertificateDigest(tok.ClientCertificate) != t.p.clientCertDigest {
+			return nil, principalPlanError("the client certificate credential changed")
+		}
+	}
 	r := req.Clone(req.Context())
-	r.Header.Set("Authorization", "Bearer "+tok.Value)
+	if tok.ClientCertificate == nil {
+		if tok.Value == "" {
+			return nil, principalPlanError("the credential is unavailable")
+		}
+		r.Header.Set("Authorization", "Bearer "+tok.Value)
+	}
 	resp, err := t.next.RoundTrip(r)
 	if err == nil && resp.StatusCode == http.StatusUnauthorized {
 		t.rejected(req)
 	}
 	return resp, err
+}
+
+func clientCertificateDigest(cert *credential.ClientCertificate) [32]byte {
+	h := sha256.New()
+	if cert != nil {
+		h.Write(cert.CertificatePEM)
+		h.Write([]byte{0})
+		h.Write(cert.PrivateKeyPEM)
+	}
+	var digest [32]byte
+	copy(digest[:], h.Sum(nil))
+	return digest
 }
 
 // rejected handles a 401 from the API server: the token the broker handed out is no longer accepted. The cached

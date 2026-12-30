@@ -317,7 +317,7 @@ func (r *DesktopFactRevalidator) validateCluster(ctx context.Context, f security
 
 func desktopCredentialKindValid(kind credential.Kind) bool {
 	switch kind {
-	case credential.KindStatic, credential.KindOIDC, credential.KindEKS, credential.KindGKE,
+	case credential.KindStatic, credential.KindClientCertificate, credential.KindOIDC, credential.KindEKS, credential.KindGKE,
 		credential.KindAKS, credential.KindExec:
 		return true
 	}

@@ -770,6 +770,7 @@ func TestRegistryRouting(t *testing.T) {
 		{"exec kind goes to the exec provider", build(false, found, execP), credential.Descriptor{Kind: credential.KindExec, Exec: &credential.ExecSpec{Command: "x"}}, execP, nil},
 		{"no exec block and no native: unsupported", build(false, found, execP), credential.Descriptor{Kind: credential.KindEKS}, nil, credential.ErrUnsupported},
 		{"static has no provider", build(true, found, native, execP), credential.Descriptor{Kind: credential.KindStatic}, nil, credential.ErrUnsupported},
+		{"client certificate has no provider", build(true, found, native, execP), credential.Descriptor{Kind: credential.KindClientCertificate}, nil, credential.ErrUnsupported},
 		{"descriptor without exec uses native on the desktop", build(true, found, native), credential.Descriptor{Kind: credential.KindEKS}, native, nil},
 	}
 	for _, tc := range tests {

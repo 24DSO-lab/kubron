@@ -7,6 +7,7 @@ import { canShareAccount, isSharedAccount, signsIn } from './clusterAuth'
 describe('signsIn', () => {
   it('статические данные и старый бэкенд без поля — без входа', () => {
     expect(signsIn('static')).toBe(false)
+    expect(signsIn('client-certificate')).toBe(false)
     expect(signsIn(undefined)).toBe(false)
     expect(signsIn('')).toBe(false)
   })

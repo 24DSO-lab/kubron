@@ -352,9 +352,13 @@ func (s *Service) acquirePrincipal(ctx context.Context, sub Subject, d Descripto
 }
 
 func (s *Service) refreshPrincipal(ctx context.Context, ps PrincipalStore, sub Subject, d Descriptor) (Token, error) {
-	p, err := s.reg.Resolve(d)
-	if err != nil {
-		return Token{}, err
+	var p Provider
+	if d.Kind != KindClientCertificate {
+		var err error
+		p, err = s.reg.Resolve(d)
+		if err != nil {
+			return Token{}, err
+		}
 	}
 	key := sub.key()
 	for round := 0; round < maxRefreshRounds; round++ {
@@ -367,6 +371,22 @@ func (s *Service) refreshPrincipal(ctx context.Context, ps PrincipalStore, sub S
 		}
 		if err := s.confirmedEvent(ctx, sub.Principal.OrgID, base.LastAuditEventID); err != nil {
 			return Token{}, err
+		}
+		if d.Kind == KindClientCertificate {
+			if base.Kind != KindClientCertificate {
+				return Token{}, ErrBindingUnusable
+			}
+			cert, expiry, err := unmarshalClientCertificate(base.Secret, s.now())
+			if err != nil {
+				return Token{}, err
+			}
+			if _, err := s.usableBinding(ctx, sub); err != nil {
+				s.pcache.remove(key)
+				return Token{}, err
+			}
+			tok := Token{Expiry: expiry, ClientCertificate: cert}
+			s.pcache.put(key, tok, base.Version)
+			return tok, nil
 		}
 		res, perr := p.Begin(ctx, s.penv, Request{Descriptor: d, Subject: sub, Saved: base.Secret})
 		switch {
@@ -726,6 +746,14 @@ func (s *Service) BeginProvisioning(ctx context.Context, sub Subject, by Provisi
 	if err := s.appendIntent(ctx, s.intent(by, sub, auditActionProvision, base, string(d.Kind))); err != nil {
 		return Result{}, err // nothing was started
 	}
+	if d.Kind == KindClientCertificate {
+		stored, expiry, err := marshalClientCertificate(d.ClientCertificate, s.now())
+		if err != nil {
+			return Result{}, s.failIntent(ctx, by.EventID, "invalid_client_certificate", err)
+		}
+		return s.continueProvisioning(ctx, ps, sub, by, d, newProvState(sub, by, base), b,
+			Result{Token: &Token{Expiry: expiry}, Save: stored}, nil)
+	}
 	// A fresh sign-in: the existing credential (if any) is not offered to the provider.
 	rd, res, perr := s.begin(ctx, sub, d, nil)
 	if perr != nil {
@@ -1063,10 +1091,11 @@ func (s *Service) storeProvisioned(ctx context.Context, ps PrincipalStore, sub S
 		return s.failIntent(ctx, by.EventID, "conflict", err)
 	case err != nil:
 		// Whether the write happened is not known: the intent stays resolvable by reconciliation.
+		safeErr := scrub(err, d, nil, res.Save)
 		if aerr := s.appendOutcome(ctx, by.EventID, audit.CriticalUnknown, 0, "store_error"); aerr != nil {
-			return errors.Join(aerr, scrubStoreErr(err))
+			return errors.Join(aerr, safeErr)
 		}
-		return scrubStoreErr(err)
+		return safeErr
 	}
 	s.pcache.remove(key)
 	if _, err := s.provisioningBinding(ctx, sub); err != nil {

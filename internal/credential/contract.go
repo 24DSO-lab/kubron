@@ -27,13 +27,18 @@ const (
 type Kind string
 
 const (
-	KindStatic Kind = "static"    // токен, сертификат, basic: kubeconfig как есть
-	KindOIDC   Kind = "oidc"      // Params["grant"]: password | authcode | authcode-keyboard | device-code | legacy-refresh
-	KindEKS    Kind = "cloud-eks" // aws eks get-token, aws-iam-authenticator
-	KindGKE    Kind = "cloud-gke" // gke-gcloud-auth-plugin
-	KindAKS    Kind = "cloud-aks" // kubelogin для Azure
-	KindExec   Kind = "exec"      // любой другой exec-плагин
+	KindStatic            Kind = "static"             // bearer token, username/password or other static kubeconfig auth
+	KindClientCertificate Kind = "client-certificate" // inline client certificate and private key from kubeconfig
+	KindOIDC              Kind = "oidc"               // Params["grant"]: password | authcode | authcode-keyboard | device-code | legacy-refresh
+	KindEKS               Kind = "cloud-eks"          // aws eks get-token, aws-iam-authenticator
+	KindGKE               Kind = "cloud-gke"          // gke-gcloud-auth-plugin
+	KindAKS               Kind = "cloud-aks"          // kubelogin для Azure
+	KindExec              Kind = "exec"               // любой другой exec-плагин
 )
+
+// KubeconfigCredentials reports kinds which normal user connections can use directly from kubeconfig. A technical
+// principal may use KindClientCertificate only after its certificate has been copied into its own audited credential.
+func (k Kind) KubeconfigCredentials() bool { return k == KindStatic || k == KindClientCertificate }
 
 // ExecSpec: блок exec из kubeconfig. Только данные; в вебе не выполняется никогда.
 type ExecSpec struct {
@@ -49,10 +54,21 @@ type ExecSpec struct {
 // логи не попадает. Detect кладёт в Params сведения о кластере: cluster.server,
 // cluster.certificate-authority-data, cluster.tls-server-name, cluster.insecure-skip-tls-verify.
 type Descriptor struct {
-	Kind   Kind
-	Params map[string]string
-	Exec   *ExecSpec // сохраняется и для известных плагинов (нужно десктопу)
+	Kind              Kind
+	Params            map[string]string
+	Exec              *ExecSpec          // сохраняется и для известных плагинов (нужно десктопу)
+	ClientCertificate *ClientCertificate `json:"-"`
 }
+
+// ClientCertificate holds inline kubeconfig certificate material in memory. Its String/GoString methods redact both
+// fields; it is never part of a challenge or UI response.
+type ClientCertificate struct {
+	CertificatePEM []byte
+	PrivateKeyPEM  []byte
+}
+
+func (ClientCertificate) String() string   { return "[redacted client certificate]" }
+func (ClientCertificate) GoString() string { return "[redacted client certificate]" }
 
 // Subject is an exclusive tagged union (Phase 1 Contract Freeze, section 5.1):
 //
@@ -131,9 +147,10 @@ func (Answer) String() string   { return "[redacted]" }
 func (Answer) GoString() string { return "[redacted]" }
 
 type Token struct {
-	Value     string
-	Expiry    time.Time
-	Principal string // sub или логин, для аудита
+	Value             string
+	Expiry            time.Time
+	Principal         string             // sub или логин, для аудита
+	ClientCertificate *ClientCertificate `json:"-"`
 }
 
 func (Token) String() string   { return "[redacted token]" }
@@ -214,7 +231,7 @@ var (
 	ErrInvalidAnswer                 = apierr.WithCode(apierr.AnswerInvalid, errors.New("the value could not be used"))
 	ErrInvalidGrant                  = apierr.WithCode(apierr.GrantInvalid, errors.New("the saved sign-in is no longer valid"))
 	ErrUnsupported                   = errors.New("this sign-in method is not supported")
-	ErrStaticProvisioningUnsupported = errors.New("static kubeconfig authentication (bearer tokens, username/password and client certificates) cannot be provisioned as Source credentials; supported methods are OIDC, AWS EKS, Google GKE, Azure AKS and supported Kubernetes exec plugins (non-interactive and without client-certificate output)")
+	ErrStaticProvisioningUnsupported = errors.New("static kubeconfig authentication (bearer tokens and username/password) cannot be provisioned as Source credentials; supported methods are OIDC, AWS EKS, Google GKE, Azure AKS, inline client certificates configured in kubeconfig, and supported non-interactive Kubernetes exec plugins")
 )
 
 // Провод RPC (JSON, camelCase). Методы: ConnectCluster(clusterId), AnswerChallenge(challengeId, values),

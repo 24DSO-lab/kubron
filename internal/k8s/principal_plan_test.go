@@ -110,6 +110,43 @@ func TestPlanForPrincipalRejectsInvalidInput(t *testing.T) {
 	}
 }
 
+func TestPrincipalClientCertificateIsAppliedToTLSAndNeverSentAsBearer(t *testing.T) {
+	memStoreWithHome(t)
+	meta, err := AddClusterFromTextToTeam(sampleKubeconfig, ClusterSettings{DisplayName: "cert"}, "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := meta.ID
+	cert := &credential.ClientCertificate{CertificatePEM: []byte("client certificate"), PrivateKeyPEM: []byte("private key")}
+	b := &principalBroker{scriptBroker: scriptBroker{kind: credential.KindClientCertificate, clientCert: cert}}
+	principal := teamRef("o1", "t1", "source-cert")
+	p, err := PlanForPrincipal(b, principal, "binding-cert", id)
+	if err != nil {
+		t.Fatalf("PlanForPrincipal: %v", err)
+	}
+	cfg, err := ConfigFor(p)
+	if err != nil {
+		t.Fatalf("ConfigFor: %v", err)
+	}
+	if string(cfg.TLSClientConfig.CertData) != string(cert.CertificatePEM) || string(cfg.TLSClientConfig.KeyData) != string(cert.PrivateKeyPEM) ||
+		cfg.BearerToken != "" || cfg.BearerTokenFile != "" || cfg.Username != "" || cfg.Password != "" || cfg.WrapTransport == nil {
+		t.Fatalf("client certificate was not installed as TLS identity: cert=%t key=%t bearer=%t wrapped=%t",
+			len(cfg.TLSClientConfig.CertData) > 0, len(cfg.TLSClientConfig.KeyData) > 0, cfg.BearerToken != "", cfg.WrapTransport != nil)
+	}
+	var authorization string
+	rt := cfg.WrapTransport(rtFunc(func(req *http.Request) (*http.Response, error) {
+		authorization = req.Header.Get("Authorization")
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+	}))
+	req, _ := http.NewRequest("GET", "https://203.0.113.10/api", nil)
+	if _, err := rt.RoundTrip(req); err != nil {
+		t.Fatalf("certificate-authenticated request: %v", err)
+	}
+	if authorization != "" {
+		t.Fatalf("client certificate was sent as bearer auth: %q", authorization)
+	}
+}
+
 // A Service principal belongs to the organization: no team match is required to plan (the binding and grants decide).
 func TestPlanForPrincipalServiceNeedsNoTeamMatch(t *testing.T) {
 	id := technicalCluster(t)

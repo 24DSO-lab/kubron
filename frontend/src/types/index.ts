@@ -74,8 +74,8 @@ export interface KubeconfigContextInfo {
   auth?: KubeconfigAuth | string
 }
 
-/** static — данные в kubeconfig; oidc, cloud-eks, cloud-gke, cloud-aks, exec — вход через брокера */
-export type KubeconfigAuth = 'static' | 'oidc' | 'cloud-eks' | 'cloud-gke' | 'cloud-aks' | 'exec'
+/** static and client-certificate — credentials in kubeconfig; oidc, cloud-eks, cloud-gke, cloud-aks, exec — broker sign-in */
+export type KubeconfigAuth = 'static' | 'client-certificate' | 'oidc' | 'cloud-eks' | 'cloud-gke' | 'cloud-aks' | 'exec'
 
 export interface KubeconfigInfo {
   contexts: KubeconfigContextInfo[]

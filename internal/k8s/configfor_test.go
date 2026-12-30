@@ -26,9 +26,10 @@ const canary = "CANARY-7f3a9c-do-not-leak"
 
 // scriptBroker is a credential.Broker whose Describe and Token are scripted.
 type scriptBroker struct {
-	kind   credential.Kind
-	tokens atomic.Int32
-	err    error
+	kind       credential.Kind
+	tokens     atomic.Int32
+	err        error
+	clientCert *credential.ClientCertificate
 }
 
 func (b *scriptBroker) Describe([]byte, string) (credential.Descriptor, error) {
@@ -49,7 +50,7 @@ func (b *scriptBroker) Token(_ context.Context, s credential.Subject, _ credenti
 	if b.err != nil {
 		return credential.Token{}, b.err
 	}
-	return credential.Token{Value: canary + "-" + s.OwnerID}, nil
+	return credential.Token{Value: canary + "-" + s.OwnerID, ClientCertificate: b.clientCert}, nil
 }
 func (b *scriptBroker) Revoke(context.Context, credential.RevokeFilter) error { return nil }
 func (b *scriptBroker) List(context.Context, string) ([]credential.ConnectionInfo, error) {

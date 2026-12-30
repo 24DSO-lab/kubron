@@ -72,7 +72,7 @@ describe('CredentialProvisioningPanel', () => {
 
   it('shows the specific backend reason for unsupported static Source credentials', async () => {
     await setLocale('en', { persist: false })
-    callApp.mockRejectedValueOnce(new Error('static kubeconfig authentication (bearer tokens, username/password and client certificates) cannot be provisioned as Source credentials; supported methods are OIDC, AWS EKS, Google GKE, Azure AKS and supported Kubernetes exec plugins (non-interactive and without client-certificate output)'))
+    callApp.mockRejectedValueOnce(new Error('static kubeconfig authentication (bearer tokens and username/password) cannot be provisioned as Source credentials; supported methods are OIDC, AWS EKS, Google GKE, Azure AKS, inline client certificates configured in kubeconfig, and supported non-interactive Kubernetes exec plugins'))
     const view = render()
     await view.get('button').trigger('click')
     await vi.waitFor(() => expect(view.get('[role="alert"]').text()).toContain('static kubeconfig authentication'))

@@ -5,9 +5,17 @@ package credential_test
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
@@ -382,22 +390,59 @@ func TestProvisioningRefusesBadActorsAndBindings(t *testing.T) {
 	if _, err := tr.svc.BeginProvisioning(bg, foreign, by, desc); !errors.Is(err, credential.ErrBindingUnusable) {
 		t.Errorf("foreign binding: %v", err)
 	}
-	// Static client-certificate kubeconfigs are recognized but cannot provision a Source credential.
-	staticKubeconfig, err := os.ReadFile(filepath.Join("testdata", "static-client-cert.kubeconfig"))
-	if err != nil {
+	// Inline client certificate material is copied into the technical identity's encrypted store and audited.
+	clientCert := testClientCertificate(t)
+	kubeconfig := fmt.Sprintf(`apiVersion: v1
+kind: Config
+current-context: test
+contexts:
+- name: test
+  context: {cluster: test, user: test}
+clusters:
+- name: test
+  cluster: {server: https://kubernetes.example:6443}
+users:
+- name: test
+  user:
+    client-certificate-data: %s
+    client-key-data: %s
+`, base64.StdEncoding.EncodeToString(clientCert.CertificatePEM), base64.StdEncoding.EncodeToString(clientCert.PrivateKeyPEM))
+	certDescriptor, err := credential.Describe([]byte(kubeconfig), "")
+	if err != nil || certDescriptor.Kind != credential.KindClientCertificate {
+		t.Fatalf("describe inline client certificate: kind=%q error=%v", certDescriptor.Kind, err)
+	}
+	provisionResult, provisionErr := tr.svc.BeginProvisioning(bg, sub, by, certDescriptor)
+	if provisionErr != nil {
+		t.Fatalf("client-certificate provisioning: %v", provisionErr)
+	}
+	if provisionResult.Token != nil || provisionResult.Challenge != nil {
+		t.Fatal("client certificate or private key escaped through the provisioning response")
+	}
+	metas, err := tr.svc.ListPrincipalForCluster(bg, sub.Principal, sub.ClusterID, sub.BindingID)
+	if err != nil || len(metas) != 1 || metas[0].Kind != credential.KindClientCertificate || metas[0].ExpiresAt == nil {
+		t.Fatalf("client-certificate metadata = %+v, %v", metas, err)
+	}
+	out, err := tr.rec.GetOutcome(bg, sub.Principal.OrgID, by.EventID)
+	if err != nil || out.Result != audit.CriticalSucceeded || out.ResourceRevision != uint64(metas[0].Version) {
+		t.Fatalf("client-certificate audit outcome = %+v, %v; credential version=%d", out, err, metas[0].Version)
+	}
+	if raw, err := os.ReadFile(tr.storeP); err != nil {
 		t.Fatal(err)
+	} else if strings.Contains(string(raw), string(clientCert.CertificatePEM)) || strings.Contains(string(raw), string(clientCert.PrivateKeyPEM)) {
+		t.Fatal("client certificate material was written to the credential store in plaintext")
 	}
-	staticDescriptor, err := credential.Describe(staticKubeconfig, "")
-	if err != nil || staticDescriptor.Kind != credential.KindStatic {
-		t.Fatalf("describe client-certificate kubeconfig: kind=%q err=%v", staticDescriptor.Kind, err)
+	if b, err := tr.ids.ResolveBinding(bg, sub.Principal, sub.ClusterID); err != nil || b.State != identity.BindingActive {
+		t.Fatalf("client-certificate binding was not activated: %+v, %v", b, err)
 	}
-	_, provisionErr := tr.svc.BeginProvisioning(bg, sub, by, staticDescriptor)
-	if provisionErr != credential.ErrStaticProvisioningUnsupported {
-		t.Errorf("static client certificate did not return the specific unsupported error: %v", provisionErr)
+	tok, err := tr.svc.Token(bg, sub, certDescriptor)
+	if err != nil || tok.Value != "" || tok.ClientCertificate == nil ||
+		string(tok.ClientCertificate.CertificatePEM) != string(clientCert.CertificatePEM) ||
+		string(tok.ClientCertificate.PrivateKeyPEM) != string(clientCert.PrivateKeyPEM) {
+		t.Fatalf("technical credential did not resolve as a TLS certificate: value=%t certificate=%t error=%v",
+			tok.Value != "", tok.ClientCertificate != nil, err)
 	}
-	if provisionErr == nil || !strings.Contains(provisionErr.Error(), "client certificates") ||
-		!strings.Contains(provisionErr.Error(), "OIDC") || !strings.Contains(provisionErr.Error(), "exec plugins") {
-		t.Errorf("static provisioning error lacks supported-method guidance: %v", provisionErr)
+	if _, staticErr := tr.svc.BeginProvisioning(bg, sub, tr.by("sess-static"), credential.Descriptor{Kind: credential.KindStatic}); staticErr != credential.ErrStaticProvisioningUnsupported {
+		t.Errorf("static bearer/basic credentials should still be refused: %v", staticErr)
 	}
 	// Denied authority: nothing starts.
 	tr.authz.deny.Store(true)
@@ -407,6 +452,28 @@ func TestProvisioningRefusesBadActorsAndBindings(t *testing.T) {
 	if b, c := tr.prov.Calls(); b+c != 0 {
 		t.Fatalf("no provider call without authority: %d/%d", b, c)
 	}
+}
+
+func testClientCertificate(t *testing.T) *credential.ClientCertificate {
+	t.Helper()
+	now := time.Date(2026, 11, 3, 10, 0, 0, 0, time.UTC)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(9), Subject: pkix.Name{CommonName: "source-test"},
+		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(24 * time.Hour), KeyUsage: x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &credential.ClientCertificate{CertificatePEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+		PrivateKeyPEM: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})}
 }
 
 func TestProvisioningChallengeIsBoundToSubjectActorSessionAndEvent(t *testing.T) {

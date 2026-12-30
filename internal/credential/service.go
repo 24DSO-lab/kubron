@@ -216,7 +216,7 @@ func (s *Service) validSubject(sub Subject, d *Descriptor) error {
 }
 
 // Acquire implements Broker: it tries to obtain a token without asking the user (saved data, refresh) and,
-// if that is impossible, creates a pending request and returns its challenge. For KindStatic nothing is
+// if that is impossible, creates a pending request and returns its challenge. For kubeconfig credentials nothing is
 // needed and the result is empty.
 func (s *Service) Acquire(ctx context.Context, sub Subject, d Descriptor) (Result, error) {
 	if sub.IsPrincipal() {
@@ -226,7 +226,7 @@ func (s *Service) Acquire(ctx context.Context, sub Subject, d Descriptor) (Resul
 	if err := s.validSubject(sub, &d); err != nil {
 		return Result{}, err
 	}
-	if d.Kind == KindStatic {
+	if d.Kind.KubeconfigCredentials() {
 		return Result{}, nil
 	}
 	rec, saved := s.loadSaved(ctx, sub.key())
@@ -753,6 +753,12 @@ func scrub(err error, d Descriptor, a Answer, saved []byte) error {
 			known = append(known, v)
 		}
 		known = append(known, d.Exec.Args...)
+	}
+	if d.ClientCertificate != nil {
+		known = append(known,
+			string(d.ClientCertificate.CertificatePEM), string(d.ClientCertificate.PrivateKeyPEM),
+			base64.StdEncoding.EncodeToString(d.ClientCertificate.CertificatePEM),
+			base64.StdEncoding.EncodeToString(d.ClientCertificate.PrivateKeyPEM))
 	}
 	if len(saved) > 0 {
 		known = append(known, string(saved))

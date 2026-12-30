@@ -4,6 +4,8 @@
 package credential
 
 import (
+	"crypto/tls"
+	"encoding/base64"
 	"errors"
 	"strconv"
 	"strings"
@@ -66,8 +68,10 @@ type kcCluster struct {
 type kcUser struct {
 	Name string `yaml:"name"`
 	User struct {
-		Exec         *kcExec         `yaml:"exec"`
-		AuthProvider *kcAuthProvider `yaml:"auth-provider"`
+		Exec                  *kcExec         `yaml:"exec"`
+		AuthProvider          *kcAuthProvider `yaml:"auth-provider"`
+		ClientCertificateData string          `yaml:"client-certificate-data"`
+		ClientKeyData         string          `yaml:"client-key-data"`
 	} `yaml:"user"`
 }
 
@@ -109,8 +113,8 @@ type kcAuthProvider struct {
 //	KindAKS     login, server-id, client-id, tenant-id, environment, client-secret, username, password,
 //	            authority-host, identity-resource-id, federated-token-file, is-legacy
 //
-// The static kind has no kind-specific Params. Exec is filled for every exec-based kind, including the
-// known plugins, because the desktop needs it.
+// The static kind has no kind-specific Params. Inline client certificate material is carried separately and redacted
+// in every textual form. Exec is filled for every exec-based kind, including known plugins, because Desktop needs it.
 func Describe(kubeconfig []byte, contextName string) (Descriptor, error) {
 	if len(kubeconfig) == 0 || len(kubeconfig) > maxKubeconfigSize {
 		return Descriptor{}, ErrInvalidKubeconfig
@@ -185,6 +189,23 @@ func Describe(kubeconfig []byte, contextName string) (Descriptor, error) {
 		if err := describeAuthProvider(u.User.AuthProvider, &d); err != nil {
 			return Descriptor{}, err
 		}
+	case u.User.ClientCertificateData != "" || u.User.ClientKeyData != "":
+		if u.User.ClientCertificateData == "" || u.User.ClientKeyData == "" {
+			return Descriptor{}, ErrInvalidKubeconfig
+		}
+		certPEM, err := base64.StdEncoding.DecodeString(u.User.ClientCertificateData)
+		if err != nil {
+			return Descriptor{}, ErrInvalidKubeconfig
+		}
+		keyPEM, err := base64.StdEncoding.DecodeString(u.User.ClientKeyData)
+		if err != nil {
+			return Descriptor{}, ErrInvalidKubeconfig
+		}
+		if _, err := tls.X509KeyPair(certPEM, keyPEM); err != nil {
+			return Descriptor{}, ErrInvalidKubeconfig
+		}
+		d.Kind = KindClientCertificate
+		d.ClientCertificate = &ClientCertificate{CertificatePEM: certPEM, PrivateKeyPEM: keyPEM}
 	}
 	return d, nil
 }

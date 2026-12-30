@@ -27,7 +27,7 @@ const maxRefreshRounds = 4
 // that is impossible (nothing saved, or the saved sign-in is no longer valid); the caller then starts an
 // interactive sign-in with Acquire.
 //
-// For KindStatic there is no token: the zero Token and a nil error mean "use the kubeconfig as it is".
+// For kubeconfig credentials there is no broker token: the zero Token and a nil error mean "use the kubeconfig as it is".
 //
 // The token is cached in memory with a 30 s margin. Concurrent calls for one subject share a single refresh
 // (single flight). Between replicas the saved data is guarded by its version: if another replica has already
@@ -39,7 +39,7 @@ func (s *Service) Token(ctx context.Context, sub Subject, d Descriptor) (Token, 
 	if err := s.validSubject(sub, &d); err != nil {
 		return Token{}, err
 	}
-	if d.Kind == KindStatic {
+	if d.Kind.KubeconfigCredentials() {
 		return Token{}, nil
 	}
 	key := sub.key()

@@ -43,7 +43,7 @@ func (d Descriptor) String() string {
 	if d.Exec != nil {
 		exec = d.Exec.String()
 	}
-	return fmt.Sprintf("Descriptor{kind:%s params:%s exec:%s}", d.Kind, strings.Join(sortedKeys(d.Params), ","), exec)
+	return fmt.Sprintf("Descriptor{kind:%s params:%s exec:%s clientCertificate:%t}", d.Kind, strings.Join(sortedKeys(d.Params), ","), exec, d.ClientCertificate != nil)
 }
 
 // GoString implements fmt.GoStringer.

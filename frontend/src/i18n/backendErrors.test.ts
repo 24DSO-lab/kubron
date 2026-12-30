@@ -7,7 +7,7 @@ import { resetBackendErrorCache, translateBackendError } from './backendErrors'
 
 // Только для перевода: решения клиента принимаются по коду ошибки (platform/apiError.ts, ADR-0059)
 const NOT_AUTHENTICATED_MESSAGE = 'authentication required'
-const STATIC_CREDENTIAL_UNSUPPORTED = 'static kubeconfig authentication (bearer tokens, username/password and client certificates) cannot be provisioned as Source credentials; supported methods are OIDC, AWS EKS, Google GKE, Azure AKS and supported Kubernetes exec plugins (non-interactive and without client-certificate output)'
+const STATIC_CREDENTIAL_UNSUPPORTED = 'static kubeconfig authentication (bearer tokens and username/password) cannot be provisioned as Source credentials; supported methods are OIDC, AWS EKS, Google GKE, Azure AKS, inline client certificates configured in kubeconfig, and supported non-interactive Kubernetes exec plugins'
 
 describe('перевод ошибок бэкенда', () => {
   beforeAll(async () => {
@@ -22,7 +22,7 @@ describe('перевод ошибок бэкенда', () => {
   it('переводит подробную причину неподдерживаемой статической аутентификации', () => {
     const translated = translateBackendError(STATIC_CREDENTIAL_UNSUPPORTED)
     expect(translated).toContain('Статическую аутентификацию kubeconfig')
-    expect(translated).toContain('клиентский сертификат')
+    expect(translated).toContain('клиентские сертификаты')
     expect(translated).toContain('OIDC')
     expect(translated).toContain('exec-плагины Kubernetes')
   })

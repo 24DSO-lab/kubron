@@ -8,11 +8,11 @@ export const TEAM_ACCOUNT_MODE = 'oidc-password'
 
 /**
  * Получает ли контекст учётные данные входом (oidc, облачный плагин, другой exec), а не статически.
- * auth — credential.Kind из InspectKubeconfig: static, oidc, cloud-eks, cloud-gke, cloud-aks, exec.
+ * auth — credential.Kind из InspectKubeconfig: static, client-certificate, oidc, cloud-eks, cloud-gke, cloud-aks, exec.
  * У старых ответов поля нет: считаем, что входа нет.
  */
 export function signsIn(auth: string | undefined): boolean {
-  return !!auth && auth !== 'static'
+  return !!auth && auth !== 'static' && auth !== 'client-certificate'
 }
 
 /**

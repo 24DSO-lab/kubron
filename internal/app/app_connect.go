@@ -135,7 +135,7 @@ func (a *App) connectResultOf(clusterID string, plan k8s.ConnPlan, res credentia
 		a.recordAuthEvent(auditAuthChallenge, audit.ResultOK, clusterID, "", "kind", string(res.Challenge.Kind))
 		return credential.ConnectResult{Status: "challenge", Challenge: res.Challenge}, nil
 	}
-	if plan.Desc.Kind != credential.KindStatic { // static credentials involve no sign-in
+	if !plan.Desc.Kind.KubeconfigCredentials() { // kubeconfig-provided credentials involve no sign-in
 		a.recordAuthEvent(auditAuthSuccess, audit.ResultOK, clusterID, signin.PrincipalOf(res))
 	}
 	if err := a.finishConnect(clusterID); err != nil {
